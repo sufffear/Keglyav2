@@ -1,0 +1,6 @@
+{
+  "name": "Velaris Plus",
+  "description": "Офлайн-тренер, 10 звуковых профилей, 3-слойный хитмап, 100 плиток психологии внутренней опоры и полная совместимость бэкапов",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

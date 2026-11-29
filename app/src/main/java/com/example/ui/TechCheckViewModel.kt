@@ -1,0 +1,396 @@
+package com.example.ui
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.example.data.AppBuildInfoRepository
+import com.example.data.AudioDiagnosticEntry
+import com.example.data.AudioHardwareStatus
+import com.example.data.BackupPreviewInfo
+import com.example.data.BenchSignalSettings
+import com.example.data.DailySlotWithCompletion
+import com.example.data.StoryReaderUiState
+import com.example.data.WeeklyOverviewState
+import com.example.domain.AppBuildInfo
+import com.example.domain.BenchEventLogEntry
+import com.example.domain.DemoProtocolConfig
+import com.example.domain.MetronomeTickStyle
+import com.example.domain.MuscleBalanceAndMasteryState
+import com.example.domain.PhaseEngineSnapshot
+import com.example.domain.ReaderFontSize
+import com.example.domain.ReaderLineSpacing
+import com.example.domain.ReaderMode
+import com.example.domain.SignalType
+import com.example.domain.SoundPack
+import com.example.domain.WorkoutDifficulty
+import com.example.service.BenchSessionCoordinator
+import com.example.service.BenchTimerService
+import com.example.ui.theme.VelarisThemeId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Навигационные разделы приложения Velaris.
+ * Нижняя навигация содержит ровно 4 раздела: Главная, Тренировка, Баланс, Настройки.
+ * Экран активной тренировки (`WORKOUT`) и вложенный экран диагностики (`DIAGNOSTICS`) открываются отдельно.
+ */
+enum class VelarisNavDestination(
+    val id: String,
+    val titleRu: String
+) {
+    HOME("home", "Главная"),
+    PLAN("plan", "Тренировка"),
+    PROGRESS("progress", "Баланс"),
+    WORKOUT("workout", "Текущая тренировка"),
+    READER("reader", "Книга"),
+    SETTINGS("settings", "Настройки"),
+    DIAGNOSTICS("diagnostics", "Диагностика")
+}
+
+/**
+ * ViewModel приложения Velaris (v0.4.0-v1.1).
+ * Подключается к единому координатору BenchSessionCoordinator и управляет навигацией между экранами,
+ * не создавая второго таймера при смене экранов.
+ */
+class TechCheckViewModel(
+    private val appContext: Context,
+    private val repository: AppBuildInfoRepository
+) : ViewModel() {
+
+    private val _buildInfo = MutableStateFlow(repository.loadBuildInfo())
+    val buildInfo: StateFlow<AppBuildInfo> = _buildInfo.asStateFlow()
+
+    private val _currentDestination = MutableStateFlow(VelarisNavDestination.HOME)
+    val currentDestination: StateFlow<VelarisNavDestination> = _currentDestination.asStateFlow()
+
+    val engineSnapshot: StateFlow<PhaseEngineSnapshot> = BenchSessionCoordinator.engineSnapshot
+    val settings: StateFlow<BenchSignalSettings> = BenchSessionCoordinator.settings
+    val hardwareStatus: StateFlow<AudioHardwareStatus> = BenchSessionCoordinator.hardwareStatus
+    val audioDiagnostics: StateFlow<List<AudioDiagnosticEntry>> = BenchSessionCoordinator.audioDiagnostics
+    val eventLog: StateFlow<List<BenchEventLogEntry>> = BenchSessionCoordinator.eventLog
+    val isWakeLockHeld: StateFlow<Boolean> = BenchSessionCoordinator.isWakeLockHeld
+    val isServiceForeground: StateFlow<Boolean> = BenchSessionCoordinator.isServiceForeground
+
+    val dailySlots: StateFlow<List<DailySlotWithCompletion>> = BenchSessionCoordinator.dailySlots
+    val freeTemplates: StateFlow<List<com.example.data.FreeIntervalTemplateEntity>> = BenchSessionCoordinator.freeTemplates
+    val customPrograms: StateFlow<List<com.example.domain.CustomWorkoutProgram>> = BenchSessionCoordinator.customPrograms
+    val isZeroSlotDemoMode: StateFlow<Boolean> = BenchSessionCoordinator.isZeroSlotDemoMode
+    val demoCompletionsCount: StateFlow<Int> = BenchSessionCoordinator.demoCompletionsCount
+    val muscleBalanceState: StateFlow<MuscleBalanceAndMasteryState> = BenchSessionCoordinator.muscleBalanceState
+    val realCompletionsCount: StateFlow<Int> = BenchSessionCoordinator.realCompletionsCount
+    val weeklyOverview: StateFlow<WeeklyOverviewState> = BenchSessionCoordinator.weeklyOverview
+    val storyState: StateFlow<StoryReaderUiState> = BenchSessionCoordinator.storyState
+    val pendingRestorePreview: StateFlow<BackupPreviewInfo?> = BenchSessionCoordinator.pendingRestorePreview
+    val backupOperationBanner: StateFlow<String?> = BenchSessionCoordinator.backupOperationBanner
+    val backupErrorMessage: StateFlow<String?> = BenchSessionCoordinator.backupErrorMessage
+    val lastCompletedSlotDifficulty: StateFlow<WorkoutDifficulty?> = BenchSessionCoordinator.lastCompletedSlotDifficulty
+    val celebratedMilestone: StateFlow<com.example.data.StreakMilestoneInfo?> = BenchSessionCoordinator.celebratedMilestone
+    val databaseErrorMessage: StateFlow<String?> = BenchSessionCoordinator.databaseErrorMessage
+
+    val availableProtocols: List<DemoProtocolConfig> = BenchSessionCoordinator.availableProtocols
+
+    init {
+        BenchSessionCoordinator.ensureInitialized(appContext)
+        BenchSessionCoordinator.refreshHardwareStatus()
+    }
+
+    fun navigateTo(destination: VelarisNavDestination) {
+        _currentDestination.value = destination
+    }
+
+    fun selectProtocol(protocol: DemoProtocolConfig) {
+        BenchSessionCoordinator.selectProtocol(protocol)
+    }
+
+    fun selectDailySlot(slot: DailySlotWithCompletion) {
+        BenchSessionCoordinator.selectDailySlot(slot)
+    }
+
+    fun startSlotAndOpenWorkout(slot: DailySlotWithCompletion) {
+        BenchSessionCoordinator.selectDailySlot(slot)
+        _currentDestination.value = VelarisNavDestination.WORKOUT
+        startDemo()
+    }
+
+    fun startFreeWorkoutAndOpenWorkout(template: com.example.data.FreeIntervalTemplateEntity) {
+        val started = BenchSessionCoordinator.startFreeSession(template)
+        if (started) {
+            _currentDestination.value = VelarisNavDestination.WORKOUT
+            BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_START_FREE)
+        }
+    }
+
+    fun startExtraPresetBySlotIndex(slotIndex: Int) {
+        val preset = com.example.data.ExtraWorkoutPresets.all.firstOrNull { it.slotIndex == slotIndex }
+            ?: com.example.data.ExtraWorkoutPresets.all.firstOrNull()
+            ?: return
+        startFreeWorkoutAndOpenWorkout(preset)
+    }
+
+    fun saveFreeTemplate(template: com.example.data.FreeIntervalTemplateEntity) {
+        BenchSessionCoordinator.saveFreeTemplate(template)
+    }
+
+    // --- Продвинутый конструктор тренировок ---
+
+    fun startCustomProgramAndOpenWorkout(program: com.example.domain.CustomWorkoutProgram) {
+        val started = BenchSessionCoordinator.startCustomProgramSession(program)
+        if (started) {
+            _currentDestination.value = VelarisNavDestination.WORKOUT
+            BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_START_FREE)
+        }
+    }
+
+    fun saveCustomProgram(program: com.example.domain.CustomWorkoutProgram) {
+        BenchSessionCoordinator.saveCustomProgram(program)
+    }
+
+    fun deleteCustomProgram(id: String) {
+        BenchSessionCoordinator.deleteCustomProgram(id)
+    }
+
+    fun duplicateCustomProgram(program: com.example.domain.CustomWorkoutProgram) {
+        BenchSessionCoordinator.duplicateCustomProgram(program)
+    }
+
+    fun reorderCustomPrograms(reordered: List<com.example.domain.CustomWorkoutProgram>) {
+        BenchSessionCoordinator.reorderCustomPrograms(reordered)
+    }
+
+    fun setZeroSlotDemoMode(enabled: Boolean) {
+        BenchSessionCoordinator.setZeroSlotDemoMode(enabled)
+    }
+
+    fun startDemo() {
+        BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_START_DEMO)
+    }
+
+    fun pauseDemo() {
+        BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_PAUSE_MANUAL)
+    }
+
+    fun resumeDemo() {
+        BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_RESUME_MANUAL)
+    }
+
+    fun requestStopDemo() {
+        BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_REQUEST_STOP)
+    }
+
+    fun cancelStopDialog() {
+        BenchSessionCoordinator.cancelStopConfirmation()
+    }
+
+    fun confirmStopDemo() {
+        BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_CONFIRM_STOP)
+    }
+
+    fun resetDemo() {
+        BenchSessionCoordinator.resetToIdle()
+    }
+
+    fun rateLastCompletedSlotDifficulty(difficulty: WorkoutDifficulty?) {
+        BenchSessionCoordinator.rateLastCompletedSlotDifficulty(difficulty)
+    }
+
+    fun selectWeeklyOverviewDate(localDate: String) {
+        BenchSessionCoordinator.selectWeeklyOverviewDate(localDate)
+    }
+
+    fun toggleFreezeDate(localDate: String) {
+        BenchSessionCoordinator.toggleFreezeDate(localDate)
+    }
+
+    fun startStreakRescueBlitzAndOpenWorkout() {
+        val started = BenchSessionCoordinator.startStreakRescueBlitzSession()
+        if (started) {
+            _currentDestination.value = VelarisNavDestination.WORKOUT
+            BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_START_FREE)
+        }
+    }
+
+    fun triggerMilestoneSalute(milestone: com.example.data.StreakMilestoneInfo) {
+        BenchSessionCoordinator.triggerMilestoneSalute(milestone)
+    }
+
+    fun dismissMilestoneSalute() {
+        BenchSessionCoordinator.dismissMilestoneSalute()
+    }
+
+    // --- Управление офлайн-читателем и импортом Markdown ---
+
+    fun importMarkdownFromUri(uri: Uri) {
+        BenchSessionCoordinator.prepareMarkdownImportFromUri(appContext, uri)
+    }
+
+    fun updateImportPreviewHeadingLevels(actHeadingLevel: Int, chapterHeadingLevel: Int) {
+        BenchSessionCoordinator.updateImportPreviewHeadingLevels(actHeadingLevel, chapterHeadingLevel)
+    }
+
+    fun confirmPendingMarkdownImport() {
+        BenchSessionCoordinator.confirmPendingMarkdownImport()
+    }
+
+    fun cancelPendingMarkdownImport() {
+        BenchSessionCoordinator.cancelPendingMarkdownImport()
+    }
+
+    fun importNeutralTestMarkdown() {
+        BenchSessionCoordinator.importNeutralTestMarkdown()
+    }
+
+    fun nextStoryStep() {
+        BenchSessionCoordinator.nextStoryStep()
+    }
+
+    fun previousStoryStep() {
+        BenchSessionCoordinator.previousStoryStep()
+    }
+
+    fun nextStoryChapter() {
+        BenchSessionCoordinator.nextStoryChapter()
+    }
+
+    fun previousStoryChapter() {
+        BenchSessionCoordinator.previousStoryChapter()
+    }
+
+    fun selectStoryChapter(chapterId: String) {
+        BenchSessionCoordinator.selectStoryChapter(chapterId)
+    }
+
+    fun saveStoryBlockPosition(blockId: String) {
+        BenchSessionCoordinator.saveStoryBlockPosition(blockId)
+    }
+
+    fun restartStoryFromBeginning() {
+        BenchSessionCoordinator.restartStoryFromBeginning()
+    }
+
+    fun removeImportedBook() {
+        BenchSessionCoordinator.removeImportedBook()
+    }
+
+    // --- Резервное копирование и восстановление (v1.2) ---
+
+    fun createBackupToUri(uri: Uri) {
+        BenchSessionCoordinator.createBackupToUri(appContext, uri)
+    }
+
+    fun inspectBackupFromUri(uri: Uri) {
+        BenchSessionCoordinator.inspectBackupFromUri(appContext, uri)
+    }
+
+    fun confirmPendingRestore() {
+        BenchSessionCoordinator.confirmPendingRestore(appContext)
+    }
+
+    fun cancelPendingRestore() {
+        BenchSessionCoordinator.cancelPendingRestore()
+    }
+
+    fun dismissBackupBanners() {
+        BenchSessionCoordinator.dismissBackupBanners()
+    }
+
+    // --- Настройки сигнала и интерфейса ---
+
+    fun playSample(signal: SignalType) {
+        BenchSessionCoordinator.playSampleSignal(signal)
+    }
+
+    fun setSoundPack(pack: SoundPack) {
+        BenchSessionCoordinator.updateSettings { it.copy(soundPack = pack) }
+    }
+
+    fun setMetronomeTickStyle(style: MetronomeTickStyle) {
+        BenchSessionCoordinator.updateSettings { it.copy(metronomeTickStyle = style) }
+    }
+
+    fun setSoundEnabled(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(soundEnabled = enabled) }
+    }
+
+    fun setVibrationEnabled(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(vibrationEnabled = enabled) }
+    }
+
+    fun setMetronomeEnabled(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(metronomeEnabled = enabled) }
+    }
+
+    fun setSignalVolume(volume: Float) {
+        BenchSessionCoordinator.updateSettings { it.copy(signalVolume = volume.coerceIn(0f, 1f)) }
+    }
+
+    fun setMetronomeVolume(volume: Float) {
+        BenchSessionCoordinator.updateSettings { it.copy(metronomeVolume = volume.coerceIn(0f, 1f)) }
+    }
+
+    fun setDuckOtherApps(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(duckOtherApps = enabled) }
+    }
+
+    fun setThemeId(themeId: VelarisThemeId) {
+        BenchSessionCoordinator.updateSettings { it.copy(themeId = themeId) }
+    }
+
+    fun setReaderMode(mode: ReaderMode) {
+        BenchSessionCoordinator.updateSettings { it.copy(readerMode = mode) }
+    }
+
+    fun setReaderFontSize(size: ReaderFontSize) {
+        BenchSessionCoordinator.updateSettings { it.copy(readerFontSize = size) }
+    }
+
+    fun setReaderLineSpacing(spacing: ReaderLineSpacing) {
+        BenchSessionCoordinator.updateSettings { it.copy(readerLineSpacing = spacing) }
+    }
+
+    fun setRealProgramEnabled(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(isRealProgramEnabled = enabled) }
+    }
+
+    fun refreshHardwareStatus() {
+        BenchSessionCoordinator.refreshHardwareStatus()
+        BenchSessionCoordinator.refreshDailySlotsAsync()
+    }
+
+    fun clearEventLog() {
+        BenchSessionCoordinator.clearLog()
+    }
+
+    fun clearAudioDiagnostics() {
+        BenchSessionCoordinator.clearAudioDiagnostics()
+    }
+
+    // --- Управление «100 Плитками Внутренней Опоры» (Психология) ---
+
+    fun unlockNextPsychologyTileNow() {
+        BenchSessionCoordinator.unlockNextPsychologyTileNow()
+    }
+
+    fun pinPsychologyTile(tileNumber: Int) {
+        BenchSessionCoordinator.pinPsychologyTile(tileNumber)
+    }
+
+    fun toggleFavoritePsychologyTile(tileNumber: Int) {
+        BenchSessionCoordinator.toggleFavoritePsychologyTile(tileNumber)
+    }
+
+    fun markPsychologyTileRead(tileNumber: Int) {
+        BenchSessionCoordinator.markPsychologyTileRead(tileNumber)
+    }
+
+    class Factory(
+        private val appContext: Context,
+        private val repository: AppBuildInfoRepository
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return TechCheckViewModel(appContext, repository) as T
+        }
+    }
+}

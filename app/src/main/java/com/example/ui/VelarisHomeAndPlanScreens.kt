@@ -1,0 +1,3094 @@
+package com.example.ui
+
+import android.animation.ValueAnimator
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import com.example.data.BenchSignalSettings
+import com.example.data.CompletedSessionItem
+import com.example.data.DailySlotEntity
+import com.example.data.DailySlotWithCompletion
+import com.example.data.FreeIntervalTemplateEntity
+import com.example.data.StoryReaderUiState
+import com.example.data.StreakMilestoneInfo
+import com.example.data.WeeklyDaySummary
+import com.example.data.WeeklyOverviewState
+import com.example.domain.MuscleBalanceAndMasteryState
+import com.example.domain.PhaseEngineSnapshot
+import com.example.domain.PlanGroup
+import com.example.domain.WorkoutDifficulty
+import com.example.domain.calculateFreeCycles
+import com.example.ui.theme.LocalVelarisPalette
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private fun formatSecondsMinSec(totalSec: Int): String {
+    val clamped = totalSec.coerceAtLeast(0)
+    val min = clamped / 60
+    val sec = clamped % 60
+    return String.format(Locale.US, "%d:%02d", min, sec)
+}
+
+private fun resolveWorkoutSubtitleRu(slot: DailySlotEntity): String {
+    val cSec = (slot.contractionMs / 1000L).toInt()
+    return when {
+        cSec <= 2 && slot.repetitions >= 50 -> "Тренировка быстрых мышц · Быстрые сжимания"
+        cSec in 8..15 -> "Медленная тренировка · Контроль тонуса"
+        cSec >= 20 -> "Очень медленные сжимания · Глубокое удержание"
+        else -> "Интервальная сессия по расписанию"
+    }
+}
+
+/**
+ * Экран «Главная»:
+ * Показывает:
+ * 1) Карточку «Активная сессия» (прогресс Утро / Обед / Вечер и быстрый запуск следующей сессии);
+ * 2) Компактный виджет 4-осевого Индекса баланса мышц (Сила, Выносливость, Гибкость, Тонус);
+ * 3) Сводную статистику и красивый 7-дневный/месячный обзор.
+ */
+@Composable
+fun VelarisHomeScreen(
+    snapshot: PhaseEngineSnapshot,
+    settings: BenchSignalSettings,
+    dailySlots: List<DailySlotWithCompletion>,
+    freeTemplates: List<FreeIntervalTemplateEntity>,
+    weeklyOverview: WeeklyOverviewState,
+    muscleBalanceState: MuscleBalanceAndMasteryState = MuscleBalanceAndMasteryState(),
+    storyState: StoryReaderUiState = StoryReaderUiState(),
+    onOpenWorkout: () -> Unit,
+    onStartNextSlot: (DailySlotWithCompletion) -> Unit,
+    onStartFreeTemplate: (FreeIntervalTemplateEntity) -> Unit,
+    onOpenPlan: () -> Unit,
+    onOpenProgress: () -> Unit = {},
+    onOpenReader: () -> Unit = {},
+    onSelectOverviewDay: (String) -> Unit,
+    onToggleFreezeDate: (String) -> Unit = {},
+    onStartStreakRescueBlitz: () -> Unit = {},
+    celebratedMilestone: StreakMilestoneInfo? = null,
+    onTriggerMilestoneSalute: (StreakMilestoneInfo) -> Unit = {},
+    onDismissMilestoneSalute: () -> Unit = {},
+    onPinPsychologyTile: (Int) -> Unit = {},
+    onToggleFavoritePsychologyTile: (Int) -> Unit = {},
+    onMarkPsychologyTileRead: (Int) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+    var openedHomeTileNumber by rememberSaveable { mutableStateOf<Int?>(null) }
+    var showHomeQuickResetDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (openedHomeTileNumber != null) {
+        val tile = com.example.domain.PsychologyTilesCatalog.getTileByNumber(openedHomeTileNumber!!)
+        PsychologyBookReaderDialog(
+            tile = tile,
+            isPinned = settings.pinnedPsychologyTileNumber == tile.number,
+            isFavorite = settings.favoritePsychologyTiles.contains(tile.number),
+            isRead = settings.readPsychologyTiles.contains(tile.number),
+            onPinTile = { onPinPsychologyTile(tile.number) },
+            onToggleFavorite = { onToggleFavoritePsychologyTile(tile.number) },
+            onMarkRead = { onMarkPsychologyTileRead(tile.number) },
+            onDismiss = { openedHomeTileNumber = null }
+        )
+    }
+
+    if (showHomeQuickResetDialog) {
+        QuickConfidenceResetDialog(
+            onDismiss = { showHomeQuickResetDialog = false }
+        )
+    }
+    val totalSlots = dailySlots.size
+    val completedSlots = dailySlots.count { it.isCompleted }
+    val nextAvailableSlot = dailySlots.firstOrNull { !it.isCompleted }
+    val firstConfiguredTemplate = freeTemplates.firstOrNull { it.isValid }
+
+    val groupedByPeriod = remember(dailySlots) {
+        dailySlots.groupBy { PlanGroup.fromCode(it.slot.groupCode) }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("home_screen"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Карточка «Активная сессия»
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = if (snapshot.isActiveOrPaused) 1.5.dp else 1.dp,
+                    color = if (snapshot.isActiveOrPaused) palette.primaryAccent.copy(alpha = 0.65f) else palette.primaryAccent.copy(alpha = 0.28f),
+                    shape = RoundedCornerShape(20.dp)
+                )
+                .testTag("home_workout_card"),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = palette.surface)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(palette.heroGradientStart, palette.heroGradientEnd)
+                        )
+                    )
+                    .padding(14.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Шапка карточки
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.primaryAccent.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FitnessCenter,
+                                    contentDescription = null,
+                                    tint = palette.primaryAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Активная сессия",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        when {
+                            snapshot.isRunningOrPreparing -> {
+                                StatusPillBadge(
+                                    text = "В процессе",
+                                    accentColor = palette.primaryAccent
+                                )
+                            }
+                            snapshot.isActiveOrPaused -> {
+                                StatusPillBadge(
+                                    text = "На паузе",
+                                    accentColor = palette.phasePauseAccent
+                                )
+                            }
+                            totalSlots > 0 -> {
+                                StatusPillBadge(
+                                    text = "$completedSlots из $totalSlots за день",
+                                    accentColor = if (completedSlots == totalSlots) palette.successAccent else palette.secondaryAccent
+                                )
+                            }
+                        }
+                    }
+
+                    // Компактная полоска прогресса по периодам дня: Утро · Обед · Вечер
+                    if (totalSlots > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PlanGroup.entries.sortedBy { it.order }.forEach { group ->
+                                val items = groupedByPeriod[group].orEmpty()
+                                val doneCount = items.count { it.isCompleted }
+                                val isAllDone = items.isNotEmpty() && doneCount == items.size
+                                val isCurrentGroup = nextAvailableSlot?.let {
+                                    PlanGroup.fromCode(it.slot.groupCode) == group
+                                } ?: false
+
+                                val pillBg = when {
+                                    isAllDone -> palette.successAccent.copy(alpha = 0.20f)
+                                    isCurrentGroup -> palette.primaryAccent.copy(alpha = 0.18f)
+                                    else -> palette.surfaceElevated.copy(alpha = 0.65f)
+                                }
+                                val pillBorder = when {
+                                    isAllDone -> palette.successAccent.copy(alpha = 0.65f)
+                                    isCurrentGroup -> palette.primaryAccent.copy(alpha = 0.50f)
+                                    else -> palette.outline.copy(alpha = 0.25f)
+                                }
+                                val textColor = when {
+                                    isAllDone -> palette.successAccent
+                                    isCurrentGroup -> palette.primaryAccent
+                                    else -> palette.textSecondary
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(pillBg)
+                                        .border(1.dp, pillBorder, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = group.titleRu,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = textColor,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = if (isAllDone) "✓ ${doneCount}/${items.size}" else "${doneCount}/${items.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = textColor,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    when {
+                        snapshot.isActiveOrPaused -> {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = palette.surfaceElevated.copy(alpha = 0.90f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = snapshot.protocol.titleRu,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        WorkoutMetricMiniTile(
+                                            label = "Статус",
+                                            value = snapshot.headlineCommandRu,
+                                            accent = palette.primaryAccent,
+                                            modifier = Modifier.weight(1.2f)
+                                        )
+                                        WorkoutMetricMiniTile(
+                                            label = "Цикл",
+                                            value = "${snapshot.currentRepetition}/${snapshot.totalRepetitions}",
+                                            accent = palette.secondaryAccent,
+                                            modifier = Modifier.weight(0.9f)
+                                        )
+                                        WorkoutMetricMiniTile(
+                                            label = "Осталось",
+                                            value = formatSecondsMinSec(((snapshot.remainingActiveMs + 999L) / 1000L).toInt()),
+                                            accent = palette.textPrimary,
+                                            modifier = Modifier.weight(0.9f)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = onOpenWorkout,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.primaryAccent,
+                                    contentColor = palette.onPrimaryAccent
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .testTag("btn_home_primary_workout")
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Вернуться к сессии",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        totalSlots == 0 -> {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = palette.surfaceElevated.copy(alpha = 0.82f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("zero_slots_calm_message")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Сегодня без тренировок",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = palette.secondaryAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "По расписанию назначен день отдыха.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (firstConfiguredTemplate != null) {
+                                        onStartFreeTemplate(firstConfiguredTemplate)
+                                    } else {
+                                        onOpenPlan()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.primaryAccent,
+                                    contentColor = palette.onPrimaryAccent
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .testTag("btn_home_primary_workout")
+                            ) {
+                                Text(
+                                    text = if (firstConfiguredTemplate != null) {
+                                        "Начать «${firstConfiguredTemplate.name}»"
+                                    } else {
+                                        "Открыть тренировки"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        else -> {
+                            if (nextAvailableSlot != null) {
+                                val nextGroup = PlanGroup.fromCode(nextAvailableSlot.slot.groupCode)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = palette.surfaceElevated.copy(alpha = 0.85f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${nextGroup.titleRu} · ${nextAvailableSlot.slot.titleRu}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = palette.textPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            val totalSec = ((nextAvailableSlot.slot.contractionMs + nextAvailableSlot.slot.relaxationMs) * nextAvailableSlot.slot.repetitions / 1000L).toInt()
+                                            Text(
+                                                text = formatSecondsMinSec(totalSec),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = palette.secondaryAccent,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            WorkoutMetricMiniTile(
+                                                label = "Сжатие",
+                                                value = "${nextAvailableSlot.slot.contractionMs / 1000} сек",
+                                                accent = palette.primaryAccent,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            WorkoutMetricMiniTile(
+                                                label = "Отдых",
+                                                value = "${nextAvailableSlot.slot.relaxationMs / 1000} сек",
+                                                accent = palette.secondaryAccent,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            WorkoutMetricMiniTile(
+                                                label = "Сжиманий",
+                                                value = "${nextAvailableSlot.slot.repetitions}",
+                                                accent = palette.textPrimary,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = palette.successAccent.copy(alpha = 0.14f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, palette.successAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = palette.successAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = "Все тренировки на сегодня выполнены",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = palette.successAccent,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Утро, Обед и Вечер полностью закрыты.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = palette.textSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (nextAvailableSlot != null) {
+                                            onStartNextSlot(nextAvailableSlot)
+                                        } else {
+                                            onOpenPlan()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.primaryAccent,
+                                        contentColor = palette.onPrimaryAccent
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .heightIn(min = 44.dp)
+                                        .testTag("btn_home_primary_workout")
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (nextAvailableSlot != null) "Запустить" else "К расписанию",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = onOpenPlan,
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .testTag("btn_home_open_plan")
+                                ) {
+                                    Text(
+                                        text = "Все сессии",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Календарь «Цепочка стабильности», мотивация и Недельный/Месячный обзор
+        WeeklyOverviewCard(
+            overview = weeklyOverview,
+            isWorkoutActiveOrPaused = snapshot.isActiveOrPaused,
+            onSelectDay = onSelectOverviewDay,
+            onToggleFreezeDate = onToggleFreezeDate,
+            onStartStreakRescueBlitz = onStartStreakRescueBlitz,
+            celebratedMilestone = celebratedMilestone,
+            onTriggerMilestoneSalute = onTriggerMilestoneSalute,
+            onDismissMilestoneSalute = onDismissMilestoneSalute
+        )
+
+        // 3. Закреплённая мысль дня из «100 Плиток Внутренней Опоры» + кнопка «⚡ 30 сек перед разговором»
+        PinnedPsychologyInsightHomeCard(
+            settings = settings,
+            onOpenTileReader = { num -> openedHomeTileNumber = num },
+            onOpenQuickReset = { showHomeQuickResetDialog = true },
+            onOpenPsychologyMatrix = onOpenProgress
+        )
+
+        // 4. Виджет Индекса баланса мышц и Звания мастерства
+        CompactMuscleBalanceHomeWidget(
+            state = muscleBalanceState,
+            onOpenFullBalance = onOpenProgress
+        )
+    }
+}
+
+@Composable
+private fun StatusPillBadge(
+    text: String,
+    accentColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = accentColor.copy(alpha = 0.16f),
+        modifier = Modifier.border(
+            1.dp,
+            accentColor.copy(alpha = 0.45f),
+            RoundedCornerShape(999.dp)
+        )
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = accentColor,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+private fun WorkoutMetricMiniTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.surface.copy(alpha = 0.82f))
+            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.textSecondary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.textPrimary,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun formatHoldDurationCompactRu(holdSeconds: Int): String {
+    if (holdSeconds <= 0) return "0 с"
+    val min = holdSeconds / 60
+    val sec = holdSeconds % 60
+    return when {
+        min == 0 -> "${sec} с"
+        sec == 0 -> "${min} мин"
+        else -> "${min}м ${sec}с"
+    }
+}
+
+private fun monthFullTitleRu(month: Int, year: Int): String {
+    val name = when (month) {
+        1 -> "Январь"
+        2 -> "Февраль"
+        3 -> "Март"
+        4 -> "Апрель"
+        5 -> "Май"
+        6 -> "Июнь"
+        7 -> "Июль"
+        8 -> "Август"
+        9 -> "Сентябрь"
+        10 -> "Октябрь"
+        11 -> "Ноябрь"
+        12 -> "Декабрь"
+        else -> ""
+    }
+    return "$name $year"
+}
+
+private fun dayOfWeekShortLabelRu(isoDay: Int): String = when (isoDay) {
+    1 -> "Пн"
+    2 -> "Вт"
+    3 -> "Ср"
+    4 -> "Чт"
+    5 -> "Пт"
+    6 -> "Сб"
+    7 -> "Вс"
+    else -> ""
+}
+
+private fun monthGenitiveShortRu(month: Int): String = when (month) {
+    1 -> "янв."
+    2 -> "февр."
+    3 -> "мар."
+    4 -> "апр."
+    5 -> "мая"
+    6 -> "июн."
+    7 -> "июл."
+    8 -> "авг."
+    9 -> "сент."
+    10 -> "окт."
+    11 -> "нояб."
+    12 -> "дек."
+    else -> ""
+}
+
+/**
+ * Переработанный блок статистики Velaris для Samsung S25 Ultra:
+ * - Крупная, спокойная типографика без визуального шума и лишних рамок;
+ * - Единый календарь с переключением месяцев (без переключателя «Неделя / Тепловая карта»);
+ * - Каждая ячейка объединяет дату, интенсивность активности и число сессий без сложной легенды;
+ * - По нажатию на день показывается краткий итог: обязательная программа, дополнительные занятия и время тренировки;
+ * - Подробный список сессий вынесен ниже в раскрываемую историю занятий.
+ */
+@Composable
+fun WeeklyOverviewCard(
+    overview: WeeklyOverviewState,
+    isWorkoutActiveOrPaused: Boolean = false,
+    onSelectDay: (String) -> Unit,
+    onToggleFreezeDate: (String) -> Unit = {},
+    onStartStreakRescueBlitz: () -> Unit = {},
+    celebratedMilestone: StreakMilestoneInfo? = null,
+    onTriggerMilestoneSalute: (StreakMilestoneInfo) -> Unit = {},
+    onDismissMilestoneSalute: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+    var monthOffset by rememberSaveable { mutableStateOf(0) }
+    var isHistoryExpanded by rememberSaveable { mutableStateOf(false) }
+    var inspectedMilestoneDays by rememberSaveable { mutableStateOf<Int?>(null) }
+
+    val todayDateStr = remember(overview.days) {
+        overview.days.lastOrNull()?.localDate ?: LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+    }
+    val todayDate = remember(todayDateStr) {
+        runCatching { LocalDate.parse(todayDateStr) }.getOrElse { LocalDate.now() }
+    }
+    val displayedYearMonth = remember(todayDate, monthOffset) {
+        YearMonth.from(todayDate).plusMonths(monthOffset.toLong())
+    }
+
+    val selectedSummary: WeeklyDaySummary? = remember(overview, todayDateStr) {
+        overview.selectedDaySummary ?: overview.days.lastOrNull()
+    }
+
+    val activeSaluteMilestone: StreakMilestoneInfo? = celebratedMilestone
+        ?: overview.milestones.firstOrNull { it.targetDays == inspectedMilestoneDays }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, palette.outline.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+            .testTag("weekly_overview_card"),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = palette.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // 1. Крупная спокойная шапка статистики + Серия и Заморозка
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = palette.surfaceElevated.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("streak_motivation_banner")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Статистика и ритм",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.textSecondary,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Серия ${overview.currentStreakDays} дн.",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("streak_current_days_text")
+                            )
+                            Text(
+                                text = buildString {
+                                    append(overview.rankTitleRu)
+                                    if (overview.bestStreakDays > 0) {
+                                        append(" · Рекорд ${overview.bestStreakDays} дн.")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.surface,
+                            modifier = Modifier.testTag("streak_freeze_shields_badge")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "❄️ ${overview.availableFreezeShields}/${overview.maxFreezeShields}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = palette.secondaryAccent,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "Защита серии",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    // 3 крупные спокойные плитки ключевых показателей без лишних рамок
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StatKpiTile(
+                            valueText = overview.totalRealCompletionsInWeek.toString(),
+                            labelText = "За 7 дней",
+                            accentColor = palette.primaryAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatKpiTile(
+                            valueText = formatHoldDurationCompactRu(
+                                if (overview.totalHoldSecondsInWeek > 0) overview.totalHoldSecondsInWeek else overview.totalHoldSecondsAllTime
+                            ),
+                            labelText = "Чистое сжатие",
+                            accentColor = palette.secondaryAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatKpiTile(
+                            valueText = overview.totalRealCompletionsAllTime.toString(),
+                            labelText = "Всего сессий",
+                            accentColor = palette.successAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Прогресс до следующего рубежа и компактная строка жетонов
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("streak_milestone_progress_row")
+                    ) {
+                        val remainingToMilestone = (overview.nextMilestoneDays - overview.currentStreakDays).coerceAtLeast(1)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Цель: «${overview.nextMilestoneTitleRu}» (${overview.nextMilestoneDays} дн.)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Ещё $remainingToMilestone дн.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.primaryAccent,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.surface)
+                        ) {
+                            val barFill = overview.milestoneProgressFraction.coerceIn(0.06f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(barFill)
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(palette.primaryAccent, palette.successAccent)
+                                        )
+                                    )
+                            )
+                        }
+
+                        if (overview.milestones.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("milestone_tokens_showcase_section")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("milestone_tokens_showcase_row"),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    overview.milestones.forEach { badge ->
+                                        val isInspected = activeSaluteMilestone?.targetDays == badge.targetDays
+                                        val tokenBg = when {
+                                            isInspected -> palette.selectedContainer
+                                            badge.isUnlocked -> palette.successAccent.copy(alpha = 0.16f)
+                                            badge.isCurrentTarget -> palette.primaryAccent.copy(alpha = 0.12f)
+                                            else -> palette.surface.copy(alpha = 0.85f)
+                                        }
+                                        val labelColor = when {
+                                            badge.isUnlocked -> palette.successAccent
+                                            badge.isCurrentTarget -> palette.primaryAccent
+                                            else -> palette.textSecondary
+                                        }
+
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(tokenBg)
+                                                .clickable {
+                                                    inspectedMilestoneDays = badge.targetDays
+                                                    onTriggerMilestoneSalute(badge)
+                                                }
+                                                .padding(vertical = 6.dp, horizontal = 2.dp)
+                                                .testTag("milestone_token_${badge.targetDays}"),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                text = badge.badgeEmoji,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = "${badge.targetDays}д",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = labelColor,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Детали выбранного жетона (по клику)
+                    if (activeSaluteMilestone != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("milestone_salute_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${activeSaluteMilestone.badgeEmoji} ${activeSaluteMilestone.titleRu} · ${activeSaluteMilestone.targetDays} дн.",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (activeSaluteMilestone.isUnlocked) "Открыт ✓" else "Впереди",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (activeSaluteMilestone.isUnlocked) palette.successAccent else palette.primaryAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                if (activeSaluteMilestone.descriptionRu.isNotBlank()) {
+                                    Text(
+                                        text = activeSaluteMilestone.descriptionRu,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textSecondary
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onTriggerMilestoneSalute(activeSaluteMilestone) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1.3f)
+                                            .heightIn(min = 42.dp)
+                                            .testTag("btn_play_milestone_salute")
+                                    ) {
+                                        Text(
+                                            text = "🎉 Салют",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.primaryAccent,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            inspectedMilestoneDays = null
+                                            onDismissMilestoneSalute()
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 42.dp)
+                                            .testTag("btn_close_milestone_salute")
+                                    ) {
+                                        Text(
+                                            text = "Скрыть",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.textSecondary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Спокойный блок задачи дня и быстрого 60-сек блица
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("daily_motivation_quest_box")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("week_vs_prev_week_banner"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = overview.dailyQuestTitleRu,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = overview.weekDeltaBadgeTextRu,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.secondaryAccent,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("week_delta_badge")
+                            )
+                        }
+
+                        if (!isWorkoutActiveOrPaused) {
+                            val isUrgentRescue = !overview.isTodayActiveInStreak
+                            Button(
+                                onClick = onStartStreakRescueBlitz,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isUrgentRescue) {
+                                        palette.primaryAccent
+                                    } else {
+                                        palette.surface
+                                    },
+                                    contentColor = if (isUrgentRescue) {
+                                        palette.onPrimaryAccent
+                                    } else {
+                                        palette.primaryAccent
+                                    }
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 46.dp)
+                                    .testTag("btn_streak_rescue_blitz")
+                            ) {
+                                Text(
+                                    text = if (isUrgentRescue) {
+                                        "⚡ Блиц-спасение серии за 60 сек"
+                                    } else {
+                                        "⚡ Быстрый блиц-подход (60 сек)"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!overview.hasAnyRealData) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.surfaceElevated.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("weekly_overview_empty_state")
+                ) {
+                    Text(
+                        text = "Завершите первую тренировку — в календаре появятся выполненные сессии и время занятий.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+
+            // 2. Единый календарь с переключением месяцев (без переключателя «Неделя / Тепловая карта» и без сложной легенды)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = palette.surfaceElevated.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("monthly_calendar_section")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Шапка календаря с крупными кнопками переключения месяцев (Samsung S25 Ultra: 44dp+ зоны касания)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("monthly_calendar_header"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.surface,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    monthOffset = (monthOffset - 1).coerceAtLeast(-11)
+                                }
+                                .testTag("btn_calendar_prev_month")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "‹",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = monthOffset != 0) { monthOffset = 0 }
+                        ) {
+                            Text(
+                                text = monthFullTitleRu(displayedYearMonth.monthValue, displayedYearMonth.year),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                modifier = Modifier.testTag("monthly_calendar_title")
+                            )
+                            Text(
+                                text = if (monthOffset == 0) {
+                                    "Нажмите на день для итогов"
+                                } else {
+                                    "Нажмите, чтобы вернуться к текущему месяцу"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (monthOffset == 0) palette.textSecondary else palette.primaryAccent,
+                                maxLines = 1
+                            )
+                        }
+
+                        val canGoNext = monthOffset < 0
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (canGoNext) palette.surface else palette.surface.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = canGoNext) {
+                                    if (monthOffset < 0) monthOffset += 1
+                                }
+                                .testTag("btn_calendar_next_month")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "›",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = if (canGoNext) palette.textPrimary else palette.disabledContent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    // Сводная строка месяца + Переключатель 3 слоёв интерактивного Хитмапа
+                    var heatmapLayerMode by rememberSaveable { mutableStateOf("STAGES") }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surface.copy(alpha = 0.85f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("monthly_summary_metrics_strip"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Активных: ${overview.activeDaysInMonth} дн.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "★ Золотых: ${overview.perfectDaysInMonth}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.warningAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Удержание: ${formatHoldDurationCompactRu(overview.totalHoldSecondsInWeek)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.primaryAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surface)
+                            .padding(4.dp)
+                            .testTag("heatmap_layer_mode_row"),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            "STAGES" to "Этапы (У·О·В)",
+                            "SECONDS" to "Секунды",
+                            "INTENSITY" to "Интенсивность"
+                        ).forEach { (modeKey, modeLabel) ->
+                            val isModeSelected = heatmapLayerMode == modeKey
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (isModeSelected) palette.primaryAccent else Color.Transparent)
+                                    .clickable { heatmapLayerMode = modeKey }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp)
+                                    .testTag("heatmap_mode_$modeKey"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = modeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isModeSelected) palette.onPrimaryAccent else palette.textSecondary,
+                                    fontWeight = if (isModeSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Дни недели (Пн .. Вс)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEach { dayName ->
+                            Text(
+                                text = dayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.textSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    // Сетка дней выбранного месяца (объединяет дату, интенсивность и количество сессий)
+                    val firstDayOfMonth = remember(displayedYearMonth) { displayedYearMonth.atDay(1) }
+                    val daysInMonth = remember(displayedYearMonth) { displayedYearMonth.lengthOfMonth() }
+                    val leadingEmptyCells = remember(firstDayOfMonth) { firstDayOfMonth.dayOfWeek.value - 1 }
+                    val totalCells = remember(leadingEmptyCells, daysInMonth) {
+                        val raw = leadingEmptyCells + daysInMonth
+                        val rem = raw % 7
+                        if (rem == 0) raw else raw + (7 - rem)
+                    }
+                    val weeksCount = totalCells / 7
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("stability_heatmap_grid"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (weekIdx in 0 until weeksCount) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                for (dayOfWeekIdx in 0 until 7) {
+                                    val cellIndex = weekIdx * 7 + dayOfWeekIdx
+                                    val dayNumber = cellIndex - leadingEmptyCells + 1
+                                    if (dayNumber !in 1..daysInMonth) {
+                                        Spacer(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(54.dp)
+                                        )
+                                    } else {
+                                        val cellDate = displayedYearMonth.atDay(dayNumber)
+                                        val cellDateKey = cellDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
+                                        val dayData = overview.calendarDaysByDate[cellDateKey]
+                                            ?: overview.heatmapDays.firstOrNull { it.localDate == cellDateKey }
+                                            ?: WeeklyDaySummary(
+                                                localDate = cellDateKey,
+                                                shortLabelRu = dayOfWeekShortLabelRu(cellDate.dayOfWeek.value),
+                                                dayOfMonthLabel = dayNumber.toString(),
+                                                monthShortRu = monthGenitiveShortRu(cellDate.monthValue),
+                                                isToday = cellDateKey == todayDateStr,
+                                                completedCount = 0,
+                                                assignedCount = 9,
+                                                plannedCompletedCount = 0,
+                                                freeCompletedCount = 0,
+                                                completedTitlesRu = emptyList()
+                                            )
+
+                                        val isSelected = dayData.localDate == selectedSummary?.localDate
+                                        val hasSessions = dayData.completedCount > 0
+
+                                        val cellBg = when {
+                                            dayData.intensityLevel >= 3 -> palette.successAccent.copy(alpha = 0.24f)
+                                            dayData.intensityLevel == 2 -> palette.primaryAccent.copy(alpha = 0.17f)
+                                            dayData.intensityLevel == 1 -> palette.primaryAccent.copy(alpha = 0.10f)
+                                            dayData.isFrozen -> palette.secondaryAccent.copy(alpha = 0.14f)
+                                            isSelected -> palette.selectedContainer.copy(alpha = 0.55f)
+                                            else -> palette.surface.copy(alpha = 0.88f)
+                                        }
+
+                                        val isGoldenDay = dayData.closedPeriodsCount >= 3 ||
+                                            (dayData.assignedCount > 0 && dayData.plannedCompletedCount >= dayData.assignedCount)
+
+                                        val borderMod = when {
+                                            isSelected -> Modifier.border(
+                                                width = 2.dp,
+                                                color = palette.selectedBorder,
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            isGoldenDay -> Modifier.border(
+                                                width = 1.5.dp,
+                                                color = palette.warningAccent.copy(alpha = 0.85f),
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            dayData.isToday -> Modifier.border(
+                                                width = 1.5.dp,
+                                                color = palette.primaryAccent.copy(alpha = 0.65f),
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            else -> Modifier
+                                        }
+
+                                        val sessionLabel = when {
+                                            dayData.isFrozen && !hasSessions -> "❄️"
+                                            heatmapLayerMode == "SECONDS" && dayData.holdSecondsTotal > 0 -> "${dayData.holdSecondsTotal}с"
+                                            heatmapLayerMode == "SECONDS" && hasSessions -> "${dayData.completedCount}с"
+                                            isGoldenDay -> "★ ${dayData.completedCount}"
+                                            hasSessions -> "${dayData.completedCount}"
+                                            else -> ""
+                                        }
+
+                                        val sessionLabelColor = when {
+                                            isGoldenDay -> palette.warningAccent
+                                            dayData.intensityLevel >= 3 -> palette.successAccent
+                                            hasSessions -> palette.primaryAccent
+                                            dayData.isFrozen -> palette.secondaryAccent
+                                            else -> Color.Transparent
+                                        }
+
+                                        val barFraction = when {
+                                            dayData.intensityLevel >= 3 -> 1f
+                                            dayData.intensityLevel == 2 -> 0.66f
+                                            dayData.intensityLevel == 1 -> 0.36f
+                                            dayData.isFrozen -> 0.5f
+                                            else -> 0f
+                                        }
+
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(54.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(cellBg)
+                                                .then(borderMod)
+                                                .clickable { onSelectDay(dayData.localDate) }
+                                                .padding(vertical = 5.dp, horizontal = 3.dp)
+                                                .semantics {
+                                                    contentDescription = "${dayData.shortLabelRu} ${dayData.dayOfMonthLabel}: сессий ${dayData.completedCount}"
+                                                }
+                                                .testTag("heatmap_day_${dayData.localDate}"),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = dayData.dayOfMonthLabel,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = if (isSelected) palette.primaryAccent else palette.textPrimary,
+                                                fontWeight = if (isSelected || dayData.isToday || hasSessions) FontWeight.ExtraBold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+
+                                            if (sessionLabel.isNotEmpty()) {
+                                                Text(
+                                                    text = sessionLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = sessionLabelColor,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            } else {
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                            }
+
+                                            if (heatmapLayerMode == "STAGES") {
+                                                // 3 мини-индикатора периодов дня: Утро · Обед · Вечер
+                                                val filledStages = when {
+                                                    dayData.closedPeriodsCount > 0 -> dayData.closedPeriodsCount.coerceIn(0, 3)
+                                                    dayData.completedCount >= 3 -> 3
+                                                    else -> dayData.completedCount.coerceIn(0, 3)
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(0.82f),
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    for (stageIdx in 1..3) {
+                                                        val stageActive = stageIdx <= filledStages
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .height(3.dp)
+                                                                .clip(RoundedCornerShape(999.dp))
+                                                                .background(
+                                                                    when {
+                                                                        isGoldenDay && stageActive -> palette.warningAccent
+                                                                        stageActive -> palette.successAccent
+                                                                        dayData.isFrozen -> palette.secondaryAccent.copy(alpha = 0.55f)
+                                                                        else -> palette.outline.copy(alpha = 0.18f)
+                                                                    }
+                                                                )
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(0.76f)
+                                                        .height(3.dp)
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(
+                                                            if (barFraction > 0f) {
+                                                                palette.outline.copy(alpha = 0.18f)
+                                                            } else {
+                                                                Color.Transparent
+                                                            }
+                                                        )
+                                                ) {
+                                                    if (barFraction > 0f) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth(barFraction)
+                                                                .height(3.dp)
+                                                                .clip(RoundedCornerShape(999.dp))
+                                                                .background(
+                                                                    when {
+                                                                        dayData.intensityLevel >= 3 -> palette.successAccent
+                                                                        dayData.isFrozen -> palette.secondaryAccent
+                                                                        else -> palette.primaryAccent
+                                                                    }
+                                                                )
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Краткий итог выбранного дня (Обязательная программа, Дополнительные занятия, Время тренировки)
+            if (selectedSummary != null) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = palette.surfaceElevated.copy(alpha = 0.78f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("weekly_selected_day_details")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        val dateSuffix = if (selectedSummary.monthShortRu.isNotBlank()) {
+                            "${selectedSummary.dayOfMonthLabel} ${selectedSummary.monthShortRu}"
+                        } else {
+                            selectedSummary.dayOfMonthLabel
+                        }
+                        val dayHeader = if (selectedSummary.isToday) {
+                            "Сегодня · ${selectedSummary.shortLabelRu}, $dateSuffix"
+                        } else {
+                            "${selectedSummary.shortLabelRu}, $dateSuffix"
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = dayHeader,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            val statusColor = when {
+                                selectedSummary.completedCount > 0 -> palette.successAccent
+                                selectedSummary.isFrozen -> palette.secondaryAccent
+                                else -> palette.textSecondary
+                            }
+                            Text(
+                                text = when {
+                                    selectedSummary.completedCount > 0 -> "Сессий: ${selectedSummary.completedCount}"
+                                    selectedSummary.isFrozen -> "❄️ Защищён"
+                                    else -> "Без занятий"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = statusColor,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        val totalDurationSec = if (selectedSummary.totalWorkoutSeconds > 0) {
+                            selectedSummary.totalWorkoutSeconds
+                        } else {
+                            selectedSummary.holdSecondsTotal
+                        }
+
+                        // 3 крупных блока краткого итога дня
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("weekly_selected_day_breakdown"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DaySummaryMetricBlock(
+                                label = "Обязательная",
+                                value = "${selectedSummary.plannedCompletedCount} из ${selectedSummary.assignedCount}",
+                                subtext = when {
+                                    selectedSummary.plannedCompletedCount >= selectedSummary.assignedCount && selectedSummary.assignedCount > 0 -> "План закрыт ✓"
+                                    selectedSummary.closedPeriodsCount > 0 -> "Этапов: ${selectedSummary.closedPeriodsCount}/3"
+                                    selectedSummary.plannedCompletedCount > 0 -> "В процессе"
+                                    else -> "Не начата"
+                                },
+                                accentColor = if (selectedSummary.plannedCompletedCount > 0) palette.successAccent else palette.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            DaySummaryMetricBlock(
+                                label = "Дополнительно",
+                                value = if (selectedSummary.freeCompletedCount > 0) "+${selectedSummary.freeCompletedCount}" else "0",
+                                subtext = if (selectedSummary.freeCompletedCount > 0) "Своб. сессии" else "Без доп.",
+                                accentColor = if (selectedSummary.freeCompletedCount > 0) palette.primaryAccent else palette.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            DaySummaryMetricBlock(
+                                label = "Время",
+                                value = formatHoldDurationCompactRu(totalDurationSec),
+                                subtext = if (selectedSummary.holdSecondsTotal > 0) {
+                                    "Сжатие ${formatHoldDurationCompactRu(selectedSummary.holdSecondsTotal)}"
+                                } else {
+                                    "0 с сжатия"
+                                },
+                                accentColor = if (totalDurationSec > 0) palette.secondaryAccent else palette.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (selectedSummary.completedCount == 0 && !selectedSummary.isToday) {
+                            if (selectedSummary.isFrozen || overview.availableFreezeShields > 0) {
+                                OutlinedButton(
+                                    onClick = { onToggleFreezeDate(selectedSummary.localDate) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                        .testTag("btn_toggle_freeze_day")
+                                ) {
+                                    Text(
+                                        text = if (selectedSummary.isFrozen) {
+                                            "Снять защиту заморозки с этого дня"
+                                        } else {
+                                            "❄️ Защитить пропуск заморозкой (${overview.availableFreezeShields} дост.)"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.secondaryAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Раскрываемая история занятий (подробный список сессий перенесён ниже)
+            val selectedDayTitles = selectedSummary?.completedTitlesRu.orEmpty()
+            val selectedDaySessions = selectedSummary?.completedSessions.orEmpty()
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = palette.surfaceElevated.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("expandable_session_history_section")
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { isHistoryExpanded = !isHistoryExpanded }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("expandable_session_history_header"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "История занятий",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (selectedDayTitles.isNotEmpty()) {
+                                    "За выбранный день: ${selectedDayTitles.size} сесс."
+                                } else {
+                                    "Подробный список выполненных сессий"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Text(
+                            text = if (isHistoryExpanded) "Свернуть ▲" else "Развернуть ▼",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.primaryAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    AnimatedVisibility(visible = isHistoryExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                                .testTag("weekly_completed_titles_list"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (selectedDaySessions.isNotEmpty()) {
+                                selectedDaySessions.forEach { session ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = palette.surface,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = if (session.isMandatory) palette.successAccent else palette.primaryAccent,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        text = session.titleRu,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = palette.textPrimary,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = if (session.isMandatory) "Обязательная программа" else "Дополнительное занятие",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = palette.textSecondary
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = formatHoldDurationCompactRu(session.durationSeconds),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = palette.secondaryAccent,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (selectedDayTitles.isNotEmpty()) {
+                                selectedDayTitles.forEach { title ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = palette.surface,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = palette.successAccent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = palette.textPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "В выбранный день записей о сессиях нет. Выберите активную дату в календаре выше, чтобы посмотреть список упражнений.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary,
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DaySummaryMetricBlock(
+    label: String,
+    value: String,
+    subtext: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = palette.surface,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = accentColor,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = subtext,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatKpiTile(
+    valueText: String,
+    labelText: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.surface,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.titleMedium,
+                color = accentColor,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = labelText,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Экран «Тренировка»:
+ * - Три горизонтальные вкладки на самом верху: «Утро», «Обед», «Вечер».
+ * - Когда все 3 тренировки во вкладке «Утро» выполнены, вкладка «Утро» загорается зелёным
+ *   и экран автоматически переключается на «Обед» (а после «Обеда» — на «Вечер»).
+ * - После закрытия и повторного открытия приложения автоматически открывается текущая
+ *   незавершённая вкладка («Обед», если «Утро» уже выполнено).
+ * - В каждой вкладке («Утро», «Обед», «Вечер») ровно 3 тренировки:
+ *   1) Быстрая тренировка (100 сжиманий: 1 с сжатие / 1 с отдых);
+ *   2) Силовой контроль / Медленная тренировка (10 сжиманий: 10 с сжатие / 5 с отдых);
+ *   3) Выносливость / Очень медленные сжимания (10 сжиманий: 25 с удержание / 10 с отдых).
+ */
+@Composable
+fun VelarisPlanScreen(
+    snapshot: PhaseEngineSnapshot,
+    settings: BenchSignalSettings,
+    dailySlots: List<DailySlotWithCompletion>,
+    freeTemplates: List<FreeIntervalTemplateEntity>,
+    customPrograms: List<com.example.domain.CustomWorkoutProgram> = emptyList(),
+    onStartSlot: (DailySlotWithCompletion) -> Unit,
+    onSelectSlot: (DailySlotWithCompletion) -> Unit,
+    onStartFreeTemplate: (FreeIntervalTemplateEntity) -> Unit,
+    onSaveFreeTemplate: (FreeIntervalTemplateEntity) -> Unit,
+    onStartCustomProgram: (com.example.domain.CustomWorkoutProgram) -> Unit = {},
+    onSaveCustomProgram: (com.example.domain.CustomWorkoutProgram) -> Unit = {},
+    onDeleteCustomProgram: (String) -> Unit = {},
+    onDuplicateCustomProgram: (com.example.domain.CustomWorkoutProgram) -> Unit = {},
+    onReorderCustomPrograms: (List<com.example.domain.CustomWorkoutProgram>) -> Unit = {},
+    onReturnToWorkout: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+    val animatorsEnabled = remember {
+        runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+    }
+
+    val groupedSlots = remember(dailySlots) {
+        dailySlots.groupBy { PlanGroup.fromCode(it.slot.groupCode) }
+    }
+    val morningSlots = groupedSlots[PlanGroup.MORNING].orEmpty()
+    val noonSlots = groupedSlots[PlanGroup.NOON].orEmpty()
+    val eveningSlots = groupedSlots[PlanGroup.EVENING].orEmpty()
+
+    val isMorningCompleted = morningSlots.isNotEmpty() && morningSlots.all { it.isCompleted }
+    val isNoonCompleted = noonSlots.isNotEmpty() && noonSlots.all { it.isCompleted }
+    val isEveningCompleted = eveningSlots.isNotEmpty() && eveningSlots.all { it.isCompleted }
+
+    // Автоматический расчёт целевой вкладки:
+    // пока Утро не закрыто -> Утро; когда Утро закрыто -> Обед; когда Обед закрыт -> Вечер.
+    val targetAutoGroup = when {
+        !isMorningCompleted -> PlanGroup.MORNING
+        !isNoonCompleted -> PlanGroup.NOON
+        else -> PlanGroup.EVENING
+    }
+
+    var selectedGroupCode by rememberSaveable { mutableStateOf(targetAutoGroup.code) }
+    var lastAutoTargetGroupCode by rememberSaveable { mutableStateOf("") }
+
+    // Автоматический переход при завершении всех сессий вкладки и при входе в приложение после закрытия
+    LaunchedEffect(targetAutoGroup.code, dailySlots.isNotEmpty()) {
+        if (dailySlots.isNotEmpty() && targetAutoGroup.code != lastAutoTargetGroupCode) {
+            selectedGroupCode = targetAutoGroup.code
+            lastAutoTargetGroupCode = targetAutoGroup.code
+        }
+    }
+
+    var selectedMode by rememberSaveable { mutableStateOf("scheduled") }
+    var editingSlotIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+
+    val editingTemplate = remember(editingSlotIndex, freeTemplates) {
+        editingSlotIndex?.let { idx -> freeTemplates.firstOrNull { it.slotIndex == idx } }
+    }
+
+    val activeGroup = PlanGroup.fromCode(selectedGroupCode)
+    val activeGroupSlots = groupedSlots[activeGroup].orEmpty()
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("plan_screen"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (selectedMode == "scheduled") {
+            val totalSlots = dailySlots.size
+            val totalCompleted = dailySlots.count { it.isCompleted }
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, palette.outline.copy(alpha = 0.30f), RoundedCornerShape(20.dp))
+                    .testTag("daily_plan_persistence_card"),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = palette.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Заголовок карточки расписания
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Расписание",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Три этапа в день по 3 тренировки",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (totalSlots > 0) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            StatusPillBadge(
+                                text = "$totalCompleted / $totalSlots",
+                                accentColor = if (totalCompleted == totalSlots) palette.successAccent else palette.primaryAccent
+                            )
+                        }
+                    }
+
+                    // ТРИ ГОРИЗОНТАЛЬНЫЕ ВКЛАДКИ: УТРО | ОБЕД | ВЕЧЕР
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.backgroundTop.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, palette.outline.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                            .testTag("plan_group_tabs_row")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            PlanGroup.entries.sortedBy { it.order }.forEach { group ->
+                                val groupItems = groupedSlots[group].orEmpty()
+                                val groupCompletedCount = groupItems.count { it.isCompleted }
+                                val isGroupDone = groupItems.isNotEmpty() && groupCompletedCount == groupItems.size
+                                val isSelected = activeGroup == group
+
+                                PeriodHorizontalTab(
+                                    group = group,
+                                    completedCount = groupCompletedCount,
+                                    totalCount = groupItems.size,
+                                    isCompleted = isGroupDone,
+                                    isSelected = isSelected,
+                                    onClick = { selectedGroupCode = group.code },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
+                    if (totalSlots == 0) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.surfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("zero_slots_calm_message")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Сегодня без тренировок",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = palette.secondaryAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "По расписанию на сегодня сессии не назначены.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    } else {
+                        // Баннер выполненной группы, если все 3 сессии в выбранной вкладке закрыты
+                        val activeGroupAllDone = activeGroupSlots.isNotEmpty() && activeGroupSlots.all { it.isCompleted }
+                        if (activeGroupAllDone) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = palette.successAccent.copy(alpha = 0.15f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, palette.successAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .testTag("group_completed_banner_${activeGroup.code}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = palette.successAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "${activeGroup.titleRu}: все 3 тренировки выполнены",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.successAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        // Список из 3 тренировок выбранной вкладки (Утро / Обед / Вечер)
+                        Crossfade(
+                            targetState = activeGroup,
+                            animationSpec = tween(durationMillis = if (animatorsEnabled) 150 else 0),
+                            label = "period_slots_crossfade"
+                        ) { currentGroup ->
+                            val itemsForGroup = groupedSlots[currentGroup].orEmpty()
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                itemsForGroup.forEachIndexed { index, item ->
+                                    PeriodWorkoutCard(
+                                        stepNumber = index + 1,
+                                        item = item,
+                                        isSelected = snapshot.protocol.id == item.slot.id,
+                                        isSessionLocked = snapshot.isActiveOrPaused,
+                                        onSelectSlot = { onSelectSlot(item) },
+                                        onStartSlot = { onStartSlot(item) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (selectedMode == "free") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (editingTemplate != null) {
+                    FreeTemplateEditorCard(
+                        template = editingTemplate,
+                        onDismiss = { editingSlotIndex = null },
+                        onSave = { updated ->
+                            onSaveFreeTemplate(updated)
+                            editingSlotIndex = null
+                        }
+                    )
+                }
+
+                FreeIntervalTemplatesSection(
+                    templates = freeTemplates,
+                    isSessionLocked = snapshot.isActiveOrPaused,
+                    onStartTemplate = onStartFreeTemplate,
+                    onEditTemplate = { template -> editingSlotIndex = template.slotIndex }
+                )
+            }
+        } else {
+            WorkoutConstructorTabContent(
+                programs = customPrograms,
+                onStartProgram = onStartCustomProgram,
+                onSaveProgram = onSaveCustomProgram,
+                onDeleteProgram = onDeleteCustomProgram,
+                onDuplicateProgram = onDuplicateCustomProgram,
+                onReorderPrograms = onReorderCustomPrograms
+            )
+        }
+
+        if (selectedMode == "scheduled") ExtraWorkoutsSection(snapshot.isActiveOrPaused, onStartFreeTemplate)
+
+        // Компактный нижний переключатель дополнительных режимов (Расписание / Интервалы / Конструктор)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = palette.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, palette.outline.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                .testTag("plan_mode_switcher")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CompactModeChip(
+                    title = "Расписание",
+                    selected = selectedMode == "scheduled",
+                    onClick = { selectedMode = "scheduled" },
+                    testTag = "plan_tab_scheduled",
+                    modifier = Modifier.weight(1f)
+                )
+                CompactModeChip(
+                    title = "Интервалы",
+                    selected = selectedMode == "free",
+                    onClick = { selectedMode = "free" },
+                    testTag = "plan_tab_free",
+                    modifier = Modifier.weight(1f)
+                )
+                CompactModeChip(
+                    title = "Конструктор",
+                    selected = selectedMode == "constructor",
+                    onClick = { selectedMode = "constructor" },
+                    testTag = "plan_tab_constructor",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Горизонтальная вкладка периода дня («Утро», «Обед», «Вечер»):
+ * - Когда все 3 тренировки периода выполнены (`isCompleted = true`), вкладка загорается зелёным;
+ * - Текст всегда в одну строку без вертикальных иконок и переносов по буквам.
+ */
+@Composable
+private fun PeriodHorizontalTab(
+    group: PlanGroup,
+    completedCount: Int,
+    totalCount: Int,
+    isCompleted: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+
+    val backgroundBrush = when {
+        isCompleted && isSelected -> Brush.horizontalGradient(
+            listOf(
+                Color(0xFF10B981),
+                Color(0xFF059669)
+            )
+        )
+        isCompleted -> Brush.verticalGradient(
+            listOf(
+                Color(0xFFD1FAE5),
+                Color(0xFFA7F3D0)
+            )
+        )
+        isSelected -> Brush.horizontalGradient(
+            listOf(palette.buttonGradientStart, palette.buttonGradientEnd)
+        )
+        else -> Brush.verticalGradient(
+            listOf(palette.surfaceElevated, palette.surfaceElevated)
+        )
+    }
+
+    val borderColor = when {
+        isCompleted -> Color(0xFF059669)
+        isSelected -> palette.primaryAccent
+        else -> palette.outline.copy(alpha = 0.45f)
+    }
+
+    val titleColor = when {
+        isCompleted && isSelected -> Color.White
+        isCompleted -> Color(0xFF065F46)
+        isSelected -> palette.onPrimaryAccent
+        else -> palette.textPrimary
+    }
+
+    val badgeColor = when {
+        isCompleted && isSelected -> Color.White.copy(alpha = 0.95f)
+        isCompleted -> Color(0xFF047857)
+        isSelected -> palette.onPrimaryAccent.copy(alpha = 0.92f)
+        else -> palette.textSecondary
+    }
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(backgroundBrush)
+            .border(
+                width = if (isCompleted || isSelected) 1.5.dp else 0.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(11.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 7.dp)
+            .semantics {
+                contentDescription = "${group.titleRu}: выполнено $completedCount из $totalCount" +
+                    if (isCompleted) ", завершено" else ""
+            }
+            .testTag("plan_group_tab_${group.code}"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = group.titleRu,
+                style = MaterialTheme.typography.titleSmall,
+                color = titleColor,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (isCompleted) "✓ $completedCount/$totalCount" else "$completedCount из $totalCount",
+                style = MaterialTheme.typography.labelSmall,
+                color = badgeColor,
+                fontWeight = if (isCompleted || isSelected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+/**
+ * Карточка одной из 3 тренировок внутри вкладки «Утро», «Обед» или «Вечер».
+ */
+@Composable
+private fun PeriodWorkoutCard(
+    stepNumber: Int, item: DailySlotWithCompletion, isSelected: Boolean,
+    isSessionLocked: Boolean, onSelectSlot: () -> Unit, onStartSlot: () -> Unit
+) {
+    val palette = LocalVelarisPalette.current
+    val slot = item.slot
+    var expanded by rememberSaveable(slot.id) { mutableStateOf(false) }
+    val cSec = (slot.contractionMs / 1000L).toInt()
+    val balanceTagRu = when {
+        cSec <= 2 -> "Вклад в баланс: Тонус + Гибкость"
+        cSec in 3..14 -> "Вклад в баланс: Сила + Гибкость"
+        else -> "Вклад в баланс: Выносливость + Контроль"
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = palette.surfaceElevated,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (item.isCompleted || isSelected) 1.5.dp else 1.dp,
+                color = when {
+                    item.isCompleted -> palette.successAccent.copy(alpha = 0.55f)
+                    isSelected -> palette.primaryAccent.copy(alpha = 0.55f)
+                    else -> palette.outline.copy(alpha = 0.32f)
+                },
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(enabled = !isSessionLocked) {
+                expanded = !expanded
+                onSelectSlot()
+            }
+            .testTag("daily_slot_${slot.assignmentId}")
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("$stepNumber. ${slot.titleRu}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                    Text("${slot.contractionMs / 1000} с удержание · ${slot.relaxationMs / 1000} с отдых · ${slot.repetitions} раз",
+                        fontSize = 14.sp, color = palette.textSecondary)
+                }
+                TextButton(onClick = { expanded = !expanded; onSelectSlot() }, enabled = !isSessionLocked) {
+                    Text(
+                        if (item.isCompleted) "✓ Выполнено" else if (expanded) "Скрыть" else "Открыть",
+                        modifier = Modifier
+                            .background(
+                                if (item.isCompleted) palette.successAccent.copy(alpha = 0.16f) else palette.surfaceVariant,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = if (item.isCompleted) palette.successAccent else palette.primaryAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (expanded) {
+                Text(
+                    "${formatSecondsMinSec((((slot.contractionMs + slot.relaxationMs) * slot.repetitions) / 1000).toInt())} · $balanceTagRu",
+                    fontSize = 14.sp,
+                    color = palette.secondaryAccent,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (!item.isCompleted) {
+                    Button(
+                        onClick = onStartSlot,
+                        enabled = !isSessionLocked,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.primaryAccent,
+                            contentColor = palette.onPrimaryAccent
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("btn_start_slot_${slot.assignmentId}")
+                    ) {
+                        Text("Начать тренировку", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ExtraWorkoutsSection(locked: Boolean, onStart: (FreeIntervalTemplateEntity) -> Unit) {
+    val palette = LocalVelarisPalette.current
+    var pending by remember { mutableStateOf<FreeIntervalTemplateEntity?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Дополнительно · по желанию", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+        Text("Быстрая точечная прокачка нужной оси баланса мышц", fontSize = 14.sp, color = palette.textSecondary)
+        com.example.data.ExtraWorkoutPresets.all.forEach { template ->
+            val axisFocusRu = when (template.slotIndex) {
+                101 -> "Акцент: Тонус и быстрый отклик"
+                102 -> "Акцент: Сила и контроль дыхания"
+                else -> "Акцент: Выносливость и глубокий резерв"
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = palette.surfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, palette.outline.copy(alpha = 0.32f), RoundedCornerShape(16.dp))
+                    .clickable(enabled = !locked) { pending = template }
+                    .testTag("extra_workout_${template.slotIndex}")
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(template.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
+                    Text("${template.contractionSec} с удержание · ${template.relaxationSec} с отдых · ${template.calculatedCycles} раз",
+                        fontSize = 15.sp, color = palette.textSecondary)
+                    Text("${formatSecondsMinSec(template.actualDurationSec)} · $axisFocusRu", fontSize = 14.sp, color = palette.primaryAccent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+    pending?.let { template ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text(template.name, fontWeight = FontWeight.Bold) },
+            text = {
+                Text("${template.calculatedCycles} повторов: удержание ${template.contractionSec} с, отдых ${template.relaxationSec} с.\nДлительность: ${formatSecondsMinSec(template.actualDurationSec)}")
+            },
+            confirmButton = {
+                Button(
+                    enabled = !locked,
+                    onClick = { pending = null; onStart(template) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.primaryAccent,
+                        contentColor = palette.onPrimaryAccent
+                    )
+                ) {
+                    Text("Начать", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { pending = null }) {
+                    Text("Отмена", color = palette.textPrimary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CompactModeChip(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+    val bgColor = if (selected) palette.primaryAccent else palette.surfaceElevated
+    val contentColor = if (selected) palette.onPrimaryAccent else palette.textSecondary
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bgColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = contentColor,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Секция «Мои интервалы» с 5 сохраняемыми шаблонами.
+ */
+@Composable
+fun FreeIntervalTemplatesSection(
+    templates: List<FreeIntervalTemplateEntity>,
+    isSessionLocked: Boolean,
+    onStartTemplate: (FreeIntervalTemplateEntity) -> Unit,
+    onEditTemplate: (FreeIntervalTemplateEntity) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, palette.outline.copy(alpha = 0.30f), RoundedCornerShape(20.dp))
+            .testTag("free_interval_templates_section"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = palette.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Мои интервалы (5 шаблонов)",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = palette.surfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("free_intervals_disclaimer_caption")
+            ) {
+                Text(
+                    text = "Ваши интервалы. Приложение не оценивает подходящую нагрузку",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.secondaryAccent,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+
+            if (isSessionLocked) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.warningAccent.copy(alpha = 0.16f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = palette.warningAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Сейчас уже выполняется или стоит на паузе другая тренировка.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.warningAccent,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            templates.forEach { template ->
+                val calc = calculateFreeCycles(
+                    targetMinutes = template.targetDurationMinutes,
+                    targetSeconds = template.targetDurationSeconds,
+                    contractionSec = template.contractionSec,
+                    relaxationSec = template.relaxationSec
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surfaceElevated)
+                        .border(
+                            width = 1.dp,
+                            color = if (calc.isValid) palette.outline.copy(alpha = 0.30f) else palette.errorAccent.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .padding(12.dp)
+                        .testTag("free_template_card_${template.slotIndex}"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = template.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusPillBadge(
+                            text = "#${template.slotIndex + 1}",
+                            accentColor = palette.secondaryAccent
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        WorkoutMetricMiniTile(
+                            label = "Удержание",
+                            value = "${template.contractionSec} сек",
+                            accent = palette.primaryAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        WorkoutMetricMiniTile(
+                            label = "Отдых",
+                            value = "${template.relaxationSec} сек",
+                            accent = palette.secondaryAccent,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Text(
+                        text = calc.summaryRu,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (calc.isValid) palette.secondaryAccent else palette.errorAccent,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.testTag("free_template_summary_${template.slotIndex}")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onStartTemplate(template) },
+                            enabled = !isSessionLocked && calc.isValid && template.isValid,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.primaryAccent,
+                                contentColor = palette.onPrimaryAccent,
+                                disabledContainerColor = palette.disabledContainer,
+                                disabledContentColor = palette.disabledContent
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .heightIn(min = 40.dp)
+                                .testTag("btn_start_free_${template.slotIndex}")
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Начать", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = { onEditTemplate(template) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .testTag("btn_edit_free_${template.slotIndex}")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "Изменить",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Редактор шаблона «Мои интервалы».
+ */
+@Composable
+private fun FreeTemplateEditorCard(
+    template: FreeIntervalTemplateEntity,
+    onDismiss: () -> Unit,
+    onSave: (FreeIntervalTemplateEntity) -> Unit
+) {
+    val palette = LocalVelarisPalette.current
+
+    var nameInput by rememberSaveable(template.slotIndex) { mutableStateOf(template.name) }
+    var minutesInput by rememberSaveable(template.slotIndex) { mutableStateOf(template.targetDurationMinutes.toString()) }
+    var secondsInput by rememberSaveable(template.slotIndex) { mutableStateOf(template.targetDurationSeconds.toString()) }
+    var contractionInput by rememberSaveable(template.slotIndex) { mutableStateOf(template.contractionSec.toString()) }
+    var relaxationInput by rememberSaveable(template.slotIndex) { mutableStateOf(template.relaxationSec.toString()) }
+    var showUnsavedConfirm by rememberSaveable(template.slotIndex) { mutableStateOf(false) }
+
+    val parsedMin = minutesInput.trim().toIntOrNull()
+    val parsedSec = secondsInput.trim().toIntOrNull()
+    val parsedCon = contractionInput.trim().toIntOrNull()
+    val parsedRel = relaxationInput.trim().toIntOrNull()
+
+    val nameError = if (nameInput.trim().isEmpty()) "Введите название шаблона" else null
+    val minutesError = when {
+        parsedMin == null -> "Укажите целое число минут (0–90)"
+        parsedMin !in 0..90 -> "Минуты должны быть от 0 до 90"
+        else -> null
+    }
+    val secondsError = when {
+        parsedSec == null -> "Укажите секунды (0–59)"
+        parsedSec !in 0..59 -> "Секунды должны быть от 0 до 59"
+        else -> null
+    }
+    val contractionError = when {
+        parsedCon == null -> "Укажите секунды удержания (1–120)"
+        parsedCon !in 1..120 -> "Удержание должно быть от 1 до 120 секунд"
+        else -> null
+    }
+    val relaxationError = when {
+        parsedRel == null -> "Укажите секунды отдыха (1–120)"
+        parsedRel !in 1..120 -> "Отдых должен быть от 1 до 120 секунд"
+        else -> null
+    }
+
+    val calc = calculateFreeCycles(
+        targetMinutes = parsedMin ?: -1,
+        targetSeconds = parsedSec ?: -1,
+        contractionSec = parsedCon ?: -1,
+        relaxationSec = parsedRel ?: -1
+    )
+
+    val fieldError = nameError ?: minutesError ?: secondsError ?: contractionError ?: relaxationError
+    val isFormValid = fieldError == null && calc.isValid
+
+    val hasUnsavedChanges = nameInput.trim() != template.name ||
+        minutesInput.trim() != template.targetDurationMinutes.toString() ||
+        secondsInput.trim() != template.targetDurationSeconds.toString() ||
+        contractionInput.trim() != template.contractionSec.toString() ||
+        relaxationInput.trim() != template.relaxationSec.toString()
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .border(1.5.dp, palette.primaryAccent, RoundedCornerShape(18.dp))
+            .testTag("free_template_editor_dialog"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = palette.surfaceElevated)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Настройка шаблона ${template.slotIndex + 1}",
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = {
+                    nameInput = it
+                    showUnsavedConfirm = false
+                },
+                label = { Text("Название шаблона") },
+                isError = nameError != null,
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_template_name_input")
+            )
+
+            Text(
+                text = "Желаемая продолжительность (до 90 минут):",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.textSecondary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = minutesInput,
+                    onValueChange = {
+                        minutesInput = it.filter { ch -> ch.isDigit() }.take(3)
+                        showUnsavedConfirm = false
+                    },
+                    label = { Text("Мин (0–90)") },
+                    isError = minutesError != null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("edit_template_minutes_input")
+                )
+                OutlinedTextField(
+                    value = secondsInput,
+                    onValueChange = {
+                        secondsInput = it.filter { ch -> ch.isDigit() }.take(2)
+                        showUnsavedConfirm = false
+                    },
+                    label = { Text("Сек (0–59)") },
+                    isError = secondsError != null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("edit_template_seconds_input")
+                )
+            }
+
+            Text(
+                text = "Интервалы одного цикла (в секундах):",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.textSecondary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = contractionInput,
+                    onValueChange = {
+                        contractionInput = it.filter { ch -> ch.isDigit() }.take(3)
+                        showUnsavedConfirm = false
+                    },
+                    label = { Text("Удержание (с)") },
+                    isError = contractionError != null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("edit_template_contraction_input")
+                )
+                OutlinedTextField(
+                    value = relaxationInput,
+                    onValueChange = {
+                        relaxationInput = it.filter { ch -> ch.isDigit() }.take(3)
+                        showUnsavedConfirm = false
+                    },
+                    label = { Text("Отдых (с)") },
+                    isError = relaxationError != null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("edit_template_relaxation_input")
+                )
+            }
+
+            val displayMessage = fieldError ?: calc.summaryRu
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isFormValid) {
+                    palette.primaryAccent.copy(alpha = 0.16f)
+                } else {
+                    palette.errorAccent.copy(alpha = 0.18f)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(if (isFormValid) "free_template_calc_preview" else "free_template_validation_error")
+            ) {
+                Text(
+                    text = displayMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isFormValid) palette.secondaryAccent else palette.errorAccent,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+
+            if (showUnsavedConfirm && hasUnsavedChanges) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.warningAccent.copy(alpha = 0.18f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("unsaved_changes_confirm_bar")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "В шаблоне есть несохранённые изменения. Закрыть без сохранения?",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.warningAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showUnsavedConfirm = false },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 40.dp)
+                            ) {
+                                Text("Остаться", color = palette.textPrimary)
+                            }
+                            Button(
+                                onClick = onDismiss,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.errorAccent,
+                                    contentColor = palette.onPrimaryAccent
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 40.dp)
+                                    .testTag("btn_discard_unsaved_template")
+                            ) {
+                                Text("Сбросить", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (hasUnsavedChanges) {
+                            showUnsavedConfirm = true
+                        } else {
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .testTag("btn_cancel_free_template")
+                ) {
+                    Text("Отмена", color = palette.textPrimary)
+                }
+
+                Button(
+                    onClick = {
+                        if (isFormValid && parsedMin != null && parsedSec != null && parsedCon != null && parsedRel != null) {
+                            onSave(
+                                template.copy(
+                                    name = nameInput.trim(),
+                                    targetDurationMinutes = parsedMin,
+                                    targetDurationSeconds = parsedSec,
+                                    contractionSec = parsedCon,
+                                    relaxationSec = parsedRel,
+                                    isConfigured = true
+                                )
+                            )
+                        }
+                    },
+                    enabled = isFormValid,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.primaryAccent,
+                        contentColor = palette.onPrimaryAccent,
+                        disabledContainerColor = palette.disabledContainer,
+                        disabledContentColor = palette.disabledContent
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .testTag("btn_save_free_template")
+                ) {
+                    Text("Сохранить", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
