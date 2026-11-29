@@ -151,6 +151,13 @@ class BenchTimerService : Service() {
                 if (snap.status == RunStatus.STOPPED) stopLoopAndLeaveForeground()
             }
 
+            ACTION_COMPLETE_EARLY -> {
+                val snap = BenchSessionCoordinator.completeSessionEarly()
+                releaseWakeLockSafely()
+                updateForegroundNotification(snap, force = true)
+                stopLoopAndLeaveForeground()
+            }
+
             else -> {
                 // Если система перезапустила сервис после нехватки памяти (process death recovery)
                 val current = BenchSessionCoordinator.engineSnapshot.value
@@ -440,6 +447,7 @@ class BenchTimerService : Service() {
         const val ACTION_RESUME_MANUAL = "com.velaris.app.action.RESUME_MANUAL"
         const val ACTION_REQUEST_STOP = "com.velaris.app.action.REQUEST_STOP"
         const val ACTION_CONFIRM_STOP = "com.velaris.app.action.CONFIRM_STOP"
+        const val ACTION_COMPLETE_EARLY = "com.velaris.app.action.COMPLETE_EARLY"
 
         fun sendCommand(context: Context, action: String) {
             val intent = Intent(context, BenchTimerService::class.java).apply {

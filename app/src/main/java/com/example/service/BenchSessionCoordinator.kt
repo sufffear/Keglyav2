@@ -810,6 +810,26 @@ object BenchSessionCoordinator {
                             "Повторный зачёт слота ${snapshot.slotId} заблокирован уникальным ограничением Room"
                         )
                     }
+
+                    // Если завершено одно из 3 дополнительных упражнений (101, 102, 103) —
+                    // закрываем его до тех пор, пока не будут пройдены остальные два в тройке.
+                    if (snapshot.protocol.id.startsWith("free_slot_")) {
+                        val completedPresetId = snapshot.protocol.id.removePrefix("free_slot_").toIntOrNull()
+                        if (completedPresetId != null && completedPresetId in 101..103) {
+                            val currentCycle = _settings.value.completedExtraPresetIdsCycle
+                            val updatedCycle = currentCycle + completedPresetId
+                            val allThreeIds = setOf(101, 102, 103)
+                            val nextCycle = if (updatedCycle.containsAll(allThreeIds)) {
+                                appendLog("TRIAD_CYCLE", "Все 3 дополнительных упражнения пройдены — цикл разблокирован заново")
+                                emptySet()
+                            } else {
+                                appendLog("TRIAD_CYCLE", "Упражнение #$completedPresetId закрыто до завершения остальных (${updatedCycle.size}/3)")
+                                updatedCycle
+                            }
+                            updateSettings { it.copy(completedExtraPresetIdsCycle = nextCycle) }
+                        }
+                    }
+
                     val isDemo = isCurrentModeDemo()
                     val slots = repo.getOrCreateDailySlots(
                         localDate = activeDateKey(),
@@ -1107,6 +1127,13 @@ object BenchSessionCoordinator {
             appendLog("GUARD", "Попытка запуска незаполненного или некорректного шаблона «${template.name}» заблокирована")
             return false
         }
+        if (template.slotIndex in 101..103 && template.slotIndex in _settings.value.completedExtraPresetIdsCycle) {
+            appendLog(
+                "GUARD",
+                "Упражнение «${template.name}» уже пройдено и закрыто до завершения остальных двух упражнений цикла"
+            )
+            return false
+        }
 
         refreshHardwareStatus()
         val hw = _hardwareStatus.value
@@ -1287,6 +1314,16 @@ object BenchSessionCoordinator {
         val snap = phaseEngine.confirmStop()
         _engineSnapshot.value = snap
         if (snap.status == RunStatus.STOPPED) audioVibrationEngine?.abandonSessionAudioFocus()
+        return snap
+    }
+
+    @Synchronized
+    fun completeSessionEarly(): PhaseEngineSnapshot {
+        val snap = phaseEngine.completeEarly()
+        _engineSnapshot.value = snap
+        if (snap.status == RunStatus.COMPLETED) {
+            audioVibrationEngine?.abandonSessionAudioFocus()
+        }
         return snap
     }
 

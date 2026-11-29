@@ -42,7 +42,8 @@ data class BenchSignalSettings(
     val lastPsychologyUnlockDate: String = "",
     val pinnedPsychologyTileNumber: Int = 1,
     val favoritePsychologyTiles: Set<Int> = setOf(1),
-    val readPsychologyTiles: Set<Int> = emptySet()
+    val readPsychologyTiles: Set<Int> = emptySet(),
+    val completedExtraPresetIdsCycle: Set<Int> = emptySet()
 ) {
     companion object {
         const val DEFAULT_REAL_PROGRAM_SOURCE = "Личный базовый протокол (Утро / Обед / Вечер)"
@@ -74,6 +75,11 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             .mapNotNull { it.trim().toIntOrNull() }
             .filter { it in 1..100 }
             .toSet()
+        val parsedExtraCycle = prefs[KEY_EXTRA_PRESETS_CYCLE_CSV].orEmpty()
+            .split(',')
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 101..103 }
+            .toSet()
 
         BenchSignalSettings(
             soundEnabled = prefs[KEY_SOUND_ENABLED] ?: true,
@@ -96,7 +102,8 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             lastPsychologyUnlockDate = prefs[KEY_PSYCHOLOGY_LAST_DATE].orEmpty(),
             pinnedPsychologyTileNumber = (prefs[KEY_PSYCHOLOGY_PINNED_NUMBER] ?: 1).coerceIn(1, 100),
             favoritePsychologyTiles = parsedFavs,
-            readPsychologyTiles = parsedRead
+            readPsychologyTiles = parsedRead,
+            completedExtraPresetIdsCycle = parsedExtraCycle
         )
     }
 
@@ -174,6 +181,7 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             prefs[KEY_PSYCHOLOGY_PINNED_NUMBER] = settings.pinnedPsychologyTileNumber.coerceIn(1, 100)
             prefs[KEY_PSYCHOLOGY_FAV_CSV] = settings.favoritePsychologyTiles.sorted().joinToString(",")
             prefs[KEY_PSYCHOLOGY_READ_CSV] = settings.readPsychologyTiles.sorted().joinToString(",")
+            prefs[KEY_EXTRA_PRESETS_CYCLE_CSV] = settings.completedExtraPresetIdsCycle.sorted().joinToString(",")
         }
     }
 
@@ -198,5 +206,6 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_PSYCHOLOGY_PINNED_NUMBER = intPreferencesKey("psychology_pinned_number")
         private val KEY_PSYCHOLOGY_FAV_CSV = stringPreferencesKey("psychology_fav_csv")
         private val KEY_PSYCHOLOGY_READ_CSV = stringPreferencesKey("psychology_read_csv")
+        private val KEY_EXTRA_PRESETS_CYCLE_CSV = stringPreferencesKey("extra_presets_cycle_csv")
     }
 }

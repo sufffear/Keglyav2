@@ -652,6 +652,35 @@ class PhaseEngine(
         return snapshot
     }
 
+    /**
+     * Досрочное завершение сета по нажатию кнопки «Завершить» во время выполнения:
+     * автоматически закрывает текущий сет, переводит в COMPLETED с зачётом и подаёт финальный сигнал.
+     */
+    fun completeEarly(): PhaseEngineSnapshot {
+        if (!snapshot.isActiveOrPaused) return snapshot
+        val now = clock.elapsedRealtimeMs()
+        val finalSignal = if (snapshot.protocol.isLastInGroup) {
+            SignalType.GROUP_COMPLETED
+        } else {
+            SignalType.SET_COMPLETED
+        }
+        val activeMs = snapshot.confirmedActiveMs.coerceAtLeast(1_000L)
+        snapshot = snapshot.copy(
+            status = RunStatus.COMPLETED,
+            phaseRemainingMs = 0L,
+            prepRemainingMs = 0L,
+            confirmedActiveMs = activeMs,
+            remainingActiveMs = 0L,
+            snapshotElapsedRealtimeMs = now,
+            isStopDialogVisible = false
+        )
+        lastCheckpointActiveMs = activeMs
+        onLog("STATE", "Сет закрыт по кнопке «Завершить» -> COMPLETED (активное время $activeMs мс)")
+        onCheckpoint(snapshot, CheckpointTrigger.COMPLETE)
+        emitSignal(finalSignal)
+        return snapshot
+    }
+
     fun resetToIdle(): PhaseEngineSnapshot {
         customExecutionSteps = emptyList()
         currentCustomStepIndex = 0

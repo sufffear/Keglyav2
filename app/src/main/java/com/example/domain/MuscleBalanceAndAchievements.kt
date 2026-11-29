@@ -468,7 +468,8 @@ object MuscleBalanceEvaluator {
                 targetValue = 60,
                 unitRu = "% мин.",
                 isUnlocked = minAxisScore >= 60,
-                badgeSymbol = "❖"
+                badgeSymbol = "❖",
+                tierThresholds = listOf(40, 60, 80, 95)
             ),
             KegelAchievement(
                 id = "ach_relaxation_master",

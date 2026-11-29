@@ -110,8 +110,13 @@ class TechCheckViewModel(
 
     fun startSlotAndOpenWorkout(slot: DailySlotWithCompletion) {
         BenchSessionCoordinator.selectDailySlot(slot)
+        val started = BenchSessionCoordinator.startDemoSession()
         _currentDestination.value = VelarisNavDestination.WORKOUT
-        startDemo()
+        if (started) {
+            BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_START_FREE)
+        } else {
+            startDemo()
+        }
     }
 
     fun startFreeWorkoutAndOpenWorkout(template: com.example.data.FreeIntervalTemplateEntity) {
@@ -185,6 +190,11 @@ class TechCheckViewModel(
 
     fun confirmStopDemo() {
         BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_CONFIRM_STOP)
+    }
+
+    fun completeWorkoutEarly() {
+        BenchSessionCoordinator.completeSessionEarly()
+        BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_COMPLETE_EARLY)
     }
 
     fun resetDemo() {

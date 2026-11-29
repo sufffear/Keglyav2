@@ -452,7 +452,11 @@ private fun MasteryRankHeroCard(
                         color = palette.textSecondary
                     )
                     Text(
-                        text = "${mastery.currentPoints} / ${mastery.nextLevelPoints} ед. ритма",
+                        text = if (mastery.level >= mastery.maxLevel && mastery.currentPoints >= mastery.nextLevelPoints) {
+                            "${mastery.currentPoints} ед. ритма · МАКСИМУМ ★"
+                        } else {
+                            "${mastery.currentPoints} / ${mastery.nextLevelPoints} ед. ритма"
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = palette.primaryAccent,
                         fontWeight = FontWeight.Bold
@@ -1075,8 +1079,9 @@ private fun AchievementItemCard(
                             style = MaterialTheme.typography.titleSmall,
                             color = palette.textPrimary,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (achievement.isUnlocked) {
                             Spacer(modifier = Modifier.width(6.dp))
@@ -1097,15 +1102,19 @@ private fun AchievementItemCard(
                 }
             }
 
+            Spacer(modifier = Modifier.width(8.dp))
+
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = if (achievement.currentTier != MedalTier.LOCKED) palette.successAccent.copy(alpha = 0.18f) else palette.surfaceVariant
             ) {
                 Text(
-                    text = "${achievement.currentTier.badgeIcon} ${achievement.currentTier.titleRu} · ${achievement.currentValue}/${achievement.nextTierTarget} ${achievement.unitRu}",
+                    text = "${achievement.currentTier.badgeIcon} ${achievement.currentValue}/${achievement.nextTierTarget} ${achievement.unitRu}",
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = if (achievement.currentTier != MedalTier.LOCKED) palette.successAccent else palette.textSecondary,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }

@@ -157,140 +157,201 @@ fun ActiveWorkoutTimerRing(
     val displayWholeSeconds = snapshot.computeDisplayWholeSeconds(frameNowMs)
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
 
-    Box(
-        modifier = modifier
-            .size(240.dp)
-            .padding(6.dp)
-            .testTag("smooth_timer_ring"),
-        contentAlignment = Alignment.Center
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        val trackColor = palette.surfaceElevated
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 15.dp.toPx()
-            val glowStrokePx = 24.dp.toPx()
-            val diameter = size.minDimension - glowStrokePx
-            val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-            val arcSize = Size(diameter, diameter)
-            val sweep = 360f * ringProgress.coerceIn(0f, 1f)
+        Box(
+            modifier = Modifier
+                .size(216.dp)
+                .padding(6.dp)
+                .testTag("smooth_timer_ring"),
+            contentAlignment = Alignment.Center
+        ) {
+            val trackColor = palette.surfaceElevated
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokePx = 14.dp.toPx()
+                val glowStrokePx = 22.dp.toPx()
+                val diameter = size.minDimension - glowStrokePx
+                val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                val arcSize = Size(diameter, diameter)
+                val sweep = 360f * ringProgress.coerceIn(0f, 1f)
 
-            drawArc(
-                color = trackColor,
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
-
-            // Мягкое внешнее свечение активной дуги
-            if (sweep > 0.5f) {
                 drawArc(
-                    color = ringColor.copy(alpha = 0.18f),
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+
+                // Мягкое внешнее свечение активной дуги
+                if (sweep > 0.5f) {
+                    drawArc(
+                        color = ringColor.copy(alpha = 0.18f),
+                        startAngle = -90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = glowStrokePx, cap = StrokeCap.Round)
+                    )
+                }
+
+                drawArc(
+                    color = ringColor,
                     startAngle = -90f,
                     sweepAngle = sweep,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
-                    style = Stroke(width = glowStrokePx, cap = StrokeCap.Round)
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
                 )
             }
 
-            drawArc(
-                color = ringColor,
-                startAngle = -90f,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-            )
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = String.format(Locale.US, "%d", displayWholeSeconds),
+                    style = MaterialTheme.typography.displayMedium.merge(
+                        TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontFeatureSettings = "tnum"
+                        )
+                    ),
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.testTag("timer_whole_seconds")
+                )
+                Text(
+                    text = "секунд",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+
+                val breathingCue = when (snapshot.status) {
+                    RunStatus.PREPARING -> "Вдох перед стартом"
+                    RunStatus.RUNNING -> if (snapshot.currentPhase == PhaseType.CONTRACTION) {
+                        "↑ Плавный выдох"
+                    } else {
+                        "↓ Спокойный вдох"
+                    }
+                    else -> null
+                }
+                if (breathingCue != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ringColor.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = breathingCue,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ringColor,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .testTag("timer_breathing_cue")
+                        )
+                    }
+                }
+            }
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+        if (snapshot.isCustomProgram && snapshot.currentBlockName.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = palette.primaryAccent.copy(alpha = 0.18f)
+            ) {
+                Text(
+                    text = snapshot.currentBlockName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.primaryAccent,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Компактная 2-колоночная сетка показателей под кольцом таймера без перекрытия дуги
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = String.format(Locale.US, "%d", displayWholeSeconds),
-                style = MaterialTheme.typography.displayLarge.merge(
-                    TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontFeatureSettings = "tnum"
-                    )
-                ),
-                color = palette.textPrimary,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.testTag("timer_whole_seconds")
-            )
-            Text(
-                text = "секунд",
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.textSecondary
-            )
-            // Минималистичный микро-гид дыхания внутри кольца таймера (не перегружает экран)
-            val breathingCue = when (snapshot.status) {
-                RunStatus.PREPARING -> "Вдох перед стартом"
-                RunStatus.RUNNING -> if (snapshot.currentPhase == PhaseType.CONTRACTION) {
-                    "↑ Плавный выдох"
-                } else {
-                    "↓ Спокойный вдох"
-                }
-                else -> null
-            }
-            if (breathingCue != null) {
-                Spacer(modifier = Modifier.height(3.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = ringColor.copy(alpha = 0.14f)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.surfaceElevated,
+                modifier = Modifier
+                    .weight(1f)
+                    .border(1.dp, palette.secondaryAccent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = breathingCue,
+                        text = "Повторение",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ringColor,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                            .testTag("timer_breathing_cue")
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(5.dp))
-            if (snapshot.isCustomProgram && snapshot.currentBlockName.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = palette.primaryAccent.copy(alpha = 0.22f)
-                ) {
-                    Text(
-                        text = snapshot.currentBlockName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.primaryAccent,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                        color = palette.textSecondary,
                         maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "Цикл ${snapshot.currentRepetition} из ${snapshot.totalRepetitions}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = palette.secondaryAccent,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.height(3.dp))
             }
+
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = palette.surfaceElevated
+                shape = RoundedCornerShape(12.dp),
+                color = palette.surfaceElevated,
+                modifier = Modifier
+                    .weight(1f)
+                    .border(1.dp, palette.outline.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
             ) {
-                Text(
-                    text = "Цикл ${snapshot.currentRepetition} из ${snapshot.totalRepetitions}",
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                    color = palette.secondaryAccent,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Осталось всего",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = formatDurationCompact(snapshot.remainingActiveMs),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Осталось всего: ${formatDurationCompact(snapshot.remainingActiveMs)}",
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = palette.textSecondary
-            )
         }
     }
 }
@@ -561,6 +622,7 @@ fun TechCheckScreen(
                                     onStart = { viewModel.startDemo() },
                                     onPause = { viewModel.pauseDemo() },
                                     onResume = { viewModel.resumeDemo() },
+                                    onCompleteEarly = { viewModel.completeWorkoutEarly() },
                                     onRequestStop = { viewModel.requestStopDemo() },
                                     onReset = { viewModel.resetDemo() },
                                     onRateDifficulty = { diff -> viewModel.rateLastCompletedSlotDifficulty(diff) },
@@ -928,6 +990,7 @@ fun VelarisActiveWorkoutScreen(
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onCompleteEarly: () -> Unit = {},
     onRequestStop: () -> Unit,
     onReset: () -> Unit,
     onRateDifficulty: (WorkoutDifficulty?) -> Unit,
@@ -950,122 +1013,130 @@ fun VelarisActiveWorkoutScreen(
             soundEnabled = soundEnabled
         )
 
-        // Основная карточка таймера
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, palette.outline.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
-                .testTag("timer_state_card"),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = palette.surface)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = snapshot.protocol.titleRu,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = palette.textSecondary,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = onNavigateToPlan,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .testTag("btn_minimize_workout")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "К списку тренировок",
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "К тренировкам",
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                // Фиксированный по высоте блок заголовка фазы
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 42.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = snapshot.headlineCommandRu,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = ringColor,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("headline_command_text")
-                    )
-                }
-
-                // Изолированное кольцо таймера со свечением
-                ActiveWorkoutTimerRing(
-                    snapshot = snapshot,
-                    palette = palette
-                )
-
-                if (snapshot.interruptionReason != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.warningAccent.copy(alpha = 0.16f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = snapshot.interruptionReason,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.warningAccent,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .padding(10.dp)
-                                .testTag("interruption_reason_text")
-                        )
-                    }
-                }
-
-                WorkoutControlButtons(
-                    status = snapshot.status,
-                    onStart = onStart,
-                    onPause = onPause,
-                    onResume = onResume,
-                    onRequestStop = onRequestStop,
-                    onReset = onReset
-                )
-            }
-        }
-
         if (snapshot.status == RunStatus.COMPLETED) {
+            // Экран завершения: открывается автоматически по завершении всех повторений или при нажатии кнопки «Завершить»
             WorkoutCompletionRewardCard(
                 snapshot = snapshot,
                 selectedDifficulty = lastCompletedDifficulty,
                 onSelectDifficulty = onRateDifficulty,
-                onNavigateToPlan = onNavigateToPlan,
-                onNavigateToReader = onNavigateToReader
+                onNavigateToPlan = {
+                    onReset()
+                    onNavigateToPlan()
+                },
+                onNavigateToReader = {
+                    onReset()
+                    onNavigateToReader()
+                }
             )
+        } else {
+            // Основная карточка активного таймера
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, palette.outline.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
+                    .testTag("timer_state_card"),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = palette.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = snapshot.protocol.titleRu,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.textSecondary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = onNavigateToPlan,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("btn_minimize_workout")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "К списку тренировок",
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "К тренировкам",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    // Фиксированный по высоте блок заголовка фазы
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = snapshot.headlineCommandRu,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = ringColor,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("headline_command_text")
+                        )
+                    }
+
+                    // Изолированное кольцо таймера со свечением
+                    ActiveWorkoutTimerRing(
+                        snapshot = snapshot,
+                        palette = palette
+                    )
+
+                    if (snapshot.interruptionReason != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.warningAccent.copy(alpha = 0.16f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = snapshot.interruptionReason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.warningAccent,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .testTag("interruption_reason_text")
+                            )
+                        }
+                    }
+
+                    WorkoutControlButtons(
+                        status = snapshot.status,
+                        onStart = onStart,
+                        onPause = onPause,
+                        onResume = onResume,
+                        onCompleteEarly = onCompleteEarly,
+                        onRequestStop = onRequestStop,
+                        onReset = onReset
+                    )
+                }
+            }
         }
     }
 }
@@ -1194,7 +1265,7 @@ private fun WorkoutCompletionRewardCard(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
                     tint = palette.successAccent,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(28.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
@@ -1205,10 +1276,17 @@ private fun WorkoutCompletionRewardCard(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
+                        text = "${snapshot.protocol.titleRu} · Сет закрыт и засчитан",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
                         text = "Выполнено: ${formatDurationCompact(snapshot.totalActiveDurationMs)} · Циклов: ${snapshot.totalRepetitions}",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textPrimary,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("headline_command_text")
                     )
                 }
             }
@@ -1265,24 +1343,58 @@ private fun WorkoutCompletionRewardCard(
                 }
             }
 
-            Button(
-                onClick = onNavigateToPlan,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.primaryAccent,
-                    contentColor = palette.onPrimaryAccent
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp)
-                    .testTag("btn_completion_to_plan")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.CalendarMonth,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("К тренировкам", fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = onNavigateToPlan,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.primaryAccent,
+                        contentColor = palette.onPrimaryAccent
+                    ),
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_completion_to_plan")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarMonth,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "К тренировкам",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onNavigateToReader,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_completion_to_home")
+                ) {
+                    Text(
+                        text = "На главную",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -1294,6 +1406,7 @@ private fun WorkoutControlButtons(
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onCompleteEarly: () -> Unit,
     onRequestStop: () -> Unit,
     onReset: () -> Unit
 ) {
@@ -1308,35 +1421,47 @@ private fun WorkoutControlButtons(
             RunStatus.STOPPED -> {
                 Button(
                     onClick = onStart,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.primaryAccent,
                         contentColor = palette.onPrimaryAccent
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("btn_start_demo")
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Начать тренировку",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
                 if (status == RunStatus.COMPLETED || status == RunStatus.STOPPED) {
                     OutlinedButton(
                         onClick = onReset,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("btn_reset_demo")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Сбросить таймер", color = palette.textPrimary)
+                        Text(
+                            text = "Сбросить таймер",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -1345,74 +1470,158 @@ private fun WorkoutControlButtons(
             RunStatus.RUNNING -> {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
                         onClick = onPause,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.phasePauseAccent,
                             contentColor = palette.onPrimaryAccent
                         ),
                         modifier = Modifier
-                            .weight(1.25f)
-                            .heightIn(min = 56.dp)
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
                             .testTag("btn_pause_demo")
                     ) {
-                        Icon(Icons.Default.Pause, contentDescription = null)
+                        Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Пауза",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = onRequestStop,
+                    Button(
+                        onClick = onCompleteEarly,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.successAccent,
+                            contentColor = palette.onPrimaryAccent
+                        ),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .testTag("btn_stop_demo")
+                            .heightIn(min = 52.dp)
+                            .testTag("btn_complete_early")
                     ) {
-                        Icon(Icons.Default.Stop, contentDescription = null, tint = palette.errorAccent)
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Остановить", color = palette.errorAccent, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Завершить",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
+                }
+
+                OutlinedButton(
+                    onClick = onRequestStop,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_stop_demo")
+                ) {
+                    Icon(Icons.Default.Stop, contentDescription = null, tint = palette.errorAccent, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Остановить без зачёта",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.errorAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
             RunStatus.PAUSED,
             RunStatus.INTERRUPTED -> {
-                Button(
-                    onClick = onResume,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.primaryAccent,
-                        contentColor = palette.onPrimaryAccent
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .testTag("btn_resume_demo")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Продолжить (через 3 сигнала)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Button(
+                        onClick = onResume,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.primaryAccent,
+                            contentColor = palette.onPrimaryAccent
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("btn_resume_demo")
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Продолжить",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Button(
+                        onClick = onCompleteEarly,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.successAccent,
+                            contentColor = palette.onPrimaryAccent
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("btn_complete_early")
+                    ) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Завершить",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 OutlinedButton(
                     onClick = onRequestStop,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("btn_stop_demo")
                 ) {
-                    Icon(Icons.Default.Stop, contentDescription = null, tint = palette.errorAccent)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Остановить без зачёта", color = palette.errorAccent, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Default.Stop, contentDescription = null, tint = palette.errorAccent, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Остановить без зачёта",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.errorAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

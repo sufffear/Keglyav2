@@ -445,8 +445,14 @@ fun VelarisHomeScreen(
                         }
 
                         else -> {
+                            val currentHomeGroup = remember(nextAvailableSlot) {
+                                nextAvailableSlot?.let { PlanGroup.fromCode(it.slot.groupCode) } ?: PlanGroup.EVENING
+                            }
+                            val currentGroupItems = groupedByPeriod[currentHomeGroup].orEmpty()
+                            val currentGroupDoneCount = currentGroupItems.count { it.isCompleted }
+                            val currentGroupRemainingCount = (currentGroupItems.size - currentGroupDoneCount).coerceAtLeast(0)
+
                             if (nextAvailableSlot != null) {
-                                val nextGroup = PlanGroup.fromCode(nextAvailableSlot.slot.groupCode)
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = palette.surfaceElevated.copy(alpha = 0.85f),
@@ -462,7 +468,7 @@ fun VelarisHomeScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "${nextGroup.titleRu} · ${nextAvailableSlot.slot.titleRu}",
+                                                text = "Этап: ${currentHomeGroup.titleRu} ($currentGroupDoneCount из ${currentGroupItems.size})",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = palette.textPrimary,
                                                 fontWeight = FontWeight.Bold,
@@ -473,7 +479,7 @@ fun VelarisHomeScreen(
                                             Spacer(modifier = Modifier.width(8.dp))
                                             val totalSec = ((nextAvailableSlot.slot.contractionMs + nextAvailableSlot.slot.relaxationMs) * nextAvailableSlot.slot.repetitions / 1000L).toInt()
                                             Text(
-                                                text = formatSecondsMinSec(totalSec),
+                                                text = "След.: ${formatSecondsMinSec(totalSec)}",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = palette.secondaryAccent,
                                                 fontWeight = FontWeight.Bold,
@@ -482,28 +488,150 @@ fun VelarisHomeScreen(
                                             )
                                         }
 
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            WorkoutMetricMiniTile(
-                                                label = "Сжатие",
-                                                value = "${nextAvailableSlot.slot.contractionMs / 1000} сек",
-                                                accent = palette.primaryAccent,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            WorkoutMetricMiniTile(
-                                                label = "Отдых",
-                                                value = "${nextAvailableSlot.slot.relaxationMs / 1000} сек",
-                                                accent = palette.secondaryAccent,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            WorkoutMetricMiniTile(
-                                                label = "Сжиманий",
-                                                value = "${nextAvailableSlot.slot.repetitions}",
-                                                accent = palette.textPrimary,
-                                                modifier = Modifier.weight(1f)
-                                            )
+                                        // Список из 3 тренировок текущего этапа на главном экране:
+                                        // пройденная быстрая тренировка (1 с / 1 с) блокируется до прохождения остальных двух!
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            currentGroupItems.forEach { item ->
+                                                val slot = item.slot
+                                                val cSec = (slot.contractionMs / 1000L).toInt()
+                                                val rSec = (slot.relaxationMs / 1000L).toInt()
+                                                val slotTotalSec = (((slot.contractionMs + slot.relaxationMs) * slot.repetitions) / 1000L).toInt()
+                                                val isLockedUntilTriadDone = item.isCompleted
+
+                                                val rowBg = if (isLockedUntilTriadDone) {
+                                                    palette.successAccent.copy(alpha = 0.12f)
+                                                } else {
+                                                    palette.surface.copy(alpha = 0.92f)
+                                                }
+                                                val rowBorder = if (isLockedUntilTriadDone) {
+                                                    palette.successAccent.copy(alpha = 0.48f)
+                                                } else {
+                                                    palette.primaryAccent.copy(alpha = 0.35f)
+                                                }
+
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(rowBg)
+                                                        .border(1.dp, rowBorder, RoundedCornerShape(12.dp))
+                                                        .clickable(enabled = !isLockedUntilTriadDone) {
+                                                            onStartNextSlot(item)
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                                        .testTag("home_period_slot_${slot.assignmentId}"),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(28.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    if (isLockedUntilTriadDone) {
+                                                                        palette.successAccent.copy(alpha = 0.22f)
+                                                                    } else {
+                                                                        palette.primaryAccent.copy(alpha = 0.18f)
+                                                                    }
+                                                                ),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = when {
+                                                                    isLockedUntilTriadDone -> "🔒"
+                                                                    cSec <= 2 -> "⚡"
+                                                                    cSec in 3..15 -> "🏋"
+                                                                    else -> "∞"
+                                                                },
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (isLockedUntilTriadDone) palette.successAccent else palette.primaryAccent
+                                                            )
+                                                        }
+                                                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                            Text(
+                                                                text = slot.titleRu,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (isLockedUntilTriadDone) palette.textSecondary else palette.textPrimary,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = if (isLockedUntilTriadDone && currentGroupRemainingCount > 0) {
+                                                                    "Закрыто (осталось пройти: $currentGroupRemainingCount)"
+                                                                } else {
+                                                                    "${slot.repetitions} × (${cSec}с / ${rSec}с)"
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                                color = if (isLockedUntilTriadDone) palette.successAccent else palette.secondaryAccent,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+
+                                                    Spacer(modifier = Modifier.width(8.dp))
+
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = formatSecondsMinSec(slotTotalSec),
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                            color = palette.textSecondary,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(30.dp)
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .background(
+                                                                    if (isLockedUntilTriadDone) {
+                                                                        palette.surface.copy(alpha = 0.65f)
+                                                                    } else {
+                                                                        palette.primaryAccent.copy(alpha = 0.25f)
+                                                                    }
+                                                                )
+                                                                .border(
+                                                                    1.dp,
+                                                                    if (isLockedUntilTriadDone) {
+                                                                        palette.successAccent.copy(alpha = 0.45f)
+                                                                    } else {
+                                                                        palette.primaryAccent.copy(alpha = 0.75f)
+                                                                    },
+                                                                    RoundedCornerShape(8.dp)
+                                                                ),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            if (isLockedUntilTriadDone) {
+                                                                Text(
+                                                                    text = "✓",
+                                                                    fontSize = 14.sp,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    color = palette.successAccent
+                                                                )
+                                                            } else {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.PlayArrow,
+                                                                    contentDescription = "Запустить ${slot.titleRu}",
+                                                                    tint = palette.textPrimary,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1309,7 +1437,7 @@ fun WeeklyOverviewCard(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(palette.surface.copy(alpha = 0.85f))
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
                             .testTag("monthly_summary_metrics_strip"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -1318,19 +1446,25 @@ fun WeeklyOverviewCard(
                             text = "Активных: ${overview.activeDaysInMonth} дн.",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textPrimary,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = "★ Золотых: ${overview.perfectDaysInMonth}",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.warningAccent,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
-                            text = "Удержание: ${formatHoldDurationCompactRu(overview.totalHoldSecondsInWeek)}",
+                            text = "Сжатие: ${formatHoldDurationCompactRu(overview.totalHoldSecondsInWeek)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.primaryAccent,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -2068,174 +2202,161 @@ fun VelarisPlanScreen(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 10.dp)
             .testTag("plan_screen"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (selectedMode == "scheduled") {
             val totalSlots = dailySlots.size
-            val totalCompleted = dailySlots.count { it.isCompleted }
+            val groupHoldSec = remember(activeGroupSlots) {
+                activeGroupSlots.sumOf { ((it.slot.contractionMs / 1000L) * it.slot.repetitions).toInt() }
+            }
 
-            Card(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, palette.outline.copy(alpha = 0.30f), RoundedCornerShape(20.dp))
                     .testTag("daily_plan_persistence_card"),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = palette.surface)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
+                // 1. ТРИ КРУПНЫЕ КАРТОЧКИ ЭТАПОВ ДНЯ: УТРО | ОБЕД | ВЕЧЕР
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .testTag("plan_group_tabs_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Заголовок карточки расписания
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Расписание",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Три этапа в день по 3 тренировки",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                    PlanGroup.entries.sortedBy { it.order }.forEach { group ->
+                        val groupItems = groupedSlots[group].orEmpty()
+                        val groupCompletedCount = groupItems.count { it.isCompleted }
+                        val isGroupDone = groupItems.isNotEmpty() && groupCompletedCount == groupItems.size
+                        val isSelected = activeGroup == group
 
-                        if (totalSlots > 0) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            StatusPillBadge(
-                                text = "$totalCompleted / $totalSlots",
-                                accentColor = if (totalCompleted == totalSlots) palette.successAccent else palette.primaryAccent
-                            )
-                        }
+                        PeriodHorizontalTab(
+                            group = group,
+                            completedCount = groupCompletedCount,
+                            totalCount = groupItems.size,
+                            isCompleted = isGroupDone,
+                            isSelected = isSelected,
+                            onClick = { selectedGroupCode = group.code },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
+                }
 
-                    // ТРИ ГОРИЗОНТАЛЬНЫЕ ВКЛАДКИ: УТРО | ОБЕД | ВЕЧЕР
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = palette.backgroundTop.copy(alpha = 0.55f),
+                // 2. СВОДНАЯ ПИЛЮЛЯ ЭТАПА («3 упражнения · 450 с сжатия»)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.surface.copy(alpha = 0.90f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.secondaryAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .testTag("period_summary_pill_bar")
+                ) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(1.dp, palette.outline.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                            .testTag("plan_group_tabs_row")
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        Text(
+                            text = "◎",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.secondaryAccent,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${activeGroupSlots.size} упражнения · $groupHoldSec с сжатия",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (totalSlots == 0) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = palette.surfaceElevated,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("zero_slots_calm_message")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Сегодня без тренировок",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.secondaryAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "По расписанию на сегодня сессии не назначены.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    val activeGroupAllDone = activeGroupSlots.isNotEmpty() && activeGroupSlots.all { it.isCompleted }
+                    if (activeGroupAllDone) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.successAccent.copy(alpha = 0.15f),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                .border(1.dp, palette.successAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .testTag("group_completed_banner_${activeGroup.code}")
                         ) {
-                            PlanGroup.entries.sortedBy { it.order }.forEach { group ->
-                                val groupItems = groupedSlots[group].orEmpty()
-                                val groupCompletedCount = groupItems.count { it.isCompleted }
-                                val isGroupDone = groupItems.isNotEmpty() && groupCompletedCount == groupItems.size
-                                val isSelected = activeGroup == group
-
-                                PeriodHorizontalTab(
-                                    group = group,
-                                    completedCount = groupCompletedCount,
-                                    totalCount = groupItems.size,
-                                    isCompleted = isGroupDone,
-                                    isSelected = isSelected,
-                                    onClick = { selectedGroupCode = group.code },
-                                    modifier = Modifier.weight(1f)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = palette.successAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${activeGroup.titleRu}: все 3 тренировки выполнены",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = palette.successAccent,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
 
-                    if (totalSlots == 0) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = palette.surfaceElevated,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("zero_slots_calm_message")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "Сегодня без тренировок",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = palette.secondaryAccent,
-                                    fontWeight = FontWeight.Bold
+                    // 3. СПИСОК ИЗ 3 ОБЯЗАТЕЛЬНЫХ ТРЕНИРОВОК ВЫБРАННОГО ЭТАПА
+                    Crossfade(
+                        targetState = activeGroup,
+                        animationSpec = tween(durationMillis = if (animatorsEnabled) 150 else 0),
+                        label = "period_slots_crossfade"
+                    ) { currentGroup ->
+                        val itemsForGroup = groupedSlots[currentGroup].orEmpty()
+                        val remainingInGroup = itemsForGroup.count { !it.isCompleted }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsForGroup.forEachIndexed { index, item ->
+                                PeriodWorkoutCard(
+                                    stepNumber = index + 1,
+                                    item = item,
+                                    remainingInGroup = remainingInGroup,
+                                    isSelected = snapshot.protocol.id == item.slot.id,
+                                    isSessionLocked = snapshot.isActiveOrPaused,
+                                    onSelectSlot = { onSelectSlot(item) },
+                                    onStartSlot = { onStartSlot(item) }
                                 )
-                                Text(
-                                    text = "По расписанию на сегодня сессии не назначены.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.textSecondary,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    } else {
-                        // Баннер выполненной группы, если все 3 сессии в выбранной вкладке закрыты
-                        val activeGroupAllDone = activeGroupSlots.isNotEmpty() && activeGroupSlots.all { it.isCompleted }
-                        if (activeGroupAllDone) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = palette.successAccent.copy(alpha = 0.15f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, palette.successAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                    .testTag("group_completed_banner_${activeGroup.code}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = palette.successAccent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "${activeGroup.titleRu}: все 3 тренировки выполнены",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = palette.successAccent,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        // Список из 3 тренировок выбранной вкладки (Утро / Обед / Вечер)
-                        Crossfade(
-                            targetState = activeGroup,
-                            animationSpec = tween(durationMillis = if (animatorsEnabled) 150 else 0),
-                            label = "period_slots_crossfade"
-                        ) { currentGroup ->
-                            val itemsForGroup = groupedSlots[currentGroup].orEmpty()
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                itemsForGroup.forEachIndexed { index, item ->
-                                    PeriodWorkoutCard(
-                                        stepNumber = index + 1,
-                                        item = item,
-                                        isSelected = snapshot.protocol.id == item.slot.id,
-                                        isSessionLocked = snapshot.isActiveOrPaused,
-                                        onSelectSlot = { onSelectSlot(item) },
-                                        onStartSlot = { onStartSlot(item) }
-                                    )
-                                }
                             }
                         }
                     }
@@ -2272,9 +2393,58 @@ fun VelarisPlanScreen(
             )
         }
 
-        if (selectedMode == "scheduled") ExtraWorkoutsSection(snapshot.isActiveOrPaused, onStartFreeTemplate)
+        // 4. ТРИ ДОПОЛНИТЕЛЬНЫХ УПРАЖНЕНИЯ В ТОМ ЖЕ ЕДИНОМ СТИЛЕ КАРТОЧЕК С КНОПКОЙ PLAY
+        if (selectedMode == "scheduled") {
+            ExtraWorkoutsSection(
+                locked = snapshot.isActiveOrPaused,
+                completedExtraPresetIds = settings.completedExtraPresetIdsCycle,
+                onStart = onStartFreeTemplate
+            )
 
-        // Компактный нижний переключатель дополнительных режимов (Расписание / Интервалы / Конструктор)
+            // 5. КНОПКА-ПЛАШКА «✨ Конструктор упражнений  ›»
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = palette.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, palette.secondaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .clickable { selectedMode = "constructor" }
+                    .testTag("btn_open_workout_constructor_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "✨",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.secondaryAccent
+                        )
+                        Text(
+                            text = "Конструктор упражнений",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.secondaryAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "›",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.secondaryAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // 6. Нижний переключатель режимов (Расписание / Интервалы / Конструктор)
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = palette.surface,
@@ -2316,9 +2486,7 @@ fun VelarisPlanScreen(
 }
 
 /**
- * Горизонтальная вкладка периода дня («Утро», «Обед», «Вечер»):
- * - Когда все 3 тренировки периода выполнены (`isCompleted = true`), вкладка загорается зелёным;
- * - Текст всегда в одну строку без вертикальных иконок и переносов по буквам.
+ * Крупная карточка периода дня («Утро 3 / 3», «Обед 3 / 3», «Вечер 2 / 3») с иконкой слева.
  */
 @Composable
 private fun PeriodHorizontalTab(
@@ -2333,58 +2501,54 @@ private fun PeriodHorizontalTab(
     val palette = LocalVelarisPalette.current
 
     val backgroundBrush = when {
-        isCompleted && isSelected -> Brush.horizontalGradient(
+        isSelected && !isCompleted -> Brush.horizontalGradient(
             listOf(
-                Color(0xFF10B981),
-                Color(0xFF059669)
+                palette.secondaryAccent.copy(alpha = 0.28f),
+                palette.primaryAccent.copy(alpha = 0.20f)
             )
         )
         isCompleted -> Brush.verticalGradient(
             listOf(
-                Color(0xFFD1FAE5),
-                Color(0xFFA7F3D0)
+                palette.successAccent.copy(alpha = 0.22f),
+                palette.successAccent.copy(alpha = 0.14f)
             )
         )
-        isSelected -> Brush.horizontalGradient(
-            listOf(palette.buttonGradientStart, palette.buttonGradientEnd)
-        )
         else -> Brush.verticalGradient(
-            listOf(palette.surfaceElevated, palette.surfaceElevated)
+            listOf(palette.surface, palette.surfaceElevated)
         )
     }
 
     val borderColor = when {
-        isCompleted -> Color(0xFF059669)
-        isSelected -> palette.primaryAccent
-        else -> palette.outline.copy(alpha = 0.45f)
+        isSelected && !isCompleted -> palette.secondaryAccent
+        isCompleted -> palette.successAccent.copy(alpha = 0.75f)
+        isSelected -> palette.successAccent
+        else -> palette.outline.copy(alpha = 0.35f)
     }
 
-    val titleColor = when {
-        isCompleted && isSelected -> Color.White
-        isCompleted -> Color(0xFF065F46)
-        isSelected -> palette.onPrimaryAccent
-        else -> palette.textPrimary
-    }
-
-    val badgeColor = when {
-        isCompleted && isSelected -> Color.White.copy(alpha = 0.95f)
-        isCompleted -> Color(0xFF047857)
-        isSelected -> palette.onPrimaryAccent.copy(alpha = 0.92f)
+    val iconColor = when {
+        isCompleted -> palette.successAccent
+        isSelected -> palette.secondaryAccent
         else -> palette.textSecondary
+    }
+
+    val periodIconText = when (group) {
+        PlanGroup.MORNING -> "🌅"
+        PlanGroup.NOON -> "☀"
+        PlanGroup.EVENING -> "🌙"
     }
 
     Box(
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .heightIn(min = 66.dp)
+            .clip(RoundedCornerShape(16.dp))
             .background(backgroundBrush)
             .border(
-                width = if (isCompleted || isSelected) 1.5.dp else 0.dp,
+                width = if (isSelected || isCompleted) 1.5.dp else 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(11.dp)
+                shape = RoundedCornerShape(16.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 7.dp)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
             .semantics {
                 contentDescription = "${group.titleRu}: выполнено $completedCount из $totalCount" +
                     if (isCompleted) ", завершено" else ""
@@ -2392,107 +2556,213 @@ private fun PeriodHorizontalTab(
             .testTag("plan_group_tab_${group.code}"),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = group.titleRu,
-                style = MaterialTheme.typography.titleSmall,
-                color = titleColor,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                text = periodIconText,
+                fontSize = 18.sp,
+                color = iconColor
             )
-            Text(
-                text = if (isCompleted) "✓ $completedCount/$totalCount" else "$completedCount из $totalCount",
-                style = MaterialTheme.typography.labelSmall,
-                color = badgeColor,
-                fontWeight = if (isCompleted || isSelected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = group.titleRu,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$completedCount / $totalCount",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = if (isCompleted) palette.successAccent else palette.textSecondary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }
 
 /**
- * Карточка одной из 3 тренировок внутри вкладки «Утро», «Обед» или «Вечер».
+ * Компактная горизонтальная карточка одной из 3 обязательных тренировок («Быстрая тренировка», «Силовой контроль», «Выносливость»):
+ * - Слева: круглый значок (зелёная галочка ✓ если выполнено, либо символ упражнения ⚡ / 🏋 / ∞);
+ * - По центру: название упражнения и формула повторений `100 × (1с / 1с)`;
+ * - Справа: длительность `⏱ 3:20` и квадратная кнопка быстрого запуска `▶` (сразу запускает тренировку!).
  */
 @Composable
 private fun PeriodWorkoutCard(
-    stepNumber: Int, item: DailySlotWithCompletion, isSelected: Boolean,
-    isSessionLocked: Boolean, onSelectSlot: () -> Unit, onStartSlot: () -> Unit
+    stepNumber: Int,
+    item: DailySlotWithCompletion,
+    remainingInGroup: Int = 0,
+    isSelected: Boolean,
+    isSessionLocked: Boolean,
+    onSelectSlot: () -> Unit,
+    onStartSlot: () -> Unit
 ) {
     val palette = LocalVelarisPalette.current
     val slot = item.slot
-    var expanded by rememberSaveable(slot.id) { mutableStateOf(false) }
     val cSec = (slot.contractionMs / 1000L).toInt()
-    val balanceTagRu = when {
-        cSec <= 2 -> "Вклад в баланс: Тонус + Гибкость"
-        cSec in 3..14 -> "Вклад в баланс: Сила + Гибкость"
-        else -> "Вклад в баланс: Выносливость + Контроль"
+    val rSec = (slot.relaxationMs / 1000L).toInt()
+    val totalSec = (((slot.contractionMs + slot.relaxationMs) * slot.repetitions) / 1000L).toInt()
+    val isLockedByTriad = item.isCompleted
+
+    val iconSymbol = when {
+        isLockedByTriad -> "✓"
+        cSec <= 2 -> "⚡"
+        cSec in 3..15 -> "🏋"
+        else -> "∞"
     }
+
+    val cardBg = when {
+        isLockedByTriad -> palette.successAccent.copy(alpha = 0.14f)
+        isSelected -> palette.primaryAccent.copy(alpha = 0.14f)
+        else -> palette.surfaceElevated
+    }
+
+    val borderColor = when {
+        isLockedByTriad -> palette.successAccent.copy(alpha = 0.60f)
+        isSelected -> palette.primaryAccent.copy(alpha = 0.70f)
+        else -> palette.primaryAccent.copy(alpha = 0.38f)
+    }
+
+    val badgeCircleBg = when {
+        isLockedByTriad -> palette.successAccent.copy(alpha = 0.22f)
+        else -> palette.primaryAccent.copy(alpha = 0.18f)
+    }
+
+    val badgeCircleBorder = when {
+        isLockedByTriad -> palette.successAccent.copy(alpha = 0.65f)
+        else -> palette.primaryAccent.copy(alpha = 0.55f)
+    }
+
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = palette.surfaceElevated,
+        shape = RoundedCornerShape(18.dp),
+        color = cardBg,
         modifier = Modifier
             .fillMaxWidth()
             .border(
-                width = if (item.isCompleted || isSelected) 1.5.dp else 1.dp,
-                color = when {
-                    item.isCompleted -> palette.successAccent.copy(alpha = 0.55f)
-                    isSelected -> palette.primaryAccent.copy(alpha = 0.55f)
-                    else -> palette.outline.copy(alpha = 0.32f)
-                },
-                shape = RoundedCornerShape(14.dp)
+                width = 1.5.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(18.dp)
             )
-            .clickable(enabled = !isSessionLocked) {
-                expanded = !expanded
+            .clickable(enabled = !isSessionLocked && !isLockedByTriad) {
                 onSelectSlot()
+                onStartSlot()
             }
             .testTag("daily_slot_${slot.assignmentId}")
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("$stepNumber. ${slot.titleRu}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                    Text("${slot.contractionMs / 1000} с удержание · ${slot.relaxationMs / 1000} с отдых · ${slot.repetitions} раз",
-                        fontSize = 14.sp, color = palette.textSecondary)
-                }
-                TextButton(onClick = { expanded = !expanded; onSelectSlot() }, enabled = !isSessionLocked) {
-                    Text(
-                        if (item.isCompleted) "✓ Выполнено" else if (expanded) "Скрыть" else "Открыть",
-                        modifier = Modifier
-                            .background(
-                                if (item.isCompleted) palette.successAccent.copy(alpha = 0.16f) else palette.surfaceVariant,
-                                RoundedCornerShape(16.dp)
-                            )
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        color = if (item.isCompleted) palette.successAccent else palette.primaryAccent,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            if (expanded) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Левый круглый бейдж
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(badgeCircleBg)
+                    .border(1.5.dp, badgeCircleBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
-                    "${formatSecondsMinSec((((slot.contractionMs + slot.relaxationMs) * slot.repetitions) / 1000).toInt())} · $balanceTagRu",
-                    fontSize = 14.sp,
-                    color = palette.secondaryAccent,
-                    fontWeight = FontWeight.SemiBold
+                    text = iconSymbol,
+                    fontSize = if (iconSymbol == "∞") 20.sp else 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isLockedByTriad) palette.successAccent else palette.primaryAccent
                 )
-                if (!item.isCompleted) {
-                    Button(
-                        onClick = onStartSlot,
-                        enabled = !isSessionLocked,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.primaryAccent,
-                            contentColor = palette.onPrimaryAccent
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("btn_start_slot_${slot.assignmentId}")
-                    ) {
-                        Text("Начать тренировку", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+
+            // Центральная колонка: Название + Формула `100 × (1с / 1с)`
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = slot.titleRu,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isLockedByTriad && remainingInGroup > 0) {
+                        "${slot.repetitions} × (${cSec}с / ${rSec}с) · Закрыто"
+                    } else {
+                        "${slot.repetitions} × (${cSec}с / ${rSec}с)"
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isLockedByTriad) palette.successAccent else palette.secondaryAccent,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Правая часть: Время `⏱ 3:20` + Кнопка `▶` / `✓`
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "⏱ ${formatSecondsMinSec(totalSec)}",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+
+                val actionBtnBg = if (isLockedByTriad) {
+                    palette.surface.copy(alpha = 0.75f)
+                } else {
+                    palette.primaryAccent.copy(alpha = 0.26f)
+                }
+                val actionBtnBorder = if (isLockedByTriad) {
+                    palette.primaryAccent.copy(alpha = 0.45f)
+                } else {
+                    palette.primaryAccent.copy(alpha = 0.80f)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(actionBtnBg)
+                        .border(1.5.dp, actionBtnBorder, RoundedCornerShape(12.dp))
+                        .clickable(enabled = !isSessionLocked && !isLockedByTriad) {
+                            onSelectSlot()
+                            onStartSlot()
+                        }
+                        .testTag("btn_start_slot_${slot.assignmentId}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isLockedByTriad) {
+                        Text(
+                            text = "✓",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = palette.primaryAccent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Начать тренировку",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
             }
@@ -2500,65 +2770,168 @@ private fun PeriodWorkoutCard(
     }
 }
 
+/**
+ * Три дополнительных упражнения («Быстрые сокращения», «Силовые сокращения», «Длительные удержания»)
+ * в том же компактном горизонтальном дизайне карточек с мгновенным запуском по кнопке Play.
+ * Если пользователь прошёл быструю тренировку (1с/1с), она закрывается до тех пор, пока не будут пройдены остальные две.
+ */
 @Composable
-internal fun ExtraWorkoutsSection(locked: Boolean, onStart: (FreeIntervalTemplateEntity) -> Unit) {
+internal fun ExtraWorkoutsSection(
+    locked: Boolean,
+    completedExtraPresetIds: Set<Int> = emptySet(),
+    onStart: (FreeIntervalTemplateEntity) -> Unit
+) {
     val palette = LocalVelarisPalette.current
-    var pending by remember { mutableStateOf<FreeIntervalTemplateEntity?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Дополнительно · по желанию", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-        Text("Быстрая точечная прокачка нужной оси баланса мышц", fontSize = 14.sp, color = palette.textSecondary)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         com.example.data.ExtraWorkoutPresets.all.forEach { template ->
-            val axisFocusRu = when (template.slotIndex) {
-                101 -> "Акцент: Тонус и быстрый отклик"
-                102 -> "Акцент: Сила и контроль дыхания"
-                else -> "Акцент: Выносливость и глубокий резерв"
+            val isCompletedInTriad = template.slotIndex in completedExtraPresetIds
+            val iconSymbol = when {
+                isCompletedInTriad -> "✓"
+                template.slotIndex == 101 -> "⚡"
+                template.slotIndex == 102 -> "🏋"
+                else -> "∞"
             }
+
+            val cardBg = if (isCompletedInTriad) {
+                palette.successAccent.copy(alpha = 0.14f)
+            } else {
+                palette.surface
+            }
+            val cardBorder = if (isCompletedInTriad) {
+                palette.successAccent.copy(alpha = 0.60f)
+            } else {
+                palette.secondaryAccent.copy(alpha = 0.38f)
+            }
+            val badgeBg = if (isCompletedInTriad) {
+                palette.successAccent.copy(alpha = 0.22f)
+            } else {
+                palette.secondaryAccent.copy(alpha = 0.16f)
+            }
+            val badgeBorder = if (isCompletedInTriad) {
+                palette.successAccent.copy(alpha = 0.65f)
+            } else {
+                palette.secondaryAccent.copy(alpha = 0.48f)
+            }
+
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = palette.surfaceElevated,
+                shape = RoundedCornerShape(18.dp),
+                color = cardBg,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, palette.outline.copy(alpha = 0.32f), RoundedCornerShape(16.dp))
-                    .clickable(enabled = !locked) { pending = template }
+                    .border(1.5.dp, cardBorder, RoundedCornerShape(18.dp))
+                    .clickable(enabled = !locked && !isCompletedInTriad) { onStart(template) }
                     .testTag("extra_workout_${template.slotIndex}")
             ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(template.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                    Text("${template.contractionSec} с удержание · ${template.relaxationSec} с отдых · ${template.calculatedCycles} раз",
-                        fontSize = 15.sp, color = palette.textSecondary)
-                    Text("${formatSecondsMinSec(template.actualDurationSec)} · $axisFocusRu", fontSize = 14.sp, color = palette.primaryAccent, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Левый круглый бейдж
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(badgeBg)
+                            .border(1.5.dp, badgeBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = iconSymbol,
+                            fontSize = if (iconSymbol == "∞") 20.sp else 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isCompletedInTriad) palette.successAccent else palette.secondaryAccent
+                        )
+                    }
+
+                    // Центральная колонка: Название + Формула `90 × (1с / 1с)`
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = template.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isCompletedInTriad) {
+                                "${template.calculatedCycles} × (${template.contractionSec}с / ${template.relaxationSec}с) · Закрыто"
+                            } else {
+                                "${template.calculatedCycles} × (${template.contractionSec}с / ${template.relaxationSec}с)"
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isCompletedInTriad) palette.successAccent else palette.primaryAccent,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Правая часть: Время `⏱ 3:00` + Кнопка `▶` / `✓`
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "⏱ ${formatSecondsMinSec(template.actualDurationSec)}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isCompletedInTriad) {
+                                        palette.surface.copy(alpha = 0.75f)
+                                    } else {
+                                        palette.primaryAccent.copy(alpha = 0.26f)
+                                    }
+                                )
+                                .border(
+                                    1.5.dp,
+                                    if (isCompletedInTriad) {
+                                        palette.primaryAccent.copy(alpha = 0.45f)
+                                    } else {
+                                        palette.primaryAccent.copy(alpha = 0.80f)
+                                    },
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable(enabled = !locked && !isCompletedInTriad) { onStart(template) }
+                                .testTag("btn_start_extra_${template.slotIndex}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isCompletedInTriad) {
+                                Text(
+                                    text = "✓",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = palette.primaryAccent
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Начать ${template.name}",
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
-    }
-    pending?.let { template ->
-        AlertDialog(
-            onDismissRequest = { pending = null },
-            containerColor = palette.surface,
-            titleContentColor = palette.textPrimary,
-            textContentColor = palette.textSecondary,
-            title = { Text(template.name, fontWeight = FontWeight.Bold) },
-            text = {
-                Text("${template.calculatedCycles} повторов: удержание ${template.contractionSec} с, отдых ${template.relaxationSec} с.\nДлительность: ${formatSecondsMinSec(template.actualDurationSec)}")
-            },
-            confirmButton = {
-                Button(
-                    enabled = !locked,
-                    onClick = { pending = null; onStart(template) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.primaryAccent,
-                        contentColor = palette.onPrimaryAccent
-                    )
-                ) {
-                    Text("Начать", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { pending = null }) {
-                    Text("Отмена", color = palette.textPrimary)
-                }
-            }
-        )
     }
 }
 

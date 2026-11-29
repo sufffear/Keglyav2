@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], qualifiers = "w360dp-h800dp")
 class WorkoutLayoutTest {
     @get:Rule val compose = createComposeRule()
-    @Test fun largeTextPresetRequiresConfirmationAndRespectsSessionLock() {
+    @Test fun largeTextPresetStartsImmediatelyAndRespectsSessionLock() {
         var started = 0
         val locked = mutableStateOf(false)
         compose.setContent {
@@ -33,8 +33,6 @@ class WorkoutLayoutTest {
             }
         }
         compose.onNodeWithTag("extra_workout_103").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(0, started) }
-        compose.onNodeWithText("Начать").performClick()
         compose.runOnIdle { assertEquals(1, started) }
         compose.onNodeWithTag("extra_workout_101").performScrollTo().assertIsNotEnabled()
     }

@@ -360,11 +360,12 @@ fun PsychologyInnerPillarSection(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = "${tier.badgeEmoji} ${tier.archetypeTitleRu}",
+                                    text = "${tier.badgeEmoji} ${tier.rankNameRu}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isReached) palette.textPrimary else palette.textSecondary,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
@@ -761,8 +762,12 @@ fun PsychologyBookReaderDialog(
                         text = "Плитка ${tile.numberFormatted} · ${tile.volume.shortTitleRu}",
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.secondaryAccent,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -782,6 +787,8 @@ fun PsychologyBookReaderDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -797,6 +804,8 @@ fun PsychologyBookReaderDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isFavorite) palette.warningAccent else palette.textSecondary,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
