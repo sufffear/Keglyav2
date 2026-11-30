@@ -43,7 +43,9 @@ data class BenchSignalSettings(
     val pinnedPsychologyTileNumber: Int = 1,
     val favoritePsychologyTiles: Set<Int> = setOf(1),
     val readPsychologyTiles: Set<Int> = emptySet(),
-    val completedExtraPresetIdsCycle: Set<Int> = emptySet()
+    val completedExtraPresetIdsCycle: Set<Int> = emptySet(),
+    val autoAdvancePeriodWorkouts: Boolean = true,
+    val autoAdvanceDelaySeconds: Int = 12
 ) {
     companion object {
         const val DEFAULT_REAL_PROGRAM_SOURCE = "Личный базовый протокол (Утро / Обед / Вечер)"
@@ -103,7 +105,9 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             pinnedPsychologyTileNumber = (prefs[KEY_PSYCHOLOGY_PINNED_NUMBER] ?: 1).coerceIn(1, 100),
             favoritePsychologyTiles = parsedFavs,
             readPsychologyTiles = parsedRead,
-            completedExtraPresetIdsCycle = parsedExtraCycle
+            completedExtraPresetIdsCycle = parsedExtraCycle,
+            autoAdvancePeriodWorkouts = prefs[KEY_AUTO_ADVANCE_PERIOD_WORKOUTS] ?: true,
+            autoAdvanceDelaySeconds = (prefs[KEY_AUTO_ADVANCE_DELAY_SECONDS] ?: 12).coerceIn(5, 30)
         )
     }
 
@@ -182,6 +186,8 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             prefs[KEY_PSYCHOLOGY_FAV_CSV] = settings.favoritePsychologyTiles.sorted().joinToString(",")
             prefs[KEY_PSYCHOLOGY_READ_CSV] = settings.readPsychologyTiles.sorted().joinToString(",")
             prefs[KEY_EXTRA_PRESETS_CYCLE_CSV] = settings.completedExtraPresetIdsCycle.sorted().joinToString(",")
+            prefs[KEY_AUTO_ADVANCE_PERIOD_WORKOUTS] = settings.autoAdvancePeriodWorkouts
+            prefs[KEY_AUTO_ADVANCE_DELAY_SECONDS] = settings.autoAdvanceDelaySeconds.coerceIn(5, 30)
         }
     }
 
@@ -207,5 +213,7 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_PSYCHOLOGY_FAV_CSV = stringPreferencesKey("psychology_fav_csv")
         private val KEY_PSYCHOLOGY_READ_CSV = stringPreferencesKey("psychology_read_csv")
         private val KEY_EXTRA_PRESETS_CYCLE_CSV = stringPreferencesKey("extra_presets_cycle_csv")
+        private val KEY_AUTO_ADVANCE_PERIOD_WORKOUTS = booleanPreferencesKey("auto_advance_period_workouts")
+        private val KEY_AUTO_ADVANCE_DELAY_SECONDS = intPreferencesKey("auto_advance_delay_seconds")
     }
 }

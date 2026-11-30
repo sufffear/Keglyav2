@@ -117,6 +117,7 @@ fun VelarisHomeScreen(
     storyState: StoryReaderUiState = StoryReaderUiState(),
     onOpenWorkout: () -> Unit,
     onStartNextSlot: (DailySlotWithCompletion) -> Unit,
+    onUpdateMandatorySlotRepetitions: (DailySlotEntity, Int, com.example.data.MandatoryRepetitionsSaveScope) -> Unit = { _, _, _ -> },
     onStartFreeTemplate: (FreeIntervalTemplateEntity) -> Unit,
     onOpenPlan: () -> Unit,
     onOpenProgress: () -> Unit = {},
@@ -130,11 +131,36 @@ fun VelarisHomeScreen(
     onPinPsychologyTile: (Int) -> Unit = {},
     onToggleFavoritePsychologyTile: (Int) -> Unit = {},
     onMarkPsychologyTileRead: (Int) -> Unit = {},
+    onToggleAutoAdvancePeriodWorkouts: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVelarisPalette.current
     var openedHomeTileNumber by rememberSaveable { mutableStateOf<Int?>(null) }
     var showHomeQuickResetDialog by rememberSaveable { mutableStateOf(false) }
+    var editingHomeSlotId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val editingHomeSlotItem = remember(editingHomeSlotId, dailySlots) {
+        editingHomeSlotId?.let { id -> dailySlots.firstOrNull { it.slot.id == id } }
+    }
+
+    if (editingHomeSlotItem != null) {
+        MandatoryExerciseSettingsDialog(
+            item = editingHomeSlotItem,
+            isSessionLocked = snapshot.isActiveOrPaused,
+            onDismiss = { editingHomeSlotId = null },
+            onSave = { newReps, scope ->
+                onUpdateMandatorySlotRepetitions(editingHomeSlotItem.slot, newReps, scope)
+                editingHomeSlotId = null
+            },
+            onStartNow = {
+                val target = editingHomeSlotItem
+                editingHomeSlotId = null
+                if (!target.isCompleted && !snapshot.isActiveOrPaused) {
+                    onStartNextSlot(target)
+                }
+            }
+        )
+    }
 
     if (openedHomeTileNumber != null) {
         val tile = com.example.domain.PsychologyTilesCatalog.getTileByNumber(openedHomeTileNumber!!)
@@ -515,8 +541,8 @@ fun VelarisHomeScreen(
                                                         .clip(RoundedCornerShape(12.dp))
                                                         .background(rowBg)
                                                         .border(1.dp, rowBorder, RoundedCornerShape(12.dp))
-                                                        .clickable(enabled = !isLockedUntilTriadDone) {
-                                                            onStartNextSlot(item)
+                                                        .clickable(enabled = !snapshot.isActiveOrPaused) {
+                                                            editingHomeSlotId = slot.id
                                                         }
                                                         .padding(horizontal = 10.dp, vertical = 8.dp)
                                                         .testTag("home_period_slot_${slot.assignmentId}"),
@@ -610,7 +636,11 @@ fun VelarisHomeScreen(
                                                                         palette.primaryAccent.copy(alpha = 0.75f)
                                                                     },
                                                                     RoundedCornerShape(8.dp)
-                                                                ),
+                                                                )
+                                                                .clickable(enabled = !snapshot.isActiveOrPaused && !isLockedUntilTriadDone) {
+                                                                    onStartNextSlot(item)
+                                                                }
+                                                                .testTag("btn_home_start_slot_${slot.assignmentId}"),
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             if (isLockedUntilTriadDone) {
@@ -671,6 +701,68 @@ fun VelarisHomeScreen(
                                 }
                             }
 
+                            // Плашка «Слепой карманный режим (Автопереход периода)» на главном экране
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (settings.autoAdvancePeriodWorkouts) {
+                                    palette.primaryAccent.copy(alpha = 0.14f)
+                                } else {
+                                    palette.surfaceElevated.copy(alpha = 0.70f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        1.dp,
+                                        if (settings.autoAdvancePeriodWorkouts) {
+                                            palette.primaryAccent.copy(alpha = 0.45f)
+                                        } else {
+                                            palette.outline.copy(alpha = 0.25f)
+                                        },
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable {
+                                        onToggleAutoAdvancePeriodWorkouts(!settings.autoAdvancePeriodWorkouts)
+                                    }
+                                    .testTag("home_pocket_auto_advance_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (settings.autoAdvancePeriodWorkouts) {
+                                                "Карманный режим: Автопереход ВКЛ (${settings.autoAdvanceDelaySeconds} с)"
+                                            } else {
+                                                "Карманный режим: Автопереход ВЫКЛ"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (settings.autoAdvancePeriodWorkouts) palette.primaryAccent else palette.textPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Вибрация: ▲▲ Сжатие · ▼ Отдых · ▲▲▲ Финал",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (settings.autoAdvancePeriodWorkouts) "ВКЛ" else "ВЫКЛ",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (settings.autoAdvancePeriodWorkouts) palette.primaryAccent else palette.textSecondary,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -688,30 +780,35 @@ fun VelarisHomeScreen(
                                         contentColor = palette.onPrimaryAccent
                                     ),
                                     shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                     modifier = Modifier
-                                        .weight(1.3f)
-                                        .heightIn(min = 44.dp)
+                                        .weight(1.45f)
+                                        .heightIn(min = 46.dp)
                                         .testTag("btn_home_primary_workout")
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (nextAvailableSlot != null) "Запустить" else "К расписанию",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        text = when {
+                                            nextAvailableSlot == null -> "К расписанию"
+                                            currentGroupDoneCount == 0 -> "Начать «${currentHomeGroup.titleRu}» (осталось $currentGroupRemainingCount упр.)"
+                                            else -> "Продолжить период (осталось $currentGroupRemainingCount упр.)"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
                                 OutlinedButton(
                                     onClick = onOpenPlan,
                                     shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 44.dp)
+                                        .weight(0.85f)
+                                        .heightIn(min = 46.dp)
                                         .testTag("btn_home_open_plan")
                                 ) {
                                     Text(
@@ -2144,6 +2241,7 @@ fun VelarisPlanScreen(
     customPrograms: List<com.example.domain.CustomWorkoutProgram> = emptyList(),
     onStartSlot: (DailySlotWithCompletion) -> Unit,
     onSelectSlot: (DailySlotWithCompletion) -> Unit,
+    onUpdateMandatorySlotRepetitions: (DailySlotEntity, Int, com.example.data.MandatoryRepetitionsSaveScope) -> Unit = { _, _, _ -> },
     onStartFreeTemplate: (FreeIntervalTemplateEntity) -> Unit,
     onSaveFreeTemplate: (FreeIntervalTemplateEntity) -> Unit,
     onStartCustomProgram: (com.example.domain.CustomWorkoutProgram) -> Unit = {},
@@ -2151,12 +2249,39 @@ fun VelarisPlanScreen(
     onDeleteCustomProgram: (String) -> Unit = {},
     onDuplicateCustomProgram: (com.example.domain.CustomWorkoutProgram) -> Unit = {},
     onReorderCustomPrograms: (List<com.example.domain.CustomWorkoutProgram>) -> Unit = {},
+    onToggleAutoAdvancePeriodWorkouts: (Boolean) -> Unit = {},
+    onSetAutoAdvanceDelaySeconds: (Int) -> Unit = {},
     onReturnToWorkout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVelarisPalette.current
     val animatorsEnabled = remember {
         runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+    }
+
+    var editingMandatorySlotId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editingMandatorySlotItem = remember(editingMandatorySlotId, dailySlots) {
+        editingMandatorySlotId?.let { id -> dailySlots.firstOrNull { it.slot.id == id } }
+    }
+
+    if (editingMandatorySlotItem != null) {
+        MandatoryExerciseSettingsDialog(
+            item = editingMandatorySlotItem,
+            isSessionLocked = snapshot.isActiveOrPaused,
+            onDismiss = { editingMandatorySlotId = null },
+            onSave = { newReps, scope ->
+                onUpdateMandatorySlotRepetitions(editingMandatorySlotItem.slot, newReps, scope)
+                editingMandatorySlotId = null
+            },
+            onStartNow = {
+                val target = editingMandatorySlotItem
+                editingMandatorySlotId = null
+                if (!target.isCompleted && !snapshot.isActiveOrPaused) {
+                    onSelectSlot(target)
+                    onStartSlot(target)
+                }
+            }
+        )
     }
 
     val groupedSlots = remember(dailySlots) {
@@ -2243,7 +2368,7 @@ fun VelarisPlanScreen(
                     }
                 }
 
-                // 2. СВОДНАЯ ПИЛЮЛЯ ЭТАПА («3 упражнения · 450 с сжатия»)
+                // 2. СВОДНАЯ ПИЛЮЛЯ ЭТАПА + ПЕРЕКЛЮЧАТЕЛЬ «КАРМАННЫЙ РЕЖИМ (АВТОПЕРЕХОД)»
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = palette.surface.copy(alpha = 0.90f),
@@ -2252,28 +2377,116 @@ fun VelarisPlanScreen(
                         .border(1.dp, palette.secondaryAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .testTag("period_summary_pill_bar")
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "◎",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.secondaryAccent,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "${activeGroupSlots.size} упражнения · $groupHoldSec с сжатия",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "◎",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.secondaryAccent,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${activeGroupSlots.size} упражнения · $groupHoldSec с сжатия",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (settings.autoAdvancePeriodWorkouts) {
+                                    palette.primaryAccent.copy(alpha = 0.20f)
+                                } else {
+                                    palette.surfaceElevated
+                                },
+                                modifier = Modifier
+                                    .border(
+                                        1.dp,
+                                        if (settings.autoAdvancePeriodWorkouts) {
+                                            palette.primaryAccent.copy(alpha = 0.65f)
+                                        } else {
+                                            palette.outline.copy(alpha = 0.30f)
+                                        },
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable {
+                                        onToggleAutoAdvancePeriodWorkouts(!settings.autoAdvancePeriodWorkouts)
+                                    }
+                                    .testTag("btn_toggle_pocket_auto_advance")
+                            ) {
+                                Text(
+                                    text = if (settings.autoAdvancePeriodWorkouts) {
+                                        "Автопереход: ${settings.autoAdvanceDelaySeconds}с"
+                                    } else {
+                                        "Автопереход: ВЫКЛ"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = if (settings.autoAdvancePeriodWorkouts) palette.primaryAccent else palette.textSecondary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        // Тактильная легенда «Слепого» карманного режима и выбор паузы (10с / 12с / 15с)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "В кармане: ▲▲ Сжатие · ▼ Отдых · ▲▲▲ Финал",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (settings.autoAdvancePeriodWorkouts) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(10, 12, 15).forEach { sec ->
+                                        val isChosen = settings.autoAdvanceDelaySeconds == sec
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (isChosen) palette.primaryAccent else palette.surfaceElevated,
+                                            modifier = Modifier
+                                                .clickable { onSetAutoAdvanceDelaySeconds(sec) }
+                                                .testTag("btn_auto_advance_delay_${sec}")
+                                        ) {
+                                            Text(
+                                                text = "${sec}с",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                color = if (isChosen) palette.onPrimaryAccent else palette.textSecondary,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -2306,6 +2519,70 @@ fun VelarisPlanScreen(
                     }
                 } else {
                     val activeGroupAllDone = activeGroupSlots.isNotEmpty() && activeGroupSlots.all { it.isCompleted }
+                    val nextIncompleteInActiveGroup = activeGroupSlots.firstOrNull { !it.isCompleted }
+                    val remainingInActiveGroup = activeGroupSlots.count { !it.isCompleted }
+                    val completedInActiveGroup = activeGroupSlots.count { it.isCompleted }
+
+                    // 2B. ГЛАВНАЯ КНОПКА «ПРОДОЛЖИТЬ ПЕРИОД (ОСТАЛОСЬ N УПР.)» ПРЯМО ПОД ШАПКОЙ
+                    if (nextIncompleteInActiveGroup != null && !snapshot.isActiveOrPaused) {
+                        val nextSlot = nextIncompleteInActiveGroup.slot
+                        val nextCSec = (nextSlot.contractionMs / 1000L).toInt()
+                        val nextRSec = (nextSlot.relaxationMs / 1000L).toInt()
+                        Button(
+                            onClick = {
+                                onSelectSlot(nextIncompleteInActiveGroup)
+                                onStartSlot(nextIncompleteInActiveGroup)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.primaryAccent,
+                                contentColor = palette.onPrimaryAccent
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("btn_continue_period_next_workout")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = if (completedInActiveGroup == 0) {
+                                            "Начать период «${activeGroup.titleRu}» (осталось $remainingInActiveGroup упр.)"
+                                        } else {
+                                            "Продолжить период (осталось $remainingInActiveGroup упр.)"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Следующее: ${nextSlot.titleRu} · ${nextSlot.repetitions} × (${nextCSec}с / ${nextRSec}с)",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = palette.onPrimaryAccent.copy(alpha = 0.88f),
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Запустить следующее упражнение периода",
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+
                     if (activeGroupAllDone) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -2354,8 +2631,14 @@ fun VelarisPlanScreen(
                                     remainingInGroup = remainingInGroup,
                                     isSelected = snapshot.protocol.id == item.slot.id,
                                     isSessionLocked = snapshot.isActiveOrPaused,
-                                    onSelectSlot = { onSelectSlot(item) },
-                                    onStartSlot = { onStartSlot(item) }
+                                    onOpenSettings = {
+                                        onSelectSlot(item)
+                                        editingMandatorySlotId = item.slot.id
+                                    },
+                                    onStartSlot = {
+                                        onSelectSlot(item)
+                                        onStartSlot(item)
+                                    }
                                 )
                             }
                         }
@@ -2593,9 +2876,8 @@ private fun PeriodHorizontalTab(
 
 /**
  * Компактная горизонтальная карточка одной из 3 обязательных тренировок («Быстрая тренировка», «Силовой контроль», «Выносливость»):
- * - Слева: круглый значок (зелёная галочка ✓ если выполнено, либо символ упражнения ⚡ / 🏋 / ∞);
- * - По центру: название упражнения и формула повторений `100 × (1с / 1с)`;
- * - Справа: длительность `⏱ 3:20` и квадратная кнопка быстрого запуска `▶` (сразу запускает тренировку!).
+ * - При нажатии на саму карточку / название открывается окно упражнения с настройками количества повторов и выбором периода сохранения;
+ * - При нажатии на квадратную кнопку `▶` справа тренировка запускается сразу без открытия настроек!
  */
 @Composable
 private fun PeriodWorkoutCard(
@@ -2604,7 +2886,7 @@ private fun PeriodWorkoutCard(
     remainingInGroup: Int = 0,
     isSelected: Boolean,
     isSessionLocked: Boolean,
-    onSelectSlot: () -> Unit,
+    onOpenSettings: () -> Unit,
     onStartSlot: () -> Unit
 ) {
     val palette = LocalVelarisPalette.current
@@ -2653,9 +2935,8 @@ private fun PeriodWorkoutCard(
                 color = borderColor,
                 shape = RoundedCornerShape(18.dp)
             )
-            .clickable(enabled = !isSessionLocked && !isLockedByTriad) {
-                onSelectSlot()
-                onStartSlot()
+            .clickable(enabled = !isSessionLocked) {
+                onOpenSettings()
             }
             .testTag("daily_slot_${slot.assignmentId}")
     ) {
@@ -2743,7 +3024,6 @@ private fun PeriodWorkoutCard(
                         .background(actionBtnBg)
                         .border(1.5.dp, actionBtnBorder, RoundedCornerShape(12.dp))
                         .clickable(enabled = !isSessionLocked && !isLockedByTriad) {
-                            onSelectSlot()
                             onStartSlot()
                         }
                         .testTag("btn_start_slot_${slot.assignmentId}"),
@@ -2768,6 +3048,325 @@ private fun PeriodWorkoutCard(
             }
         }
     }
+}
+
+/**
+ * Диалог настроек обязательного упражнения (открывается при нажатии на название/карточку упражнения):
+ * - Показывает параметры упражнения (сжатие, отдых, текущее время и количество повторов);
+ * - Позволяет изменить количество повторов кнопками `-10`, `-5`, `-1`, `+1`, `+5`, `+10` или вводом числа;
+ * - При нажатии «Сохранить» открывает шаг подтверждения с выбором, как именно сохранить повторы:
+ *   1) Только на этот период сегодня («Утро», «Обед» или «Вечер»);
+ *   2) На сегодня для всех периодов (Утро, Обед и Вечер);
+ *   3) Постоянно для этого периода (на сегодня и следующие дни);
+ *   4) Постоянно для всех периодов дня (Утро, Обед и Вечер).
+ */
+@Composable
+private fun MandatoryExerciseSettingsDialog(
+    item: DailySlotWithCompletion,
+    isSessionLocked: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (newRepetitions: Int, scope: com.example.data.MandatoryRepetitionsSaveScope) -> Unit,
+    onStartNow: () -> Unit
+) {
+    val palette = LocalVelarisPalette.current
+    val slot = item.slot
+    val group = PlanGroup.fromCode(slot.groupCode)
+    val cSec = (slot.contractionMs / 1000L).toInt()
+    val rSec = (slot.relaxationMs / 1000L).toInt()
+
+    var repsText by rememberSaveable(slot.id, slot.repetitions) {
+        mutableStateOf(slot.repetitions.toString())
+    }
+    val parsedReps = repsText.toIntOrNull()?.coerceIn(1, 500) ?: slot.repetitions
+    val totalDurationSec = (cSec + rSec) * parsedReps
+    val totalHoldSec = cSec * parsedReps
+
+    var showSaveScopeStep by rememberSaveable(slot.id) { mutableStateOf(false) }
+    var selectedScope by rememberSaveable(slot.id) {
+        mutableStateOf(com.example.data.MandatoryRepetitionsSaveScope.TODAY_ALL_PERIODS)
+    }
+
+    fun adjustReps(delta: Int) {
+        val next = (parsedReps + delta).coerceIn(1, 500)
+        repsText = next.toString()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceElevated,
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.testTag("mandatory_exercise_settings_dialog"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = if (showSaveScopeStep) "Как сохранить изменения?" else slot.titleRu,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "${group.titleRu} · ${resolveWorkoutSubtitleRu(slot)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.secondaryAccent,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        text = {
+            if (!showSaveScopeStep) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Сводка параметров упражнения
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, palette.primaryAccent.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Формула упражнения",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.textSecondary
+                                )
+                                Text(
+                                    text = "$parsedReps × (${cSec}с / ${rSec}с)",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = palette.primaryAccent,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                WorkoutMetricMiniTile(
+                                    label = "Сжатие",
+                                    value = "${cSec} с",
+                                    accent = palette.primaryAccent,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                WorkoutMetricMiniTile(
+                                    label = "Отдых",
+                                    value = "${rSec} с",
+                                    accent = palette.secondaryAccent,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                WorkoutMetricMiniTile(
+                                    label = "Время",
+                                    value = formatSecondsMinSec(totalDurationSec),
+                                    accent = palette.textPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Text(
+                                text = "Суммарное время сжатия за подход: $totalHoldSec сек.",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = palette.textSecondary
+                            )
+                        }
+                    }
+
+                    // Настройка количества повторений
+                    Text(
+                        text = "Количество повторов (сжиманий):",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    OutlinedTextField(
+                        value = repsText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(3)
+                            repsText = digits
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("Повторов (1–500)") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_mandatory_repetitions")
+                    )
+
+                    // Быстрые кнопки изменения повторов (-10, -5, -1, +1, +5, +10)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(-10, -5, -1, 1, 5, 10).forEach { delta ->
+                            val label = if (delta > 0) "+$delta" else "$delta"
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = palette.surface,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 38.dp)
+                                    .border(
+                                        1.dp,
+                                        if (delta > 0) palette.primaryAccent.copy(alpha = 0.45f) else palette.outline.copy(alpha = 0.35f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { adjustReps(delta) }
+                                    .testTag("btn_adjust_reps_$label")
+                            ) {
+                                Box(
+                                    modifier = Modifier.heightIn(min = 38.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = if (delta > 0) palette.primaryAccent else palette.textPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!item.isCompleted && !isSessionLocked) {
+                        OutlinedButton(
+                            onClick = onStartNow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .testTag("btn_dialog_start_workout_now")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = palette.primaryAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Запустить упражнение сейчас",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.primaryAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Шаг выбора области сохранения: на сегодня (конкретный период или Утро+Обед+Вечер) либо постоянно
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Новое значение: $parsedReps повт. (${formatSecondsMinSec(totalDurationSec)}). Выберите, куда применить настройку для «${slot.titleRu}»:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+
+                    com.example.data.MandatoryRepetitionsSaveScope.entries.forEach { scopeOption ->
+                        val isChosen = selectedScope == scopeOption
+                        val optionTitle = when (scopeOption) {
+                            com.example.data.MandatoryRepetitionsSaveScope.TODAY_THIS_PERIOD ->
+                                "На сегодня: только «${group.titleRu}»"
+                            com.example.data.MandatoryRepetitionsSaveScope.TODAY_ALL_PERIODS ->
+                                "На сегодня: Утро, Обед и Вечер"
+                            com.example.data.MandatoryRepetitionsSaveScope.PERMANENT_THIS_PERIOD ->
+                                "Постоянно: только для периода «${group.titleRu}»"
+                            com.example.data.MandatoryRepetitionsSaveScope.PERMANENT_ALL_PERIODS ->
+                                "Постоянно: Утро, Обед и Вечер (каждый день)"
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isChosen) palette.primaryAccent.copy(alpha = 0.16f) else palette.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = if (isChosen) 1.5.dp else 1.dp,
+                                    color = if (isChosen) palette.primaryAccent else palette.outline.copy(alpha = 0.30f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable { selectedScope = scopeOption }
+                                .testTag("save_scope_option_${scopeOption.name}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = optionTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isChosen) palette.primaryAccent else palette.textPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = scopeOption.subtitleRu,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (!showSaveScopeStep) {
+                Button(
+                    onClick = { showSaveScopeStep = true },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.primaryAccent,
+                        contentColor = palette.onPrimaryAccent
+                    ),
+                    modifier = Modifier.testTag("btn_proceed_to_save_scope")
+                ) {
+                    Text("Сохранить…", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Button(
+                    onClick = { onSave(parsedReps, selectedScope) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.successAccent,
+                        contentColor = palette.onPrimaryAccent
+                    ),
+                    modifier = Modifier.testTag("btn_confirm_save_repetitions")
+                ) {
+                    Text("Применить", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            if (showSaveScopeStep) {
+                TextButton(
+                    onClick = { showSaveScopeStep = false },
+                    modifier = Modifier.testTag("btn_back_to_reps_editor")
+                ) {
+                    Text("Назад", color = palette.textSecondary)
+                }
+            } else {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("btn_cancel_reps_editor")
+                ) {
+                    Text("Закрыть", color = palette.textSecondary)
+                }
+            }
+        }
+    )
 }
 
 /**

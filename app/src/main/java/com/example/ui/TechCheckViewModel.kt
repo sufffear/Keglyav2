@@ -26,6 +26,7 @@ import com.example.domain.SoundPack
 import com.example.domain.WorkoutDifficulty
 import com.example.service.BenchSessionCoordinator
 import com.example.service.BenchTimerService
+import com.example.service.PeriodAutoAdvanceState
 import com.example.ui.theme.VelarisThemeId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,6 +89,7 @@ class TechCheckViewModel(
     val lastCompletedSlotDifficulty: StateFlow<WorkoutDifficulty?> = BenchSessionCoordinator.lastCompletedSlotDifficulty
     val celebratedMilestone: StateFlow<com.example.data.StreakMilestoneInfo?> = BenchSessionCoordinator.celebratedMilestone
     val databaseErrorMessage: StateFlow<String?> = BenchSessionCoordinator.databaseErrorMessage
+    val periodAutoAdvanceState: StateFlow<PeriodAutoAdvanceState> = BenchSessionCoordinator.periodAutoAdvanceState
 
     val availableProtocols: List<DemoProtocolConfig> = BenchSessionCoordinator.availableProtocols
 
@@ -136,6 +138,18 @@ class TechCheckViewModel(
 
     fun saveFreeTemplate(template: com.example.data.FreeIntervalTemplateEntity) {
         BenchSessionCoordinator.saveFreeTemplate(template)
+    }
+
+    fun updateMandatorySlotRepetitions(
+        targetSlot: com.example.data.DailySlotEntity,
+        newRepetitions: Int,
+        scope: com.example.data.MandatoryRepetitionsSaveScope
+    ) {
+        BenchSessionCoordinator.updateMandatorySlotRepetitions(
+            targetSlot = targetSlot,
+            newRepetitions = newRepetitions,
+            scope = scope
+        )
     }
 
     // --- Продвинутый конструктор тренировок ---
@@ -199,6 +213,28 @@ class TechCheckViewModel(
 
     fun resetDemo() {
         BenchSessionCoordinator.resetToIdle()
+    }
+
+    fun cancelPeriodAutoAdvance() {
+        BenchSessionCoordinator.cancelPeriodAutoAdvance()
+    }
+
+    fun triggerPeriodAutoAdvanceNow() {
+        val started = BenchSessionCoordinator.triggerPeriodAutoAdvanceNow()
+        if (started) {
+            _currentDestination.value = VelarisNavDestination.WORKOUT
+        }
+    }
+
+    fun setAutoAdvancePeriodWorkouts(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(autoAdvancePeriodWorkouts = enabled) }
+        if (!enabled) {
+            BenchSessionCoordinator.cancelPeriodAutoAdvance()
+        }
+    }
+
+    fun setAutoAdvanceDelaySeconds(seconds: Int) {
+        BenchSessionCoordinator.updateSettings { it.copy(autoAdvanceDelaySeconds = seconds.coerceIn(5, 30)) }
     }
 
     fun rateLastCompletedSlotDifficulty(difficulty: WorkoutDifficulty?) {

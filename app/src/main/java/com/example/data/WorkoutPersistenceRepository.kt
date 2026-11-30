@@ -19,6 +19,28 @@ data class CompletedSessionItem(
     val holdSeconds: Int
 )
 
+enum class MandatoryRepetitionsSaveScope(
+    val titleRu: String,
+    val subtitleRu: String
+) {
+    TODAY_THIS_PERIOD(
+        titleRu = "Только на этот период сегодня",
+        subtitleRu = "Изменит повторы только для выбранного этапа (Утро, Обед или Вечер) на сегодня"
+    ),
+    TODAY_ALL_PERIODS(
+        titleRu = "На сегодня (Утро, Обед и Вечер)",
+        subtitleRu = "Применит количество повторов этого упражнения ко всем 3 периодам сегодняшнего дня"
+    ),
+    PERMANENT_THIS_PERIOD(
+        titleRu = "Постоянно для этого периода",
+        subtitleRu = "Сохранит повторы для выбранного периода сегодня и на все следующие дни"
+    ),
+    PERMANENT_ALL_PERIODS(
+        titleRu = "Постоянно (Утро, Обед и Вечер)",
+        subtitleRu = "Сохранит повторы для всех периодов дня сегодня и в ежедневном расписании"
+    )
+}
+
 data class WeeklyDaySummary(
     val localDate: String,
     val shortLabelRu: String,
@@ -797,6 +819,70 @@ class WorkoutPersistenceRepository(
 
     suspend fun saveFreeTemplate(template: FreeIntervalTemplateEntity) {
         dao.upsertFreeTemplate(template.copy(updatedAtEpochMs = timeProvider.currentWallTimeMs()))
+    }
+
+    /**
+     * Обновляет количество повторений для обязательного упражнения с выбранной областью сохранения:
+     * - TODAY_THIS_PERIOD: только выбранный период (Утро, Обед или Вечер) на сегодня;
+     * - TODAY_ALL_PERIODS: все 3 периода на сегодня (Утро + Обед + Вечер) для этого упражнения;
+     * - PERMANENT_THIS_PERIOD: выбранный период на сегодня и в постоянном расписании;
+     * - PERMANENT_ALL_PERIODS: все 3 периода (Утро + Обед + Вечер) на сегодня и в постоянном расписании.
+     */
+    suspend fun updateMandatorySlotRepetitions(
+        targetSlot: DailySlotEntity,
+        newRepetitions: Int,
+        scope: MandatoryRepetitionsSaveScope,
+        planId: String,
+        isDemo: Boolean
+    ) {
+        val clampedReps = newRepetitions.coerceIn(1, 500)
+        val suffix = targetSlot.assignmentId.substringAfterLast('_')
+        val isAllPeriods = scope == MandatoryRepetitionsSaveScope.TODAY_ALL_PERIODS ||
+            scope == MandatoryRepetitionsSaveScope.PERMANENT_ALL_PERIODS
+        val isPermanent = scope == MandatoryRepetitionsSaveScope.PERMANENT_THIS_PERIOD ||
+            scope == MandatoryRepetitionsSaveScope.PERMANENT_ALL_PERIODS
+
+        fun matchesWorkoutType(assignmentId: String, titleRu: String): Boolean {
+            return if (suffix in listOf("fast", "slow", "endurance")) {
+                assignmentId.endsWith("_$suffix")
+            } else {
+                assignmentId == targetSlot.assignmentId || titleRu == targetSlot.titleRu
+            }
+        }
+
+        // 1. Обновляем слоты сегодняшнего дня
+        val todaySlots = dao.getSlotsForDailyPlan(targetSlot.dailyPlanId)
+        val updatedTodaySlots = todaySlots.mapNotNull { slot ->
+            val typeMatch = matchesWorkoutType(slot.assignmentId, slot.titleRu)
+            val periodMatch = isAllPeriods || slot.groupCode == targetSlot.groupCode
+            if (typeMatch && periodMatch) {
+                slot.copy(repetitions = clampedReps)
+            } else {
+                null
+            }
+        }
+        if (updatedTodaySlots.isNotEmpty()) {
+            dao.insertDailySlots(updatedTodaySlots)
+        }
+
+        // 2. Если выбран постоянный режим — обновляем шаблон плана (plan_assignments), чтобы в следующие дни использовалось новое число повторов
+        if (isPermanent) {
+            val plan = dao.getTrainingPlanById(planId)
+            val planVersion = plan?.version ?: if (planId == REAL_PLAN_STANDARD_3) REAL_PLAN_CURRENT_VERSION else 1
+            val assignments = dao.getAssignmentsForPlan(planId, planVersion)
+            val updatedAssignments = assignments.mapNotNull { assignment ->
+                val typeMatch = matchesWorkoutType(assignment.id, assignment.titleRu)
+                val periodMatch = isAllPeriods || assignment.groupCode == targetSlot.groupCode
+                if (typeMatch && periodMatch) {
+                    assignment.copy(repetitions = clampedReps)
+                } else {
+                    null
+                }
+            }
+            if (updatedAssignments.isNotEmpty()) {
+                dao.upsertPlanAssignments(updatedAssignments)
+            }
+        }
     }
 
     // --- Продвинутый конструктор тренировок (программы из 4 типов блоков) ---

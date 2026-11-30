@@ -94,6 +94,7 @@ import com.example.domain.PhaseEngineSnapshot
 import com.example.domain.PhaseType
 import com.example.domain.RunStatus
 import com.example.domain.WorkoutDifficulty
+import com.example.service.PeriodAutoAdvanceState
 import com.example.ui.theme.LocalVelarisPalette
 import java.util.Locale
 
@@ -393,6 +394,7 @@ fun TechCheckScreen(
     val lastCompletedDifficulty by viewModel.lastCompletedSlotDifficulty.collectAsStateWithLifecycle()
     val celebratedMilestone by viewModel.celebratedMilestone.collectAsStateWithLifecycle()
     val databaseErrorMessage by viewModel.databaseErrorMessage.collectAsStateWithLifecycle()
+    val periodAutoAdvanceState by viewModel.periodAutoAdvanceState.collectAsStateWithLifecycle()
 
     val palette = LocalVelarisPalette.current
     val animatorsEnabled = remember {
@@ -561,6 +563,9 @@ fun TechCheckScreen(
                                     storyState = storyState,
                                     onOpenWorkout = { viewModel.navigateTo(VelarisNavDestination.WORKOUT) },
                                     onStartNextSlot = { slot -> viewModel.startSlotAndOpenWorkout(slot) },
+                                    onUpdateMandatorySlotRepetitions = { slot, reps, scope ->
+                                        viewModel.updateMandatorySlotRepetitions(slot, reps, scope)
+                                    },
                                     onStartFreeTemplate = { template -> viewModel.startFreeWorkoutAndOpenWorkout(template) },
                                     onOpenPlan = { viewModel.navigateTo(VelarisNavDestination.PLAN) },
                                     onOpenProgress = { viewModel.navigateTo(VelarisNavDestination.PROGRESS) },
@@ -573,7 +578,10 @@ fun TechCheckScreen(
                                     onDismissMilestoneSalute = { viewModel.dismissMilestoneSalute() },
                                     onPinPsychologyTile = { num -> viewModel.pinPsychologyTile(num) },
                                     onToggleFavoritePsychologyTile = { num -> viewModel.toggleFavoritePsychologyTile(num) },
-                                    onMarkPsychologyTileRead = { num -> viewModel.markPsychologyTileRead(num) }
+                                    onMarkPsychologyTileRead = { num -> viewModel.markPsychologyTileRead(num) },
+                                    onToggleAutoAdvancePeriodWorkouts = { enabled ->
+                                        viewModel.setAutoAdvancePeriodWorkouts(enabled)
+                                    }
                                 )
                             }
 
@@ -586,6 +594,9 @@ fun TechCheckScreen(
                                     customPrograms = customPrograms,
                                     onStartSlot = { slot -> viewModel.startSlotAndOpenWorkout(slot) },
                                     onSelectSlot = { slot -> viewModel.selectDailySlot(slot) },
+                                    onUpdateMandatorySlotRepetitions = { slot, reps, scope ->
+                                        viewModel.updateMandatorySlotRepetitions(slot, reps, scope)
+                                    },
                                     onStartFreeTemplate = { template -> viewModel.startFreeWorkoutAndOpenWorkout(template) },
                                     onSaveFreeTemplate = { template -> viewModel.saveFreeTemplate(template) },
                                     onStartCustomProgram = { prog -> viewModel.startCustomProgramAndOpenWorkout(prog) },
@@ -593,6 +604,12 @@ fun TechCheckScreen(
                                     onDeleteCustomProgram = { id -> viewModel.deleteCustomProgram(id) },
                                     onDuplicateCustomProgram = { prog -> viewModel.duplicateCustomProgram(prog) },
                                     onReorderCustomPrograms = { list -> viewModel.reorderCustomPrograms(list) },
+                                    onToggleAutoAdvancePeriodWorkouts = { enabled ->
+                                        viewModel.setAutoAdvancePeriodWorkouts(enabled)
+                                    },
+                                    onSetAutoAdvanceDelaySeconds = { sec ->
+                                        viewModel.setAutoAdvanceDelaySeconds(sec)
+                                    },
                                     onReturnToWorkout = { viewModel.navigateTo(VelarisNavDestination.WORKOUT) }
                                 )
                             }
@@ -618,6 +635,9 @@ fun TechCheckScreen(
                                     snapshot = snapshot,
                                     hardwareStatus = hardwareStatus,
                                     soundEnabled = settings.soundEnabled,
+                                    autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
+                                    autoAdvanceDelaySeconds = settings.autoAdvanceDelaySeconds,
+                                    periodAutoAdvanceState = periodAutoAdvanceState,
                                     lastCompletedDifficulty = lastCompletedDifficulty,
                                     onStart = { viewModel.startDemo() },
                                     onPause = { viewModel.pauseDemo() },
@@ -625,6 +645,9 @@ fun TechCheckScreen(
                                     onCompleteEarly = { viewModel.completeWorkoutEarly() },
                                     onRequestStop = { viewModel.requestStopDemo() },
                                     onReset = { viewModel.resetDemo() },
+                                    onToggleAutoAdvance = { enabled -> viewModel.setAutoAdvancePeriodWorkouts(enabled) },
+                                    onTriggerAutoAdvanceNow = { viewModel.triggerPeriodAutoAdvanceNow() },
+                                    onCancelAutoAdvance = { viewModel.cancelPeriodAutoAdvance() },
                                     onRateDifficulty = { diff -> viewModel.rateLastCompletedSlotDifficulty(diff) },
                                     onNavigateToPlan = { viewModel.navigateTo(VelarisNavDestination.PLAN) },
                                     onNavigateToReader = { viewModel.navigateTo(VelarisNavDestination.HOME) }
@@ -986,6 +1009,9 @@ fun VelarisActiveWorkoutScreen(
     snapshot: PhaseEngineSnapshot,
     hardwareStatus: AudioHardwareStatus,
     soundEnabled: Boolean,
+    autoAdvanceEnabled: Boolean = true,
+    autoAdvanceDelaySeconds: Int = 12,
+    periodAutoAdvanceState: PeriodAutoAdvanceState = PeriodAutoAdvanceState(),
     lastCompletedDifficulty: WorkoutDifficulty?,
     onStart: () -> Unit,
     onPause: () -> Unit,
@@ -993,6 +1019,9 @@ fun VelarisActiveWorkoutScreen(
     onCompleteEarly: () -> Unit = {},
     onRequestStop: () -> Unit,
     onReset: () -> Unit,
+    onToggleAutoAdvance: (Boolean) -> Unit = {},
+    onTriggerAutoAdvanceNow: () -> Unit = {},
+    onCancelAutoAdvance: () -> Unit = {},
     onRateDifficulty: (WorkoutDifficulty?) -> Unit,
     onNavigateToPlan: () -> Unit,
     onNavigateToReader: () -> Unit,
@@ -1013,12 +1042,67 @@ fun VelarisActiveWorkoutScreen(
             soundEnabled = soundEnabled
         )
 
+        // Плашка «Слепой» карманный режим: тактильные паттерны вибрации + автопереход между упражнениями периода
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = palette.surfaceElevated,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    1.dp,
+                    if (autoAdvanceEnabled) palette.primaryAccent.copy(alpha = 0.45f) else palette.outline.copy(alpha = 0.25f),
+                    RoundedCornerShape(12.dp)
+                )
+                .clickable { onToggleAutoAdvance(!autoAdvanceEnabled) }
+                .testTag("pocket_haptic_guide_bar")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Карманный режим: ▲▲ Сжатие · ▼ Отдых · ▲▲▲ Финал",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (autoAdvanceEnabled) {
+                            "Автопереход к следующему упражнению периода: ВКЛ (${autoAdvanceDelaySeconds} с)"
+                        } else {
+                            "Автопереход к следующему упражнению периода: ВЫКЛ"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (autoAdvanceEnabled) palette.primaryAccent else palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (autoAdvanceEnabled) "ВКЛ" else "ВЫКЛ",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (autoAdvanceEnabled) palette.primaryAccent else palette.textSecondary,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+
         if (snapshot.status == RunStatus.COMPLETED) {
             // Экран завершения: открывается автоматически по завершении всех повторений или при нажатии кнопки «Завершить»
             WorkoutCompletionRewardCard(
                 snapshot = snapshot,
+                periodAutoAdvanceState = periodAutoAdvanceState,
                 selectedDifficulty = lastCompletedDifficulty,
                 onSelectDifficulty = onRateDifficulty,
+                onTriggerAutoAdvanceNow = onTriggerAutoAdvanceNow,
+                onCancelAutoAdvance = onCancelAutoAdvance,
                 onNavigateToPlan = {
                     onReset()
                     onNavigateToPlan()
@@ -1240,8 +1324,11 @@ private fun CompactAudioStatusRow(
 @Composable
 private fun WorkoutCompletionRewardCard(
     snapshot: PhaseEngineSnapshot,
+    periodAutoAdvanceState: PeriodAutoAdvanceState = PeriodAutoAdvanceState(),
     selectedDifficulty: WorkoutDifficulty?,
     onSelectDifficulty: (WorkoutDifficulty?) -> Unit,
+    onTriggerAutoAdvanceNow: () -> Unit = {},
+    onCancelAutoAdvance: () -> Unit = {},
     onNavigateToPlan: () -> Unit,
     onNavigateToReader: () -> Unit
 ) {
@@ -1288,6 +1375,114 @@ private fun WorkoutCompletionRewardCard(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.testTag("headline_command_text")
                     )
+                }
+            }
+
+            // Блок автоперехода к следующему упражнению периода («Слепой» карманный режим)
+            val nextAutoSlot = periodAutoAdvanceState.nextSlot
+            if (periodAutoAdvanceState.isActive && nextAutoSlot != null) {
+                val cSec = (nextAutoSlot.slot.contractionMs / 1000L).toInt()
+                val rSec = (nextAutoSlot.slot.relaxationMs / 1000L).toInt()
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.primaryAccent.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.primaryAccent.copy(alpha = 0.60f), RoundedCornerShape(16.dp))
+                        .testTag("period_auto_advance_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Автопереход (${periodAutoAdvanceState.periodGroup.titleRu} · ${periodAutoAdvanceState.completedInPeriod}/${periodAutoAdvanceState.totalInPeriod})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.primaryAccent,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "через ${periodAutoAdvanceState.remainingSeconds} с",
+                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        Text(
+                            text = "Следующее: ${nextAutoSlot.slot.titleRu} · ${nextAutoSlot.slot.repetitions} × (${cSec}с / ${rSec}с)",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onTriggerAutoAdvanceNow,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.primaryAccent,
+                                    contentColor = palette.onPrimaryAccent
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1.25f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("btn_auto_advance_start_now")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Запустить сейчас",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onCancelAutoAdvance,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("btn_auto_advance_cancel")
+                            ) {
+                                Text(
+                                    text = "Отменить",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

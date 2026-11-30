@@ -465,41 +465,54 @@ class AudioVibrationEngine(
 
         // Вибрация: не обходим системный DND
         if (settings.vibrationEnabled && hw.hasHardwareVibrator && !hw.isDndActive) {
-            triggerVibration(signal)
+            triggerVibration(signal, pocketBeaconCue)
         }
     }
 
-    private fun triggerVibration(signal: SignalType) {
+    private fun triggerVibration(signal: SignalType, pocketBeaconCue: String? = null) {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
         if (signal == SignalType.METRONOME_TICK) return
 
         val timingsAndAmplitudes: Pair<LongArray, IntArray> = when (signal) {
             SignalType.PREP_TICK -> Pair(
-                longArrayOf(0L, 55L),
+                longArrayOf(0L, 48L),
                 intArrayOf(0, 175)
             )
-            // Сжатие: 3 чётких восходящих по плотности тактильных импульса («Та-та-ТАМ ▲»)
-            SignalType.CONTRACTION -> Pair(
-                longArrayOf(0L, 48L, 38L, 62L, 38L, 125L),
-                intArrayOf(0, 180, 0, 220, 0, 255)
-            )
-            // Расслабление: плавная нисходящая волна «выдоха и отпускания» («Тууу-ууух ▼»)
+            // Сжатие (Карманный режим): чёткий двойной короткий импульс («Та-ТАМ ▲▲»),
+            // с тактильным акцентом на середине сета (HALFWAY) и финальном повторе (FINAL_REP)
+            SignalType.CONTRACTION -> when (pocketBeaconCue) {
+                "FINAL_REP" -> Pair(
+                    longArrayOf(0L, 70L, 45L, 130L, 45L, 55L),
+                    intArrayOf(0, 235, 0, 255, 0, 210)
+                )
+                "HALFWAY" -> Pair(
+                    longArrayOf(0L, 65L, 50L, 110L, 40L, 38L),
+                    intArrayOf(0, 220, 0, 255, 0, 170)
+                )
+                else -> Pair(
+                    longArrayOf(0L, 65L, 55L, 110L),
+                    intArrayOf(0, 220, 0, 255)
+                )
+            }
+            // Отдых (Карманный режим): плавный одиночный мягкий импульс («Тууух ▼»)
             SignalType.RELAXATION -> Pair(
-                longArrayOf(0L, 110L, 24L, 185L),
-                intArrayOf(0, 185, 0, 115)
+                longArrayOf(0L, 215L),
+                intArrayOf(0, 145)
             )
             SignalType.PAUSED -> Pair(
                 longArrayOf(0L, 95L, 75L, 95L),
                 intArrayOf(0, 200, 0, 175)
             )
+            // Завершение сета (Карманный режим): длинный тройной импульс («Та-Та-ТААМ ▲▲▲»)
             SignalType.SET_COMPLETED -> Pair(
-                longArrayOf(0L, 100L, 55L, 100L, 55L, 230L),
-                intArrayOf(0, 200, 0, 225, 0, 255)
+                longArrayOf(0L, 115L, 65L, 115L, 65L, 260L),
+                intArrayOf(0, 210, 0, 235, 0, 255)
             )
+            // Завершение всего периода (Утро / Обед / Вечер): торжественный тройной импульс с финальным аккордом
             SignalType.GROUP_COMPLETED -> Pair(
-                longArrayOf(0L, 110L, 50L, 110L, 50L, 110L, 65L, 300L),
-                intArrayOf(0, 200, 0, 220, 0, 240, 0, 255)
+                longArrayOf(0L, 120L, 55L, 120L, 55L, 120L, 70L, 320L),
+                intArrayOf(0, 210, 0, 230, 0, 245, 0, 255)
             )
             SignalType.METRONOME_TICK -> return
         }
