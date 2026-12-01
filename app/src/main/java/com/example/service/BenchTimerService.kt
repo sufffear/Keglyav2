@@ -208,9 +208,12 @@ class BenchTimerService : Service() {
                     RunStatus.COMPLETED -> {
                         releaseWakeLockSafely()
                         updateForegroundNotification(snap, force = true)
-                        // Оставляем финальное уведомление на 1.5 сек и завершаем foreground-режим
+                        // Оставляем финальное уведомление на 1.5 сек и завершаем foreground-режим,
+                        // только если за это время пользователь не запустил следующее упражнение.
                         delay(1_500L)
-                        stopLoopAndLeaveForeground()
+                        if (!BenchSessionCoordinator.engineSnapshot.value.isActiveOrPaused) {
+                            stopLoopAndLeaveForeground()
+                        }
                         break
                     }
 

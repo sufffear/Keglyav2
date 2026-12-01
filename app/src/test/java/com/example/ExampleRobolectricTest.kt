@@ -1228,4 +1228,107 @@ class ExampleRobolectricTest {
             db.close()
         }
     }
+
+    @Test
+    fun `normal mode mandatory workout switching, settings save scope, and next exercise transition work without freeze`() {
+        try {
+            composeTestRule.waitForIdle()
+
+            // 1. Включаем обычный режим (автопереход ВЫКЛ) и сбрасываем координатор в IDLE
+            com.example.service.BenchSessionCoordinator.resetToIdle()
+            com.example.service.BenchSessionCoordinator.updateSettings {
+                it.copy(
+                    autoAdvancePeriodWorkouts = false,
+                    vibrationEnabled = false,
+                    transitionVibrationEnabled = true
+                )
+            }
+            composeTestRule.waitForIdle()
+
+            // 2. Переходим в раздел «Тренировка» (План)
+            composeTestRule.onNodeWithTag("nav_plan").performClick()
+            composeTestRule.waitForIdle()
+
+            // Проверяем, что переключатель карманного режима показывает обычный режим и открывает настройки без зависания
+            composeTestRule.onNodeWithTag("btn_open_pocket_mode_settings")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("pocket_mode_settings_dialog").assertExists()
+            composeTestRule.onNodeWithTag("btn_close_pocket_mode_settings")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("pocket_mode_settings_dialog").assertDoesNotExist()
+
+            // 3. Нажимаем на карточку/название первого обязательного упражнения («Быстрые сокращения»)
+            // -> открываются настройки упражнения, а сама тренировка НЕ запускается
+            composeTestRule.onNodeWithTag("daily_slot_real_v2_morning_fast")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
+            assertEquals(RunStatus.IDLE, com.example.service.BenchSessionCoordinator.engineSnapshot.value.status)
+            composeTestRule.onNodeWithTag("mandatory_exercise_settings_dialog").assertExists()
+
+            // Изменяем количество повторов (+5) -> переходим к выбору области сохранения -> выбираем «На сегодня: только Утро» -> Применить
+            composeTestRule.onNodeWithTag("btn_adjust_reps_+5")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("btn_proceed_to_save_scope")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("save_scope_option_TODAY_THIS_PERIOD")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.onNodeWithTag("btn_confirm_save_repetitions")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("mandatory_exercise_settings_dialog").assertDoesNotExist()
+
+            // 4. Запускаем первое упражнение кнопкой Play (или через диалог) и проверяем переключение в экран тренировки
+            composeTestRule.onNodeWithTag("btn_start_slot_real_v2_morning_fast")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("active_workout_screen").assertExists()
+            assertTrue(
+                com.example.service.BenchSessionCoordinator.engineSnapshot.value.slotId
+                    .orEmpty()
+                    .endsWith("real_v2_morning_fast")
+            )
+
+            // 5. Завершаем первое упражнение и проверяем, что в ОБЫЧНОМ режиме (autoAdvancePeriodWorkouts = false)
+            // карточка завершения сразу показывает кнопку перехода к следующему упражнению периода («Силовой контроль»)
+            com.example.service.BenchSessionCoordinator.completeSessionEarly()
+            composeTestRule.waitForIdle()
+            assertEquals(RunStatus.COMPLETED, com.example.service.BenchSessionCoordinator.engineSnapshot.value.status)
+
+            val autoState = com.example.service.BenchSessionCoordinator.periodAutoAdvanceState.value
+            assertFalse("В обычном режиме таймер автоперехода не должен тикать автоматически", autoState.isActive)
+            assertNotNull("В обычном режиме следующее упражнение периода должно быть подготовлено для переключения", autoState.nextSlot)
+            assertEquals("real_v2_morning_slow", autoState.nextSlot?.slot?.assignmentId)
+
+            composeTestRule.onNodeWithTag("period_auto_advance_banner")
+                .performScrollTo()
+                .assertExists()
+            composeTestRule.onNodeWithTag("btn_auto_advance_start_now")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
+
+            // 6. Проверяем, что второе упражнение («Силовой контроль») сразу запустилось без зависания и без блокировки
+            val snapAfterSwitch = com.example.service.BenchSessionCoordinator.engineSnapshot.value
+            assertTrue(
+                "Второе упражнение периода должно быть активно после переключения",
+                snapAfterSwitch.status == RunStatus.PREPARING || snapAfterSwitch.status == RunStatus.RUNNING
+            )
+            assertTrue(snapAfterSwitch.slotId.orEmpty().endsWith("real_v2_morning_slow"))
+        } finally {
+            com.example.service.BenchSessionCoordinator.resetToIdle()
+            composeTestRule.waitForIdle()
+        }
+    }
 }

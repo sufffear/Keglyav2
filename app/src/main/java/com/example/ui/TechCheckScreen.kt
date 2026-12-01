@@ -131,30 +131,7 @@ fun ActiveWorkoutTimerRing(
     palette: com.example.ui.theme.VelarisPalette,
     modifier: Modifier = Modifier
 ) {
-    val animatorsEnabled = remember {
-        runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true) &&
-            !android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-    }
-
-    var frameNowMs by remember(snapshot.runId, snapshot.status, snapshot.snapshotElapsedRealtimeMs) {
-        mutableLongStateOf(snapshot.snapshotElapsedRealtimeMs)
-    }
-
-    LaunchedEffect(snapshot.isRunningOrPreparing, snapshot.snapshotElapsedRealtimeMs, animatorsEnabled) {
-        if (snapshot.isRunningOrPreparing && animatorsEnabled) {
-            val baseEngineMs = snapshot.snapshotElapsedRealtimeMs
-            val baseLocalMs = SystemClock.elapsedRealtime()
-            while (true) {
-                withFrameMillis {
-                    val elapsedSinceSnapshot = (SystemClock.elapsedRealtime() - baseLocalMs).coerceAtLeast(0L)
-                    frameNowMs = baseEngineMs + elapsedSinceSnapshot
-                }
-            }
-        } else {
-            frameNowMs = snapshot.snapshotElapsedRealtimeMs
-        }
-    }
-
+    val frameNowMs = snapshot.snapshotElapsedRealtimeMs
     val ringProgress = snapshot.computeVisualRingProgress(frameNowMs)
     val displayWholeSeconds = snapshot.computeDisplayWholeSeconds(frameNowMs)
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
@@ -517,11 +494,8 @@ fun TechCheckScreen(
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
-            Crossfade(
-                targetState = currentDestination,
-                animationSpec = tween(durationMillis = if (animatorsEnabled) 180 else 0),
-                label = "velaris_nav_crossfade"
-            ) { destination ->
+            androidx.compose.runtime.key(currentDestination) {
+                val destination = currentDestination
                 val scrollState = rememberScrollState()
                 Column(
                     modifier = Modifier
@@ -755,29 +729,7 @@ fun CompactActiveWorkoutBar(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVelarisPalette.current
-    val animatorsEnabled = remember {
-        runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true) &&
-            !android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-    }
-    var frameNowMs by remember(snapshot.runId, snapshot.status, snapshot.snapshotElapsedRealtimeMs) {
-        mutableLongStateOf(snapshot.snapshotElapsedRealtimeMs)
-    }
-
-    LaunchedEffect(snapshot.isRunningOrPreparing, snapshot.snapshotElapsedRealtimeMs, animatorsEnabled) {
-        if (snapshot.isRunningOrPreparing && animatorsEnabled) {
-            val baseEngineMs = snapshot.snapshotElapsedRealtimeMs
-            val baseLocalMs = SystemClock.elapsedRealtime()
-            while (true) {
-                withFrameMillis {
-                    val elapsedSinceSnapshot = (SystemClock.elapsedRealtime() - baseLocalMs).coerceAtLeast(0L)
-                    frameNowMs = baseEngineMs + elapsedSinceSnapshot
-                }
-            }
-        } else {
-            frameNowMs = snapshot.snapshotElapsedRealtimeMs
-        }
-    }
-
+    val frameNowMs = snapshot.snapshotElapsedRealtimeMs
     val phaseSec = snapshot.computeDisplayWholeSeconds(frameNowMs)
     val phaseBadgeColor = when (snapshot.status) {
         RunStatus.PREPARING -> palette.phasePrepAccent
@@ -1058,26 +1010,25 @@ fun VelarisActiveWorkoutScreen(
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
     var showWorkoutPocketSettingsDialog by remember { mutableStateOf(false) }
 
-    if (showWorkoutPocketSettingsDialog) {
-        PocketModeSettingsDialog(
-            autoAdvanceEnabled = autoAdvanceEnabled,
-            delaySeconds = autoAdvanceDelaySeconds,
-            phaseVibrationEnabled = phaseVibrationEnabled,
-            transitionVibrationEnabled = transitionVibrationEnabled,
-            onToggleAutoAdvance = onToggleAutoAdvance,
-            onSelectDelaySeconds = onSetAutoAdvanceDelaySeconds,
-            onTogglePhaseVibration = onTogglePhaseVibration,
-            onToggleTransitionVibration = onToggleTransitionVibration,
-            onDismiss = { showWorkoutPocketSettingsDialog = false }
-        )
-    }
-
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("active_workout_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (showWorkoutPocketSettingsDialog) {
+            PocketModeSettingsDialog(
+                autoAdvanceEnabled = autoAdvanceEnabled,
+                delaySeconds = autoAdvanceDelaySeconds,
+                phaseVibrationEnabled = phaseVibrationEnabled,
+                transitionVibrationEnabled = transitionVibrationEnabled,
+                onToggleAutoAdvance = onToggleAutoAdvance,
+                onSelectDelaySeconds = onSetAutoAdvanceDelaySeconds,
+                onTogglePhaseVibration = onTogglePhaseVibration,
+                onToggleTransitionVibration = onToggleTransitionVibration,
+                onDismiss = { showWorkoutPocketSettingsDialog = false }
+            )
+        }
         // Компактная строка статуса звука + маленькая кнопка Вкл/Выкл и иконка настроек карманного режима
         Row(
             modifier = Modifier
@@ -1387,11 +1338,12 @@ private fun WorkoutCompletionRewardCard(
                 }
             }
 
-            // Блок автоперехода к следующему упражнению периода («Слепой» карманный режим)
+            // Блок перехода к следующему упражнению периода (как в «Слепом» карманном режиме, так и в обычном режиме)
             val nextAutoSlot = periodAutoAdvanceState.nextSlot
-            if (periodAutoAdvanceState.isActive && nextAutoSlot != null) {
+            if (nextAutoSlot != null) {
                 val cSec = (nextAutoSlot.slot.contractionMs / 1000L).toInt()
                 val rSec = (nextAutoSlot.slot.relaxationMs / 1000L).toInt()
+                val isAutoCountdown = periodAutoAdvanceState.isActive
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = palette.primaryAccent.copy(alpha = 0.16f),
@@ -1412,7 +1364,11 @@ private fun WorkoutCompletionRewardCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Автопереход (${periodAutoAdvanceState.periodGroup.titleRu} · ${periodAutoAdvanceState.completedInPeriod}/${periodAutoAdvanceState.totalInPeriod})",
+                                text = if (isAutoCountdown) {
+                                    "Автопереход (${periodAutoAdvanceState.periodGroup.titleRu} · ${periodAutoAdvanceState.completedInPeriod}/${periodAutoAdvanceState.totalInPeriod})"
+                                } else {
+                                    "Следующее в периоде (${periodAutoAdvanceState.periodGroup.titleRu} · ${periodAutoAdvanceState.completedInPeriod}/${periodAutoAdvanceState.totalInPeriod})"
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                                 color = palette.primaryAccent,
                                 fontWeight = FontWeight.ExtraBold,
@@ -1420,15 +1376,17 @@ private fun WorkoutCompletionRewardCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "через ${periodAutoAdvanceState.remainingSeconds} с",
-                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            if (isAutoCountdown) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "через ${periodAutoAdvanceState.remainingSeconds} с",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
 
                         Text(
@@ -1464,7 +1422,7 @@ private fun WorkoutCompletionRewardCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Запустить сейчас",
+                                    text = if (isAutoCountdown) "Запустить сейчас" else "Запустить следующее",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -1472,23 +1430,25 @@ private fun WorkoutCompletionRewardCard(
                                 )
                             }
 
-                            OutlinedButton(
-                                onClick = onCancelAutoAdvance,
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(0.9f)
-                                    .heightIn(min = 42.dp)
-                                    .testTag("btn_auto_advance_cancel")
-                            ) {
-                                Text(
-                                    text = "Отменить",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = palette.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                            if (isAutoCountdown) {
+                                OutlinedButton(
+                                    onClick = onCancelAutoAdvance,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .heightIn(min = 42.dp)
+                                        .testTag("btn_auto_advance_cancel")
+                                ) {
+                                    Text(
+                                        text = "Отменить",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }

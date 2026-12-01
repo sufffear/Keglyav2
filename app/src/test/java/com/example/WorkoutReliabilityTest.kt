@@ -79,4 +79,39 @@ class WorkoutReliabilityTest {
         engine.confirmStop()
         assertEquals(RunStatus.PAUSED, engine.currentSnapshot().status)
     }
+
+    @Test fun mandatoryProtocolSupportsUpTo500Repetitions() {
+        val highRepProtocol = DemoProtocolConfig(
+            id = "real_v2_morning_fast",
+            titleRu = "Быстрые сокращения",
+            contractionMs = 1_000L,
+            relaxationMs = 1_000L,
+            repetitions = 500,
+            isLastInGroup = false,
+            group = PlanGroup.MORNING
+        )
+        assertTrue(engine.selectProtocolIfIdle(highRepProtocol))
+        assertTrue(engine.start(highRepProtocol))
+        assertEquals(500, engine.currentSnapshot().totalRepetitions)
+    }
+
+    @Test fun rapid1s1sPhaseSwitchingEmitsAllTransitionsCleanly() {
+        val fast10 = DemoProtocolConfig(
+            id = "fast_10",
+            titleRu = "Быстрые 10",
+            contractionMs = 1_000L,
+            relaxationMs = 1_000L,
+            repetitions = 10,
+            isLastInGroup = false,
+            group = PlanGroup.MORNING
+        )
+        signals.clear()
+        assertTrue(engine.start(fast10))
+        // 3s подготовка + 10 * (1s сжатие + 1s отдых) = 23s
+        advance(23_000L)
+        assertEquals(RunStatus.COMPLETED, engine.currentSnapshot().status)
+        assertEquals(10, signals.count { it == SignalType.CONTRACTION })
+        assertEquals(10, signals.count { it == SignalType.RELAXATION })
+        assertEquals(1, signals.count { it == SignalType.SET_COMPLETED })
+    }
 }

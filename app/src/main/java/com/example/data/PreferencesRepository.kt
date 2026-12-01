@@ -44,6 +44,7 @@ data class BenchSignalSettings(
     val favoritePsychologyTiles: Set<Int> = setOf(1),
     val readPsychologyTiles: Set<Int> = emptySet(),
     val completedExtraPresetIdsCycle: Set<Int> = emptySet(),
+    val customExtraPresetCycles: Map<Int, Int> = emptyMap(),
     val autoAdvancePeriodWorkouts: Boolean = true,
     val autoAdvanceDelaySeconds: Int = 12,
     val transitionVibrationEnabled: Boolean = true
@@ -83,6 +84,19 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             .mapNotNull { it.trim().toIntOrNull() }
             .filter { it in 101..103 }
             .toSet()
+        val parsedCustomExtraCycles = prefs[KEY_EXTRA_PRESETS_CUSTOM_CYCLES_CSV].orEmpty()
+            .split(',')
+            .mapNotNull { entry ->
+                val parts = entry.split(':')
+                if (parts.size == 2) {
+                    val slotIdx = parts[0].trim().toIntOrNull()
+                    val reps = parts[1].trim().toIntOrNull()
+                    if (slotIdx != null && slotIdx in 101..103 && reps != null && reps in 1..300) {
+                        slotIdx to reps
+                    } else null
+                } else null
+            }
+            .toMap()
 
         BenchSignalSettings(
             soundEnabled = prefs[KEY_SOUND_ENABLED] ?: true,
@@ -107,6 +121,7 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             favoritePsychologyTiles = parsedFavs,
             readPsychologyTiles = parsedRead,
             completedExtraPresetIdsCycle = parsedExtraCycle,
+            customExtraPresetCycles = parsedCustomExtraCycles,
             autoAdvancePeriodWorkouts = prefs[KEY_AUTO_ADVANCE_PERIOD_WORKOUTS] ?: true,
             autoAdvanceDelaySeconds = (prefs[KEY_AUTO_ADVANCE_DELAY_SECONDS] ?: 12).coerceIn(5, 30),
             transitionVibrationEnabled = prefs[KEY_TRANSITION_VIBRATION_ENABLED] ?: true
@@ -188,6 +203,9 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             prefs[KEY_PSYCHOLOGY_FAV_CSV] = settings.favoritePsychologyTiles.sorted().joinToString(",")
             prefs[KEY_PSYCHOLOGY_READ_CSV] = settings.readPsychologyTiles.sorted().joinToString(",")
             prefs[KEY_EXTRA_PRESETS_CYCLE_CSV] = settings.completedExtraPresetIdsCycle.sorted().joinToString(",")
+            prefs[KEY_EXTRA_PRESETS_CUSTOM_CYCLES_CSV] = settings.customExtraPresetCycles.entries
+                .sortedBy { it.key }
+                .joinToString(",") { "${it.key}:${it.value}" }
             prefs[KEY_AUTO_ADVANCE_PERIOD_WORKOUTS] = settings.autoAdvancePeriodWorkouts
             prefs[KEY_AUTO_ADVANCE_DELAY_SECONDS] = settings.autoAdvanceDelaySeconds.coerceIn(5, 30)
             prefs[KEY_TRANSITION_VIBRATION_ENABLED] = settings.transitionVibrationEnabled
@@ -216,6 +234,7 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_PSYCHOLOGY_FAV_CSV = stringPreferencesKey("psychology_fav_csv")
         private val KEY_PSYCHOLOGY_READ_CSV = stringPreferencesKey("psychology_read_csv")
         private val KEY_EXTRA_PRESETS_CYCLE_CSV = stringPreferencesKey("extra_presets_cycle_csv")
+        private val KEY_EXTRA_PRESETS_CUSTOM_CYCLES_CSV = stringPreferencesKey("extra_presets_custom_cycles_csv")
         private val KEY_AUTO_ADVANCE_PERIOD_WORKOUTS = booleanPreferencesKey("auto_advance_period_workouts")
         private val KEY_AUTO_ADVANCE_DELAY_SECONDS = intPreferencesKey("auto_advance_delay_seconds")
         private val KEY_TRANSITION_VIBRATION_ENABLED = booleanPreferencesKey("transition_vibration_enabled")

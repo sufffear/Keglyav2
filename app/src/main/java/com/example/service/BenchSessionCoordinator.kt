@@ -155,9 +155,9 @@ object BenchSessionCoordinator {
         onSignal = { signal, packSnapshot, metronomeSnapshot ->
             val snap = _engineSnapshot.value
             val beaconCue = if (signal == SignalType.CONTRACTION && snap.totalRepetitions >= 4) {
-                val nextRep = snap.currentRepetition + 1
+                val currentRep = snap.currentRepetition
                 val halfwayRep = (snap.totalRepetitions / 2).coerceAtLeast(2)
-                when (nextRep) {
+                when (currentRep) {
                     snap.totalRepetitions -> "FINAL_REP"
                     halfwayRep -> "HALFWAY"
                     else -> null
@@ -178,6 +178,7 @@ object BenchSessionCoordinator {
             appendLog(category, message)
         },
         onCheckpoint = { snapshot, trigger ->
+            _engineSnapshot.value = snapshot
             persistCheckpointAsync(snapshot, trigger)
         }
     )
@@ -811,13 +812,42 @@ object BenchSessionCoordinator {
     @Synchronized
     private fun persistCheckpointAsync(snapshot: PhaseEngineSnapshot, trigger: CheckpointTrigger) {
         val repo = persistenceRepository ?: return
+        if (trigger == CheckpointTrigger.COMPLETE) {
+            _lastCompletedSlotDifficulty.value = null
+            // Синхронное оптимистичное обновление дневных слотов и перехода к следующему упражнению периода,
+            // чтобы UI сразу (без ожидания IO-транзакции) отобразил следующее упражнение как в карманном, так и в обычном режиме.
+            val currentSlots = _dailySlots.value
+            val completedSlotId = snapshot.slotId
+            if (!completedSlotId.isNullOrBlank() && currentSlots.any { it.slot.id == completedSlotId }) {
+                val optimisticCompletion = com.example.data.WorkoutCompletionEntity(
+                    runId = snapshot.runId ?: "run_${completedSlotId}",
+                    slotId = completedSlotId,
+                    localDate = snapshot.startDate ?: activeDateKey(),
+                    completedAtEpochMs = timeProvider.currentWallTimeMs(),
+                    optionalDifficulty = null,
+                    isDemo = snapshot.isDemo,
+                    isFreeMode = snapshot.isFreeMode
+                )
+                val optimisticSlots = currentSlots.map { item ->
+                    if (item.slot.id == completedSlotId && item.completion == null) {
+                        item.copy(completion = optimisticCompletion)
+                    } else {
+                        item
+                    }
+                }
+                _dailySlots.value = optimisticSlots
+                val completedDailySlot = optimisticSlots.firstOrNull { it.slot.id == completedSlotId }
+                updatePeriodTransitionForCompletedSlot(completedDailySlot, optimisticSlots)
+            } else {
+                clearPeriodAutoAdvanceState()
+            }
+        }
         val previous = checkpointJob
         checkpointJob = coordinatorScope.launch {
             previous?.join()
             try {
                 if (trigger == CheckpointTrigger.COMPLETE) {
                     val prevStreak = _weeklyOverview.value.currentStreakDays
-                    _lastCompletedSlotDifficulty.value = null
                     val inserted = repo.completeRunAtomically(snapshot)
                     if (inserted) {
                         appendLog(
@@ -880,25 +910,46 @@ object BenchSessionCoordinator {
                         }
                     }
 
-                    // «Слепой» карманный режим: если завершено обязательное упражнение периода
-                    // и в этом же периоде ещё остались упражнения, запускаем обратный отсчёт автоперехода.
-                    val completedDailySlot = slots.firstOrNull { it.slot.id == snapshot.slotId }
-                    if (completedDailySlot != null && _settings.value.autoAdvancePeriodWorkouts) {
-                        val periodGroup = PlanGroup.fromCode(completedDailySlot.slot.groupCode)
-                        val periodSlots = slots.filter { PlanGroup.fromCode(it.slot.groupCode) == periodGroup }
-                        val nextIncompleteInPeriod = periodSlots.firstOrNull { !it.isCompleted }
-                        if (nextIncompleteInPeriod != null) {
-                            startPeriodAutoAdvanceCountdown(
-                                periodGroup = periodGroup,
-                                nextSlot = nextIncompleteInPeriod,
-                                completedInPeriod = periodSlots.count { it.isCompleted },
-                                totalInPeriod = periodSlots.size
-                            )
-                        } else {
-                            cancelPeriodAutoAdvance()
+                    if (!phaseEngine.currentSnapshot().isActiveOrPaused) {
+                        val completedDailySlot = slots.firstOrNull { it.slot.id == snapshot.slotId }
+                        // Обновляем ссылку на следующий слот из БД, не перезапуская уже идущий таймер автоперехода
+                        if (completedDailySlot != null) {
+                            val periodGroup = PlanGroup.fromCode(completedDailySlot.slot.groupCode)
+                            val periodSlots = slots.filter { PlanGroup.fromCode(it.slot.groupCode) == periodGroup }
+                            val nextIncompleteInPeriod = periodSlots.firstOrNull { !it.isCompleted }
+                            if (nextIncompleteInPeriod != null) {
+                                val currentAuto = _periodAutoAdvanceState.value
+                                if (_settings.value.autoAdvancePeriodWorkouts) {
+                                    if (!currentAuto.isActive || currentAuto.nextSlot?.slot?.id != nextIncompleteInPeriod.slot.id) {
+                                        startPeriodAutoAdvanceCountdown(
+                                            periodGroup = periodGroup,
+                                            nextSlot = nextIncompleteInPeriod,
+                                            completedInPeriod = periodSlots.count { it.isCompleted },
+                                            totalInPeriod = periodSlots.size
+                                        )
+                                    } else {
+                                        _periodAutoAdvanceState.value = currentAuto.copy(
+                                            nextSlot = nextIncompleteInPeriod,
+                                            completedInPeriod = periodSlots.count { it.isCompleted },
+                                            totalInPeriod = periodSlots.size
+                                        )
+                                    }
+                                } else {
+                                    val totalDelaySec = _settings.value.autoAdvanceDelaySeconds.coerceIn(5, 30)
+                                    _periodAutoAdvanceState.value = PeriodAutoAdvanceState(
+                                        isActive = false,
+                                        periodGroup = periodGroup,
+                                        nextSlot = nextIncompleteInPeriod,
+                                        remainingSeconds = totalDelaySec,
+                                        totalSeconds = totalDelaySec,
+                                        completedInPeriod = periodSlots.count { it.isCompleted },
+                                        totalInPeriod = periodSlots.size
+                                    )
+                                }
+                            } else {
+                                clearPeriodAutoAdvanceState()
+                            }
                         }
-                    } else {
-                        cancelPeriodAutoAdvance()
                     }
                 } else {
                     repo.saveRunCheckpoint(snapshot)
@@ -909,6 +960,45 @@ object BenchSessionCoordinator {
                 _databaseErrorMessage.value = errMsg
                 appendLog("DB_ERR", errMsg)
             }
+        }
+    }
+
+    private fun updatePeriodTransitionForCompletedSlot(
+        completedDailySlot: DailySlotWithCompletion?,
+        slots: List<DailySlotWithCompletion>
+    ) {
+        if (completedDailySlot != null) {
+            val periodGroup = PlanGroup.fromCode(completedDailySlot.slot.groupCode)
+            val periodSlots = slots.filter { PlanGroup.fromCode(it.slot.groupCode) == periodGroup }
+            val nextIncompleteInPeriod = periodSlots.firstOrNull { !it.isCompleted }
+            if (nextIncompleteInPeriod != null) {
+                val completedCount = periodSlots.count { it.isCompleted }
+                if (_settings.value.autoAdvancePeriodWorkouts) {
+                    startPeriodAutoAdvanceCountdown(
+                        periodGroup = periodGroup,
+                        nextSlot = nextIncompleteInPeriod,
+                        completedInPeriod = completedCount,
+                        totalInPeriod = periodSlots.size
+                    )
+                } else {
+                    autoAdvanceJob?.cancel()
+                    autoAdvanceJob = null
+                    val totalDelaySec = _settings.value.autoAdvanceDelaySeconds.coerceIn(5, 30)
+                    _periodAutoAdvanceState.value = PeriodAutoAdvanceState(
+                        isActive = false,
+                        periodGroup = periodGroup,
+                        nextSlot = nextIncompleteInPeriod,
+                        remainingSeconds = totalDelaySec,
+                        totalSeconds = totalDelaySec,
+                        completedInPeriod = completedCount,
+                        totalInPeriod = periodSlots.size
+                    )
+                }
+            } else {
+                clearPeriodAutoAdvanceState()
+            }
+        } else {
+            clearPeriodAutoAdvanceState()
         }
     }
 
@@ -951,6 +1041,28 @@ object BenchSessionCoordinator {
             refreshDailySlotsAsync()
         }
 
+        if (previous.autoAdvancePeriodWorkouts != updated.autoAdvancePeriodWorkouts) {
+            if (!updated.autoAdvancePeriodWorkouts) {
+                autoAdvanceJob?.cancel()
+                autoAdvanceJob = null
+                if (_periodAutoAdvanceState.value.isActive) {
+                    _periodAutoAdvanceState.value = _periodAutoAdvanceState.value.copy(isActive = false)
+                    appendLog("POCKET_AUTO", "Автопереход отключён — доступен ручной запуск следующего упражнения")
+                }
+            } else if (_engineSnapshot.value.status == RunStatus.COMPLETED) {
+                val currentAuto = _periodAutoAdvanceState.value
+                val nextSlot = currentAuto.nextSlot
+                if (nextSlot != null && !nextSlot.isCompleted) {
+                    startPeriodAutoAdvanceCountdown(
+                        periodGroup = currentAuto.periodGroup,
+                        nextSlot = nextSlot,
+                        completedInPeriod = currentAuto.completedInPeriod,
+                        totalInPeriod = currentAuto.totalInPeriod
+                    )
+                }
+            }
+        }
+
         val prefs = preferencesRepository
         if (prefs != null) {
             coordinatorScope.launch {
@@ -985,6 +1097,11 @@ object BenchSessionCoordinator {
 
     @Synchronized
     fun selectProtocol(protocol: DemoProtocolConfig) {
+        val currentStatus = phaseEngine.currentSnapshot().status
+        if (currentStatus == RunStatus.COMPLETED || currentStatus == RunStatus.STOPPED) {
+            clearPeriodAutoAdvanceState()
+            phaseEngine.resetToIdle()
+        }
         if (phaseEngine.selectProtocolIfIdle(protocol)) {
             _engineSnapshot.value = phaseEngine.currentSnapshot()
         }
@@ -993,6 +1110,11 @@ object BenchSessionCoordinator {
     @Synchronized
     fun selectDailySlot(slotWithCompletion: DailySlotWithCompletion) {
         val repo = persistenceRepository ?: return
+        val currentStatus = phaseEngine.currentSnapshot().status
+        if (currentStatus == RunStatus.COMPLETED || currentStatus == RunStatus.STOPPED) {
+            clearPeriodAutoAdvanceState()
+            phaseEngine.resetToIdle()
+        }
         val proto = repo.slotToProtocolConfig(slotWithCompletion.slot)
         if (phaseEngine.selectProtocolIfIdle(proto)) {
             _engineSnapshot.value = phaseEngine.currentSnapshot()
@@ -1048,21 +1170,38 @@ object BenchSessionCoordinator {
 
     @Synchronized
     fun startDemoSession(): Boolean {
-        cancelPeriodAutoAdvance()
+        val statusBeforeStart = phaseEngine.currentSnapshot().status
+        val autoNextCandidate = _periodAutoAdvanceState.value.nextSlot
+        clearPeriodAutoAdvanceState()
+        if (statusBeforeStart == RunStatus.COMPLETED || statusBeforeStart == RunStatus.STOPPED) {
+            phaseEngine.resetToIdle()
+        }
         if (_isZeroSlotDemoMode.value && _dailySlots.value.isEmpty()) {
             appendLog("WARN", "Сегодня день без тренировок (0 подходов в плане). Запуск подхода не требуется.")
             return false
         }
 
         val currentProto = phaseEngine.currentSnapshot().protocol
-        val matchingSlot = _dailySlots.value.firstOrNull { it.slot.id == currentProto.id }
-            ?: _dailySlots.value.firstOrNull { !it.isCompleted }
+        val exactSlot = _dailySlots.value.firstOrNull { it.slot.id == currentProto.id }
+        val matchingSlot = if (exactSlot != null && !exactSlot.isCompleted) {
+            exactSlot
+        } else if (statusBeforeStart == RunStatus.COMPLETED && autoNextCandidate != null && !autoNextCandidate.isCompleted) {
+            autoNextCandidate
+        } else if (statusBeforeStart == RunStatus.COMPLETED && exactSlot != null && exactSlot.isCompleted) {
+            val group = PlanGroup.fromCode(exactSlot.slot.groupCode)
+            _dailySlots.value.firstOrNull { PlanGroup.fromCode(it.slot.groupCode) == group && !it.isCompleted }
+                ?: _dailySlots.value.firstOrNull { !it.isCompleted }
+                ?: exactSlot
+        } else {
+            exactSlot ?: _dailySlots.value.firstOrNull { !it.isCompleted }
+        }
 
         if (matchingSlot != null && matchingSlot.isCompleted) {
             appendLog(
                 "GUARD",
                 "Слот «${matchingSlot.slot.titleRu}» уже выполнен сегодня. Повторный запуск заблокирован (ТЗ п. 5, 9)."
             )
+            _engineSnapshot.value = phaseEngine.currentSnapshot()
             return false
         }
 
@@ -1145,6 +1284,11 @@ object BenchSessionCoordinator {
 
     @Synchronized
     fun startCustomProgramSession(program: com.example.domain.CustomWorkoutProgram): Boolean {
+        clearPeriodAutoAdvanceState()
+        val currentStatus = phaseEngine.currentSnapshot().status
+        if (currentStatus == RunStatus.COMPLETED || currentStatus == RunStatus.STOPPED) {
+            phaseEngine.resetToIdle()
+        }
         if (phaseEngine.currentSnapshot().isActiveOrPaused) {
             appendLog(
                 "GUARD",
@@ -1204,6 +1348,11 @@ object BenchSessionCoordinator {
 
     @Synchronized
     fun startFreeSession(template: FreeIntervalTemplateEntity): Boolean {
+        clearPeriodAutoAdvanceState()
+        val currentStatus = phaseEngine.currentSnapshot().status
+        if (currentStatus == RunStatus.COMPLETED || currentStatus == RunStatus.STOPPED) {
+            phaseEngine.resetToIdle()
+        }
         if (phaseEngine.currentSnapshot().isActiveOrPaused) {
             appendLog(
                 "GUARD",
@@ -1275,6 +1424,11 @@ object BenchSessionCoordinator {
      */
     @Synchronized
     fun startStreakRescueBlitzSession(): Boolean {
+        clearPeriodAutoAdvanceState()
+        val currentStatus = phaseEngine.currentSnapshot().status
+        if (currentStatus == RunStatus.COMPLETED || currentStatus == RunStatus.STOPPED) {
+            phaseEngine.resetToIdle()
+        }
         if (phaseEngine.currentSnapshot().isActiveOrPaused) {
             appendLog(
                 "GUARD",
@@ -1417,8 +1571,27 @@ object BenchSessionCoordinator {
 
     @Synchronized
     fun resetToIdle(): PhaseEngineSnapshot {
-        cancelPeriodAutoAdvance()
-        val snap = phaseEngine.resetToIdle()
+        val nextCandidate = _periodAutoAdvanceState.value.nextSlot
+        clearPeriodAutoAdvanceState()
+        var snap = phaseEngine.resetToIdle()
+        val repo = persistenceRepository
+        if (repo != null) {
+            val currentSlot = _dailySlots.value.firstOrNull { it.slot.id == snap.protocol.id }
+            if (currentSlot != null && currentSlot.isCompleted) {
+                val group = PlanGroup.fromCode(currentSlot.slot.groupCode)
+                val nextIncomplete = (nextCandidate?.takeIf { !it.isCompleted })
+                    ?: _dailySlots.value.firstOrNull {
+                        PlanGroup.fromCode(it.slot.groupCode) == group && !it.isCompleted
+                    }
+                    ?: _dailySlots.value.firstOrNull { !it.isCompleted }
+                if (nextIncomplete != null) {
+                    val nextProto = repo.slotToProtocolConfig(nextIncomplete.slot)
+                    if (phaseEngine.selectProtocolIfIdle(nextProto)) {
+                        snap = phaseEngine.currentSnapshot()
+                    }
+                }
+            }
+        }
         _engineSnapshot.value = snap
         audioVibrationEngine?.abandonSessionAudioFocus()
         return snap
@@ -1457,7 +1630,7 @@ object BenchSessionCoordinator {
                 delay(1_000L)
                 if (!_periodAutoAdvanceState.value.isActive) return@launch
                 if (_engineSnapshot.value.isActiveOrPaused) {
-                    cancelPeriodAutoAdvance()
+                    clearPeriodAutoAdvanceState()
                     return@launch
                 }
                 rem -= 1
@@ -1481,16 +1654,26 @@ object BenchSessionCoordinator {
     fun cancelPeriodAutoAdvance() {
         autoAdvanceJob?.cancel()
         autoAdvanceJob = null
-        if (_periodAutoAdvanceState.value.isActive) {
-            _periodAutoAdvanceState.value = PeriodAutoAdvanceState(isActive = false)
+        val current = _periodAutoAdvanceState.value
+        if (current.isActive) {
+            _periodAutoAdvanceState.value = current.copy(isActive = false)
             appendLog("POCKET_AUTO", "Автопереход к следующему упражнению периода отменён")
         }
     }
 
+    private fun clearPeriodAutoAdvanceState() {
+        autoAdvanceJob?.cancel()
+        autoAdvanceJob = null
+        if (_periodAutoAdvanceState.value.isActive || _periodAutoAdvanceState.value.nextSlot != null) {
+            _periodAutoAdvanceState.value = PeriodAutoAdvanceState(isActive = false)
+        }
+    }
+
+    @Synchronized
     fun triggerPeriodAutoAdvanceNow(): Boolean {
         val currentAuto = _periodAutoAdvanceState.value
         val targetSlot = currentAuto.nextSlot ?: return false
-        cancelPeriodAutoAdvance()
+        clearPeriodAutoAdvanceState()
         if (phaseEngine.currentSnapshot().status == RunStatus.COMPLETED ||
             phaseEngine.currentSnapshot().status == RunStatus.STOPPED
         ) {
@@ -1502,7 +1685,7 @@ object BenchSessionCoordinator {
         if (started) {
             appendLog(
                 "POCKET_AUTO",
-                "Автоматически запущено следующее упражнение периода: «${targetSlot.slot.titleRu}»"
+                "Запущено следующее упражнение периода: «${targetSlot.slot.titleRu}»"
             )
             appContext?.let { ctx ->
                 try {

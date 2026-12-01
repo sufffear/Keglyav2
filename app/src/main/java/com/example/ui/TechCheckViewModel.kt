@@ -111,13 +111,12 @@ class TechCheckViewModel(
     }
 
     fun startSlotAndOpenWorkout(slot: DailySlotWithCompletion) {
+        if (slot.isCompleted) return
         BenchSessionCoordinator.selectDailySlot(slot)
         val started = BenchSessionCoordinator.startDemoSession()
-        _currentDestination.value = VelarisNavDestination.WORKOUT
         if (started) {
+            _currentDestination.value = VelarisNavDestination.WORKOUT
             BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_START_FREE)
-        } else {
-            startDemo()
         }
     }
 
@@ -130,8 +129,11 @@ class TechCheckViewModel(
     }
 
     fun startExtraPresetBySlotIndex(slotIndex: Int) {
-        val preset = com.example.data.ExtraWorkoutPresets.all.firstOrNull { it.slotIndex == slotIndex }
-            ?: com.example.data.ExtraWorkoutPresets.all.firstOrNull()
+        val resolvedPresets = com.example.data.ExtraWorkoutPresets.resolveAll(
+            settings.value.customExtraPresetCycles
+        )
+        val preset = resolvedPresets.firstOrNull { it.slotIndex == slotIndex }
+            ?: resolvedPresets.firstOrNull()
             ?: return
         startFreeWorkoutAndOpenWorkout(preset)
     }

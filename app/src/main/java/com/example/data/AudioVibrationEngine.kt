@@ -107,6 +107,22 @@ class AudioVibrationEngine(
 
     private val audioScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val playbackMutex = Mutex()
+    private val trackLock = Any()
+
+    private data class PcmCacheKey(
+        val pack: SoundPack,
+        val signal: SignalType,
+        val metronomeStyle: MetronomeTickStyle,
+        val volumePermille: Int,
+        val beaconCue: String
+    )
+
+    private class CachedPcmBuffer(
+        val pcm: ShortArray,
+        val rms: Float
+    )
+
+    private val pcmCache = java.util.concurrent.ConcurrentHashMap<PcmCacheKey, CachedPcmBuffer>()
 
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
@@ -282,9 +298,12 @@ class AudioVibrationEngine(
     }
 
     private fun stopActiveTrackImmediate() {
-        val current = activeAudioTrack ?: return
-        activeAudioTrack = null
-        activePlayingSignal = null
+        val current = synchronized(trackLock) {
+            val track = activeAudioTrack
+            activeAudioTrack = null
+            activePlayingSignal = null
+            track
+        } ?: return
         try {
             if (current.playState == AudioTrack.PLAYSTATE_PLAYING) {
                 current.stop()
@@ -422,7 +441,9 @@ class AudioVibrationEngine(
                         outputRoute = hw.outputRouteLabelRu
                     )
                 } else {
-                    if (signal != SignalType.METRONOME_TICK && currentPlaying == SignalType.METRONOME_TICK) {
+                    // Любая команда переключения фазы (PREP_TICK, CONTRACTION, RELAXATION, PAUSED, COMPLETED)
+                    // немедленно отменяет предыдущую незавершённую дорожку, чтобы сигналы не выстраивались в очередь на playbackMutex
+                    if (signal != SignalType.METRONOME_TICK) {
                         activePlaybackJob?.cancel()
                     }
                     val effectiveVolume = SoundSynthesisSpec.computeEffectiveVolume(
@@ -454,6 +475,8 @@ class AudioVibrationEngine(
                     playPatternPcmSerialized(
                         signal = signal,
                         pack = packOverride,
+                        metronomeStyle = metronomeStyleOverride,
+                        beaconCue = pocketBeaconCue.orEmpty(),
                         pattern = pattern,
                         effectiveVolume = effectiveVolume,
                         isSamplePreview = isSamplePreview,
@@ -546,14 +569,33 @@ class AudioVibrationEngine(
     private fun playPatternPcmSerialized(
         signal: SignalType,
         pack: SoundPack,
+        metronomeStyle: MetronomeTickStyle,
+        beaconCue: String,
         pattern: SignalPatternSpec,
         effectiveVolume: Float,
         isSamplePreview: Boolean,
         outputRoute: String
     ) {
-        val pcm = SoundSynthesisSpec.synthesizePcm16(pattern, effectiveVolume)
+        val volPermille = (effectiveVolume.coerceIn(0f, 1f) * 1000f).toInt()
+        val cacheKey = PcmCacheKey(
+            pack = pack,
+            signal = signal,
+            metronomeStyle = metronomeStyle,
+            volumePermille = volPermille,
+            beaconCue = beaconCue
+        )
+        val cached = pcmCache.getOrPut(cacheKey) {
+            val synthesized = SoundSynthesisSpec.synthesizePcm16(pattern, effectiveVolume)
+            val rms = if (synthesized.isNotEmpty()) {
+                SoundSynthesisSpec.computeActiveRms(synthesized)
+            } else {
+                0f
+            }
+            CachedPcmBuffer(synthesized, rms)
+        }
+        val pcm = cached.pcm
         if (pcm.isEmpty()) return
-        val pcmRms = SoundSynthesisSpec.computeActiveRms(pcm)
+        val pcmRms = cached.rms
 
         recordDiagnostic(
             eventType = if (isSamplePreview) "SAMPLE" else "SIGNAL",
@@ -573,6 +615,20 @@ class AudioVibrationEngine(
                 stopActiveTrackImmediate()
                 try {
                     val sampleRate = SoundSynthesisSpec.SAMPLE_RATE_HZ
+                    val minBufBytes = runCatching {
+                        AudioTrack.getMinBufferSize(
+                            sampleRate,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT
+                        )
+                    }.getOrDefault(0).coerceAtLeast(0)
+                    val targetBytes = maxOf(pcm.size * 2, minBufBytes)
+                    val paddedPcm = if (targetBytes > pcm.size * 2) {
+                        pcm.copyOf(targetBytes / 2)
+                    } else {
+                        pcm
+                    }
+
                     val audioTrack = AudioTrack.Builder()
                         .setAudioAttributes(buildUnifiedAudioAttributes())
                         .setAudioFormat(
@@ -582,15 +638,17 @@ class AudioVibrationEngine(
                                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                                 .build()
                         )
-                        .setBufferSizeInBytes(pcm.size * 2)
+                        .setBufferSizeInBytes(paddedPcm.size * 2)
                         .setTransferMode(AudioTrack.MODE_STATIC)
                         .build()
 
                     // Явно фиксируем единичное усиление AudioTrack (1.0f); уровень громкости уже заложен в PCM
                     audioTrack.setVolume(1.0f)
-                    audioTrack.write(pcm, 0, pcm.size)
-                    activeAudioTrack = audioTrack
-                    activePlayingSignal = signal
+                    audioTrack.write(paddedPcm, 0, paddedPcm.size)
+                    synchronized(trackLock) {
+                        activeAudioTrack = audioTrack
+                        activePlayingSignal = signal
+                    }
                     audioTrack.play()
                     delay(pattern.totalDurationMs.toLong() + 35L)
                 } catch (_: Exception) {
