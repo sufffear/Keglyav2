@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.example.data.BenchSignalSettings
 import com.example.data.CompletedSessionItem
 import com.example.data.DailySlotEntity
@@ -132,12 +134,30 @@ fun VelarisHomeScreen(
     onToggleFavoritePsychologyTile: (Int) -> Unit = {},
     onMarkPsychologyTileRead: (Int) -> Unit = {},
     onToggleAutoAdvancePeriodWorkouts: (Boolean) -> Unit = {},
+    onSetAutoAdvanceDelaySeconds: (Int) -> Unit = {},
+    onTogglePhaseVibration: (Boolean) -> Unit = {},
+    onToggleTransitionVibration: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVelarisPalette.current
     var openedHomeTileNumber by rememberSaveable { mutableStateOf<Int?>(null) }
     var showHomeQuickResetDialog by rememberSaveable { mutableStateOf(false) }
     var editingHomeSlotId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showHomePocketSettingsDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showHomePocketSettingsDialog) {
+        PocketModeSettingsDialog(
+            autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
+            delaySeconds = settings.autoAdvanceDelaySeconds,
+            phaseVibrationEnabled = settings.vibrationEnabled,
+            transitionVibrationEnabled = settings.transitionVibrationEnabled,
+            onToggleAutoAdvance = onToggleAutoAdvancePeriodWorkouts,
+            onSelectDelaySeconds = onSetAutoAdvanceDelaySeconds,
+            onTogglePhaseVibration = onTogglePhaseVibration,
+            onToggleTransitionVibration = onToggleTransitionVibration,
+            onDismiss = { showHomePocketSettingsDialog = false }
+        )
+    }
 
     val editingHomeSlotItem = remember(editingHomeSlotId, dailySlots) {
         editingHomeSlotId?.let { id -> dailySlots.firstOrNull { it.slot.id == id } }
@@ -701,66 +721,34 @@ fun VelarisHomeScreen(
                                 }
                             }
 
-                            // Плашка «Слепой карманный режим (Автопереход периода)» на главном экране
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (settings.autoAdvancePeriodWorkouts) {
-                                    palette.primaryAccent.copy(alpha = 0.14f)
-                                } else {
-                                    palette.surfaceElevated.copy(alpha = 0.70f)
-                                },
+                            // Компактная строка: маленькая кнопка Вкл/Выкл + маленькая иконка настроек карманного режима
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(
-                                        1.dp,
-                                        if (settings.autoAdvancePeriodWorkouts) {
-                                            palette.primaryAccent.copy(alpha = 0.45f)
-                                        } else {
-                                            palette.outline.copy(alpha = 0.25f)
-                                        },
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable {
-                                        onToggleAutoAdvancePeriodWorkouts(!settings.autoAdvancePeriodWorkouts)
-                                    }
-                                    .testTag("home_pocket_auto_advance_toggle")
+                                    .testTag("home_pocket_auto_advance_row"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (settings.autoAdvancePeriodWorkouts) {
-                                                "Карманный режим: Автопереход ВКЛ (${settings.autoAdvanceDelaySeconds} с)"
-                                            } else {
-                                                "Карманный режим: Автопереход ВЫКЛ"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (settings.autoAdvancePeriodWorkouts) palette.primaryAccent else palette.textPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "Вибрация: ▲▲ Сжатие · ▼ Отдых · ▲▲▲ Финал",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.textSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (settings.autoAdvancePeriodWorkouts) "ВКЛ" else "ВЫКЛ",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (settings.autoAdvancePeriodWorkouts) palette.primaryAccent else palette.textSecondary,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
+                                Text(
+                                    text = "Карманный автопереход",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.textSecondary,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                PocketModeControlsCompact(
+                                    enabled = settings.autoAdvancePeriodWorkouts,
+                                    delaySeconds = settings.autoAdvanceDelaySeconds,
+                                    onToggle = {
+                                        onToggleAutoAdvancePeriodWorkouts(!settings.autoAdvancePeriodWorkouts)
+                                    },
+                                    onOpenSettings = { showHomePocketSettingsDialog = true },
+                                    toggleTestTag = "home_pocket_auto_advance_toggle",
+                                    settingsTestTag = "btn_home_pocket_settings"
+                                )
                             }
 
                             Row(
@@ -2251,6 +2239,8 @@ fun VelarisPlanScreen(
     onReorderCustomPrograms: (List<com.example.domain.CustomWorkoutProgram>) -> Unit = {},
     onToggleAutoAdvancePeriodWorkouts: (Boolean) -> Unit = {},
     onSetAutoAdvanceDelaySeconds: (Int) -> Unit = {},
+    onTogglePhaseVibration: (Boolean) -> Unit = {},
+    onToggleTransitionVibration: (Boolean) -> Unit = {},
     onReturnToWorkout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2260,8 +2250,23 @@ fun VelarisPlanScreen(
     }
 
     var editingMandatorySlotId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPlanPocketSettingsDialog by rememberSaveable { mutableStateOf(false) }
     val editingMandatorySlotItem = remember(editingMandatorySlotId, dailySlots) {
         editingMandatorySlotId?.let { id -> dailySlots.firstOrNull { it.slot.id == id } }
+    }
+
+    if (showPlanPocketSettingsDialog) {
+        PocketModeSettingsDialog(
+            autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
+            delaySeconds = settings.autoAdvanceDelaySeconds,
+            phaseVibrationEnabled = settings.vibrationEnabled,
+            transitionVibrationEnabled = settings.transitionVibrationEnabled,
+            onToggleAutoAdvance = onToggleAutoAdvancePeriodWorkouts,
+            onSelectDelaySeconds = onSetAutoAdvanceDelaySeconds,
+            onTogglePhaseVibration = onTogglePhaseVibration,
+            onToggleTransitionVibration = onToggleTransitionVibration,
+            onDismiss = { showPlanPocketSettingsDialog = false }
+        )
     }
 
     if (editingMandatorySlotItem != null) {
@@ -2368,7 +2373,7 @@ fun VelarisPlanScreen(
                     }
                 }
 
-                // 2. СВОДНАЯ ПИЛЮЛЯ ЭТАПА + ПЕРЕКЛЮЧАТЕЛЬ «КАРМАННЫЙ РЕЖИМ (АВТОПЕРЕХОД)»
+                // 2. КОМПАКТНАЯ СВОДНАЯ ПИЛЮЛЯ ЭТАПА + МАЛЕНЬКАЯ КНОПКА ВКЛ/ВЫКЛ И ИКОНКА НАСТРОЕК ⚙
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = palette.surface.copy(alpha = 0.90f),
@@ -2377,116 +2382,46 @@ fun VelarisPlanScreen(
                         .border(1.dp, palette.secondaryAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .testTag("period_summary_pill_bar")
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = "◎",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = palette.secondaryAccent,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "${activeGroupSlots.size} упражнения · $groupHoldSec с сжатия",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = palette.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (settings.autoAdvancePeriodWorkouts) {
-                                    palette.primaryAccent.copy(alpha = 0.20f)
-                                } else {
-                                    palette.surfaceElevated
-                                },
-                                modifier = Modifier
-                                    .border(
-                                        1.dp,
-                                        if (settings.autoAdvancePeriodWorkouts) {
-                                            palette.primaryAccent.copy(alpha = 0.65f)
-                                        } else {
-                                            palette.outline.copy(alpha = 0.30f)
-                                        },
-                                        RoundedCornerShape(10.dp)
-                                    )
-                                    .clickable {
-                                        onToggleAutoAdvancePeriodWorkouts(!settings.autoAdvancePeriodWorkouts)
-                                    }
-                                    .testTag("btn_toggle_pocket_auto_advance")
-                            ) {
-                                Text(
-                                    text = if (settings.autoAdvancePeriodWorkouts) {
-                                        "Автопереход: ${settings.autoAdvanceDelaySeconds}с"
-                                    } else {
-                                        "Автопереход: ВЫКЛ"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = if (settings.autoAdvancePeriodWorkouts) palette.primaryAccent else palette.textSecondary,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-
-                        // Тактильная легенда «Слепого» карманного режима и выбор паузы (10с / 12с / 15с)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = "В кармане: ▲▲ Сжатие · ▼ Отдых · ▲▲▲ Финал",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                text = "◎",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = palette.secondaryAccent,
+                                fontWeight = FontWeight.ExtraBold
                             )
-                            if (settings.autoAdvancePeriodWorkouts) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    listOf(10, 12, 15).forEach { sec ->
-                                        val isChosen = settings.autoAdvanceDelaySeconds == sec
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = if (isChosen) palette.primaryAccent else palette.surfaceElevated,
-                                            modifier = Modifier
-                                                .clickable { onSetAutoAdvanceDelaySeconds(sec) }
-                                                .testTag("btn_auto_advance_delay_${sec}")
-                                        ) {
-                                            Text(
-                                                text = "${sec}с",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                                color = if (isChosen) palette.onPrimaryAccent else palette.textSecondary,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "${activeGroupSlots.size} упр. · $groupHoldSec с сжатия",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        PocketModeControlsCompact(
+                            enabled = settings.autoAdvancePeriodWorkouts,
+                            delaySeconds = settings.autoAdvanceDelaySeconds,
+                            onToggle = {
+                                onToggleAutoAdvancePeriodWorkouts(!settings.autoAdvancePeriodWorkouts)
+                            },
+                            onOpenSettings = { showPlanPocketSettingsDialog = true },
+                            toggleTestTag = "btn_toggle_pocket_auto_advance",
+                            settingsTestTag = "btn_open_pocket_mode_settings"
+                        )
                     }
                 }
 
@@ -4064,3 +3999,407 @@ private fun FreeTemplateEditorCard(
         }
     }
 }
+
+/**
+ * Компактная пара кнопок для «Карманного режима (Автоперехода)»:
+ * 1) Маленькая аккуратная кнопка включения/выключения («Авто: ВКЛ» / «Авто: ВЫКЛ»);
+ * 2) Маленькая иконка настроек (⚙) рядом, открывающая окно подробных настроек.
+ */
+@Composable
+fun PocketModeControlsCompact(
+    enabled: Boolean,
+    delaySeconds: Int,
+    onToggle: () -> Unit,
+    onOpenSettings: () -> Unit,
+    toggleTestTag: String = "btn_toggle_pocket_auto_advance",
+    settingsTestTag: String = "btn_open_pocket_mode_settings",
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // Маленькая кнопка Включить / Выключить
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (enabled) {
+                palette.primaryAccent.copy(alpha = 0.20f)
+            } else {
+                palette.surfaceElevated
+            },
+            modifier = Modifier
+                .heightIn(min = 32.dp)
+                .border(
+                    1.dp,
+                    if (enabled) {
+                        palette.primaryAccent.copy(alpha = 0.70f)
+                    } else {
+                        palette.outline.copy(alpha = 0.35f)
+                    },
+                    RoundedCornerShape(10.dp)
+                )
+                .clickable { onToggle() }
+                .testTag(toggleTestTag)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (enabled) palette.primaryAccent else palette.textSecondary.copy(alpha = 0.6f))
+                )
+                Text(
+                    text = if (enabled) "Авто: ВКЛ" else "Авто: ВЫКЛ",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = if (enabled) palette.primaryAccent else palette.textSecondary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        // Маленькая иконка настроек рядышком
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = palette.surfaceElevated,
+            modifier = Modifier
+                .size(32.dp)
+                .border(1.dp, palette.outline.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                .clickable { onOpenSettings() }
+                .testTag(settingsTestTag)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = "Настройки карманного режима и автоперехода",
+                    tint = palette.secondaryAccent,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Модальное окно настроек «Слепого карманного режима» и автоперехода между упражнениями периода.
+ * Открывается по нажатию на маленькую иконку настроек (⚙) рядом с кнопкой Вкл/Выкл.
+ */
+@Composable
+fun PocketModeSettingsDialog(
+    autoAdvanceEnabled: Boolean,
+    delaySeconds: Int,
+    phaseVibrationEnabled: Boolean = true,
+    transitionVibrationEnabled: Boolean = true,
+    onToggleAutoAdvance: (Boolean) -> Unit,
+    onSelectDelaySeconds: (Int) -> Unit,
+    onTogglePhaseVibration: (Boolean) -> Unit = {},
+    onToggleTransitionVibration: (Boolean) -> Unit = {},
+    onDismiss: () -> Unit
+) {
+    val palette = LocalVelarisPalette.current
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = palette.surfaceElevated),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.50f), RoundedCornerShape(22.dp))
+                .testTag("pocket_mode_settings_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Заголовок окна
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Карманный режим",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (autoAdvanceEnabled) {
+                            palette.primaryAccent.copy(alpha = 0.18f)
+                        } else {
+                            palette.surface
+                        }
+                    ) {
+                        Text(
+                            text = if (autoAdvanceEnabled) "ВКЛЮЧЁН" else "ВЫКЛЮЧЕН",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (autoAdvanceEnabled) palette.primaryAccent else palette.textSecondary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // 1. Переключатель автоперехода
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            1.dp,
+                            if (autoAdvanceEnabled) palette.primaryAccent.copy(alpha = 0.55f) else palette.outline.copy(alpha = 0.30f),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable { onToggleAutoAdvance(!autoAdvanceEnabled) }
+                        .testTag("dialog_toggle_pocket_auto_advance")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Автопереход упражнений",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Сам запускает следующее упражнение периода",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { onToggleAutoAdvance(!autoAdvanceEnabled) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (autoAdvanceEnabled) palette.primaryAccent else palette.surfaceElevated,
+                                contentColor = if (autoAdvanceEnabled) palette.onPrimaryAccent else palette.textSecondary
+                            ),
+                            modifier = Modifier.heightIn(min = 34.dp)
+                        ) {
+                            Text(
+                                text = if (autoAdvanceEnabled) "ВКЛ" else "ВЫКЛ",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+
+                // 2. Через сколько секунд запускать следующее упражнение
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Задержка перед следующим упр.:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textSecondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "$delaySeconds сек",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            color = palette.primaryAccent,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(5, 10, 12, 15, 20, 30).forEach { sec ->
+                            val isSelected = delaySeconds == sec
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) palette.primaryAccent else palette.surface,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 36.dp)
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) palette.primaryAccent else palette.outline.copy(alpha = 0.30f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSelectDelaySeconds(sec) }
+                                    .testTag("btn_auto_advance_delay_$sec")
+                            ) {
+                                Box(
+                                    modifier = Modifier.heightIn(min = 36.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${sec}с",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = if (isSelected) palette.onPrimaryAccent else palette.textPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Раздельные настройки вибрации: при сжатии/разжатии vs перед следующим упражнением
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.outline.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Настройки вибрации",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.secondaryAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        // Переключатель 1: Вибрация при сжатии и разжатии
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onTogglePhaseVibration(!phaseVibrationEnabled) }
+                                .padding(vertical = 4.dp)
+                                .testTag("dialog_toggle_phase_vibration"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "При сжатии и разжатии",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "▲▲ Сжатие · ▼ Отдых",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (phaseVibrationEnabled) palette.primaryAccent.copy(alpha = 0.22f) else palette.surfaceElevated,
+                                modifier = Modifier
+                                    .border(
+                                        1.dp,
+                                        if (phaseVibrationEnabled) palette.primaryAccent.copy(alpha = 0.65f) else palette.outline.copy(alpha = 0.35f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { onTogglePhaseVibration(!phaseVibrationEnabled) }
+                            ) {
+                                Text(
+                                    text = if (phaseVibrationEnabled) "ВКЛ" else "ВЫКЛ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (phaseVibrationEnabled) palette.primaryAccent else palette.textSecondary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        // Переключатель 2: Вибрация перед следующим упражнением и при завершении
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onToggleTransitionVibration(!transitionVibrationEnabled) }
+                                .padding(vertical = 4.dp)
+                                .testTag("dialog_toggle_transition_vibration"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Перед следующим упражнением",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "▲▲▲ Завершение и отсчёт старта",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (transitionVibrationEnabled) palette.primaryAccent.copy(alpha = 0.22f) else palette.surfaceElevated,
+                                modifier = Modifier
+                                    .border(
+                                        1.dp,
+                                        if (transitionVibrationEnabled) palette.primaryAccent.copy(alpha = 0.65f) else palette.outline.copy(alpha = 0.35f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable { onToggleTransitionVibration(!transitionVibrationEnabled) }
+                            ) {
+                                Text(
+                                    text = if (transitionVibrationEnabled) "ВКЛ" else "ВЫКЛ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (transitionVibrationEnabled) palette.primaryAccent else palette.textSecondary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.primaryAccent,
+                        contentColor = palette.onPrimaryAccent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .testTag("btn_close_pocket_mode_settings")
+                ) {
+                    Text(
+                        text = "Готово",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+

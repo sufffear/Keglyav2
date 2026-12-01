@@ -363,6 +363,10 @@ class TechCheckViewModel(
         BenchSessionCoordinator.updateSettings { it.copy(vibrationEnabled = enabled) }
     }
 
+    fun setTransitionVibrationEnabled(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(transitionVibrationEnabled = enabled) }
+    }
+
     fun setMetronomeEnabled(enabled: Boolean) {
         BenchSessionCoordinator.updateSettings { it.copy(metronomeEnabled = enabled) }
     }

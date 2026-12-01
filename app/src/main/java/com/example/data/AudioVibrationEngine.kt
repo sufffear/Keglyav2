@@ -360,7 +360,7 @@ class AudioVibrationEngine(
             settings.signalVolume > 0.02f &&
             (headphonesConnected || !isSilentOrVibrate)
 
-        val effectiveVibrationAvailable = settings.vibrationEnabled &&
+        val effectiveVibrationAvailable = (settings.vibrationEnabled || settings.transitionVibrationEnabled) &&
             hasVibrator &&
             ringerMode != AudioManager.RINGER_MODE_SILENT &&
             !isDnd
@@ -463,8 +463,17 @@ class AudioVibrationEngine(
             }
         }
 
-        // Вибрация: не обходим системный DND
-        if (settings.vibrationEnabled && hw.hasHardwareVibrator && !hw.isDndActive) {
+        // Вибрация: раздельное управление вибрацией при сжатии/разжатии (фазах) и вибрацией перед следующим упражнением / завершением
+        val shouldVibrateForSignal = when (signal) {
+            SignalType.CONTRACTION,
+            SignalType.RELAXATION,
+            SignalType.PAUSED -> settings.vibrationEnabled
+            SignalType.PREP_TICK,
+            SignalType.SET_COMPLETED,
+            SignalType.GROUP_COMPLETED -> settings.transitionVibrationEnabled
+            SignalType.METRONOME_TICK -> false
+        }
+        if (shouldVibrateForSignal && hw.hasHardwareVibrator && !hw.isDndActive) {
             triggerVibration(signal, pocketBeaconCue)
         }
     }

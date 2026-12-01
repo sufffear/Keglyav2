@@ -1171,6 +1171,7 @@ fun VelarisSettingsScreen(
     onMetronomeTickStyleChange: (MetronomeTickStyle) -> Unit,
     onSoundEnabledChange: (Boolean) -> Unit,
     onVibrationEnabledChange: (Boolean) -> Unit,
+    onTransitionVibrationEnabledChange: (Boolean) -> Unit = {},
     onMetronomeEnabledChange: (Boolean) -> Unit,
     onDuckOtherAppsChange: (Boolean) -> Unit = {},
     onSignalVolumeChange: (Float) -> Unit,
@@ -1635,10 +1636,16 @@ fun VelarisSettingsScreen(
                                 testTag = "switch_sound_enabled"
                             )
                             SettingsSwitchRow(
-                                title = "Вибрация при смене фаз",
+                                title = "Вибрация при сжатии и разжатии",
                                 checked = settings.vibrationEnabled,
                                 onCheckedChange = onVibrationEnabledChange,
                                 testTag = "switch_vibration_enabled"
+                            )
+                            SettingsSwitchRow(
+                                title = "Вибрация перед следующим упражнением",
+                                checked = settings.transitionVibrationEnabled,
+                                onCheckedChange = onTransitionVibrationEnabledChange,
+                                testTag = "switch_transition_vibration_enabled"
                             )
                             SettingsSwitchRow(
                                 title = "Секундный метроном внутри фазы",

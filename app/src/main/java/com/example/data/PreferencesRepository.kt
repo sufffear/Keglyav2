@@ -45,7 +45,8 @@ data class BenchSignalSettings(
     val readPsychologyTiles: Set<Int> = emptySet(),
     val completedExtraPresetIdsCycle: Set<Int> = emptySet(),
     val autoAdvancePeriodWorkouts: Boolean = true,
-    val autoAdvanceDelaySeconds: Int = 12
+    val autoAdvanceDelaySeconds: Int = 12,
+    val transitionVibrationEnabled: Boolean = true
 ) {
     companion object {
         const val DEFAULT_REAL_PROGRAM_SOURCE = "Личный базовый протокол (Утро / Обед / Вечер)"
@@ -107,7 +108,8 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             readPsychologyTiles = parsedRead,
             completedExtraPresetIdsCycle = parsedExtraCycle,
             autoAdvancePeriodWorkouts = prefs[KEY_AUTO_ADVANCE_PERIOD_WORKOUTS] ?: true,
-            autoAdvanceDelaySeconds = (prefs[KEY_AUTO_ADVANCE_DELAY_SECONDS] ?: 12).coerceIn(5, 30)
+            autoAdvanceDelaySeconds = (prefs[KEY_AUTO_ADVANCE_DELAY_SECONDS] ?: 12).coerceIn(5, 30),
+            transitionVibrationEnabled = prefs[KEY_TRANSITION_VIBRATION_ENABLED] ?: true
         )
     }
 
@@ -188,6 +190,7 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             prefs[KEY_EXTRA_PRESETS_CYCLE_CSV] = settings.completedExtraPresetIdsCycle.sorted().joinToString(",")
             prefs[KEY_AUTO_ADVANCE_PERIOD_WORKOUTS] = settings.autoAdvancePeriodWorkouts
             prefs[KEY_AUTO_ADVANCE_DELAY_SECONDS] = settings.autoAdvanceDelaySeconds.coerceIn(5, 30)
+            prefs[KEY_TRANSITION_VIBRATION_ENABLED] = settings.transitionVibrationEnabled
         }
     }
 
@@ -215,5 +218,6 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_EXTRA_PRESETS_CYCLE_CSV = stringPreferencesKey("extra_presets_cycle_csv")
         private val KEY_AUTO_ADVANCE_PERIOD_WORKOUTS = booleanPreferencesKey("auto_advance_period_workouts")
         private val KEY_AUTO_ADVANCE_DELAY_SECONDS = intPreferencesKey("auto_advance_delay_seconds")
+        private val KEY_TRANSITION_VIBRATION_ENABLED = booleanPreferencesKey("transition_vibration_enabled")
     }
 }

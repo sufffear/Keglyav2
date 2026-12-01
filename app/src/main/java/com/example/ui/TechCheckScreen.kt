@@ -64,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -581,6 +582,15 @@ fun TechCheckScreen(
                                     onMarkPsychologyTileRead = { num -> viewModel.markPsychologyTileRead(num) },
                                     onToggleAutoAdvancePeriodWorkouts = { enabled ->
                                         viewModel.setAutoAdvancePeriodWorkouts(enabled)
+                                    },
+                                    onSetAutoAdvanceDelaySeconds = { sec ->
+                                        viewModel.setAutoAdvanceDelaySeconds(sec)
+                                    },
+                                    onTogglePhaseVibration = { enabled ->
+                                        viewModel.setVibrationEnabled(enabled)
+                                    },
+                                    onToggleTransitionVibration = { enabled ->
+                                        viewModel.setTransitionVibrationEnabled(enabled)
                                     }
                                 )
                             }
@@ -610,6 +620,12 @@ fun TechCheckScreen(
                                     onSetAutoAdvanceDelaySeconds = { sec ->
                                         viewModel.setAutoAdvanceDelaySeconds(sec)
                                     },
+                                    onTogglePhaseVibration = { enabled ->
+                                        viewModel.setVibrationEnabled(enabled)
+                                    },
+                                    onToggleTransitionVibration = { enabled ->
+                                        viewModel.setTransitionVibrationEnabled(enabled)
+                                    },
                                     onReturnToWorkout = { viewModel.navigateTo(VelarisNavDestination.WORKOUT) }
                                 )
                             }
@@ -637,6 +653,8 @@ fun TechCheckScreen(
                                     soundEnabled = settings.soundEnabled,
                                     autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
                                     autoAdvanceDelaySeconds = settings.autoAdvanceDelaySeconds,
+                                    phaseVibrationEnabled = settings.vibrationEnabled,
+                                    transitionVibrationEnabled = settings.transitionVibrationEnabled,
                                     periodAutoAdvanceState = periodAutoAdvanceState,
                                     lastCompletedDifficulty = lastCompletedDifficulty,
                                     onStart = { viewModel.startDemo() },
@@ -646,6 +664,9 @@ fun TechCheckScreen(
                                     onRequestStop = { viewModel.requestStopDemo() },
                                     onReset = { viewModel.resetDemo() },
                                     onToggleAutoAdvance = { enabled -> viewModel.setAutoAdvancePeriodWorkouts(enabled) },
+                                    onSetAutoAdvanceDelaySeconds = { sec -> viewModel.setAutoAdvanceDelaySeconds(sec) },
+                                    onTogglePhaseVibration = { enabled -> viewModel.setVibrationEnabled(enabled) },
+                                    onToggleTransitionVibration = { enabled -> viewModel.setTransitionVibrationEnabled(enabled) },
                                     onTriggerAutoAdvanceNow = { viewModel.triggerPeriodAutoAdvanceNow() },
                                     onCancelAutoAdvance = { viewModel.cancelPeriodAutoAdvance() },
                                     onRateDifficulty = { diff -> viewModel.rateLastCompletedSlotDifficulty(diff) },
@@ -668,6 +689,7 @@ fun TechCheckScreen(
                                     onMetronomeTickStyleChange = { viewModel.setMetronomeTickStyle(it) },
                                     onSoundEnabledChange = { viewModel.setSoundEnabled(it) },
                                     onVibrationEnabledChange = { viewModel.setVibrationEnabled(it) },
+                                    onTransitionVibrationEnabledChange = { viewModel.setTransitionVibrationEnabled(it) },
                                     onMetronomeEnabledChange = { viewModel.setMetronomeEnabled(it) },
                                     onDuckOtherAppsChange = { viewModel.setDuckOtherApps(it) },
                                     onSignalVolumeChange = { viewModel.setSignalVolume(it) },
@@ -1011,6 +1033,8 @@ fun VelarisActiveWorkoutScreen(
     soundEnabled: Boolean,
     autoAdvanceEnabled: Boolean = true,
     autoAdvanceDelaySeconds: Int = 12,
+    phaseVibrationEnabled: Boolean = true,
+    transitionVibrationEnabled: Boolean = true,
     periodAutoAdvanceState: PeriodAutoAdvanceState = PeriodAutoAdvanceState(),
     lastCompletedDifficulty: WorkoutDifficulty?,
     onStart: () -> Unit,
@@ -1020,6 +1044,9 @@ fun VelarisActiveWorkoutScreen(
     onRequestStop: () -> Unit,
     onReset: () -> Unit,
     onToggleAutoAdvance: (Boolean) -> Unit = {},
+    onSetAutoAdvanceDelaySeconds: (Int) -> Unit = {},
+    onTogglePhaseVibration: (Boolean) -> Unit = {},
+    onToggleTransitionVibration: (Boolean) -> Unit = {},
     onTriggerAutoAdvanceNow: () -> Unit = {},
     onCancelAutoAdvance: () -> Unit = {},
     onRateDifficulty: (WorkoutDifficulty?) -> Unit,
@@ -1029,6 +1056,21 @@ fun VelarisActiveWorkoutScreen(
 ) {
     val palette = LocalVelarisPalette.current
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
+    var showWorkoutPocketSettingsDialog by remember { mutableStateOf(false) }
+
+    if (showWorkoutPocketSettingsDialog) {
+        PocketModeSettingsDialog(
+            autoAdvanceEnabled = autoAdvanceEnabled,
+            delaySeconds = autoAdvanceDelaySeconds,
+            phaseVibrationEnabled = phaseVibrationEnabled,
+            transitionVibrationEnabled = transitionVibrationEnabled,
+            onToggleAutoAdvance = onToggleAutoAdvance,
+            onSelectDelaySeconds = onSetAutoAdvanceDelaySeconds,
+            onTogglePhaseVibration = onTogglePhaseVibration,
+            onToggleTransitionVibration = onToggleTransitionVibration,
+            onDismiss = { showWorkoutPocketSettingsDialog = false }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -1036,62 +1078,29 @@ fun VelarisActiveWorkoutScreen(
             .testTag("active_workout_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Компактный индикатор звука без вылезания за правый край
-        CompactAudioStatusRow(
-            hardwareStatus = hardwareStatus,
-            soundEnabled = soundEnabled
-        )
-
-        // Плашка «Слепой» карманный режим: тактильные паттерны вибрации + автопереход между упражнениями периода
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = palette.surfaceElevated,
+        // Компактная строка статуса звука + маленькая кнопка Вкл/Выкл и иконка настроек карманного режима
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(
-                    1.dp,
-                    if (autoAdvanceEnabled) palette.primaryAccent.copy(alpha = 0.45f) else palette.outline.copy(alpha = 0.25f),
-                    RoundedCornerShape(12.dp)
-                )
-                .clickable { onToggleAutoAdvance(!autoAdvanceEnabled) }
-                .testTag("pocket_haptic_guide_bar")
+                .testTag("pocket_haptic_guide_bar"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Карманный режим: ▲▲ Сжатие · ▼ Отдых · ▲▲▲ Финал",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (autoAdvanceEnabled) {
-                            "Автопереход к следующему упражнению периода: ВКЛ (${autoAdvanceDelaySeconds} с)"
-                        } else {
-                            "Автопереход к следующему упражнению периода: ВЫКЛ"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (autoAdvanceEnabled) palette.primaryAccent else palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (autoAdvanceEnabled) "ВКЛ" else "ВЫКЛ",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (autoAdvanceEnabled) palette.primaryAccent else palette.textSecondary,
-                    fontWeight = FontWeight.ExtraBold
+            Box(modifier = Modifier.weight(1f)) {
+                CompactAudioStatusRow(
+                    hardwareStatus = hardwareStatus,
+                    soundEnabled = soundEnabled
                 )
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            PocketModeControlsCompact(
+                enabled = autoAdvanceEnabled,
+                delaySeconds = autoAdvanceDelaySeconds,
+                onToggle = { onToggleAutoAdvance(!autoAdvanceEnabled) },
+                onOpenSettings = { showWorkoutPocketSettingsDialog = true },
+                toggleTestTag = "workout_pocket_auto_advance_toggle",
+                settingsTestTag = "btn_workout_pocket_settings"
+            )
         }
 
         if (snapshot.status == RunStatus.COMPLETED) {
