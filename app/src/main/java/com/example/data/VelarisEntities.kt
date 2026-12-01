@@ -50,7 +50,9 @@ data class PlanAssignmentEntity(
     val contractionMs: Long,
     val relaxationMs: Long,
     val repetitions: Int,
-    val isDemo: Boolean
+    val isDemo: Boolean,
+    val setsCount: Int = 1,
+    val restBetweenSetsMs: Long = 15_000L
 )
 
 /**
@@ -94,8 +96,17 @@ data class DailySlotEntity(
     val relaxationMs: Long,
     val repetitions: Int,
     val isLastInGroup: Boolean,
-    val isDemo: Boolean
-)
+    val isDemo: Boolean,
+    val setsCount: Int = 1,
+    val restBetweenSetsMs: Long = 15_000L
+) {
+    val totalActiveDurationMs: Long
+        get() {
+            val sets = setsCount.coerceAtLeast(1)
+            val interSetTotal = if (sets > 1) (sets - 1) * restBetweenSetsMs else 0L
+            return (contractionMs + relaxationMs) * repetitions * sets + interSetTotal
+        }
+}
 
 /**
  * Попытка выполнения подхода (ТЗ п. 9):
@@ -134,7 +145,11 @@ data class WorkoutRunEntity(
     val bootSessionId: String,
     val interruptionReason: String?,
     val isDemo: Boolean,
-    val isFreeMode: Boolean = false
+    val isFreeMode: Boolean = false,
+    val setsCount: Int = 1,
+    val restBetweenSetsMs: Long = 15_000L,
+    val currentSet: Int = 1,
+    val isInterSetRest: Boolean = false
 )
 
 /**

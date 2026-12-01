@@ -108,7 +108,15 @@ class BackupRestoreManager(
                 lastPsychologyUnlockDate = currentSettings.lastPsychologyUnlockDate,
                 pinnedPsychologyTileNumber = currentSettings.pinnedPsychologyTileNumber,
                 favoritePsychologyTiles = currentSettings.favoritePsychologyTiles,
-                readPsychologyTiles = currentSettings.readPsychologyTiles
+                readPsychologyTiles = currentSettings.readPsychologyTiles,
+                customExtraPresetCyclesCsv = currentSettings.customExtraPresetCycles.entries
+                    .sortedBy { it.key }
+                    .joinToString(",") { "${it.key}:${it.value}" },
+                customExtraPresetConfigsCsv = currentSettings.customExtraPresetConfigs.entries
+                    .sortedBy { it.key }
+                    .joinToString(",") { (_, cfg) ->
+                        "${cfg.slotIndex}:${cfg.contractionSec}:${cfg.relaxationSec}:${cfg.repetitions}:${cfg.setsCount}:${cfg.restBetweenSetsSec}"
+                    }
             )
 
             // 3. Формируем снимок базы данных
@@ -143,7 +151,7 @@ class BackupRestoreManager(
                 formatVersion = BackupManifest.CURRENT_FORMAT_VERSION,
                 appVersion = appVersion,
                 appVersionCode = appVersionCode,
-                schemaVersion = 5,
+                schemaVersion = 6,
                 createdAtEpochMs = nowEpochMs,
                 createdAtRu = dateRu,
                 workoutCount = completions.size,
@@ -445,7 +453,42 @@ class BackupRestoreManager(
                             },
                             pinnedPsychologyTileNumber = prefsSnapshot.pinnedPsychologyTileNumber.coerceIn(1, 100),
                             favoritePsychologyTiles = (initialSettings?.favoritePsychologyTiles ?: setOf(1)) + prefsSnapshot.favoritePsychologyTiles,
-                            readPsychologyTiles = (initialSettings?.readPsychologyTiles ?: emptySet()) + prefsSnapshot.readPsychologyTiles
+                            readPsychologyTiles = (initialSettings?.readPsychologyTiles ?: emptySet()) + prefsSnapshot.readPsychologyTiles,
+                            customExtraPresetCycles = prefsSnapshot.customExtraPresetCyclesCsv
+                                .split(',')
+                                .mapNotNull { entry ->
+                                    val p = entry.split(':')
+                                    if (p.size == 2) {
+                                        val s = p[0].trim().toIntOrNull()
+                                        val r = p[1].trim().toIntOrNull()
+                                        if (s != null && s in 101..103 && r != null && r in 1..300) s to r else null
+                                    } else null
+                                }.toMap(),
+                            customExtraPresetConfigs = prefsSnapshot.customExtraPresetConfigsCsv
+                                .split(',')
+                                .mapNotNull { entry ->
+                                    val p = entry.split(':')
+                                    if (p.size == 6) {
+                                        val s = p[0].trim().toIntOrNull()
+                                        val c = p[1].trim().toIntOrNull()
+                                        val r = p[2].trim().toIntOrNull()
+                                        val reps = p[3].trim().toIntOrNull()
+                                        val sets = p[4].trim().toIntOrNull()
+                                        val rest = p[5].trim().toIntOrNull()
+                                        if (s != null && s in 101..103 && c != null && r != null && reps != null && sets != null && rest != null) {
+                                            val cClamped = c.coerceIn(1, 120)
+                                            val rClamped = r.coerceIn(1, 120)
+                                            s to ExtraPresetConfig(
+                                                slotIndex = s,
+                                                contractionSec = cClamped,
+                                                relaxationSec = rClamped,
+                                                repetitions = reps.coerceIn(1, ExtraWorkoutPresets.maxCyclesFor(cClamped, rClamped)),
+                                                setsCount = sets.coerceIn(1, 20),
+                                                restBetweenSetsSec = rest.coerceIn(0, 180)
+                                            )
+                                        } else null
+                                    } else null
+                                }.toMap()
                         )
                     )
 

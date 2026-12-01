@@ -50,6 +50,9 @@ class PhaseEngine(
             protocol = protocol,
             currentRepetition = 1,
             totalRepetitions = protocol.repetitions,
+            currentSet = 1,
+            totalSets = protocol.setsCount,
+            isInterSetRest = false,
             currentPhase = PhaseType.CONTRACTION,
             phaseRemainingMs = protocol.contractionMs,
             phaseDurationMs = protocol.contractionMs,
@@ -101,6 +104,9 @@ class PhaseEngine(
             metronomeStyleSnapshot = metronomeStyleSnapshot,
             currentRepetition = 1,
             totalRepetitions = protocol.repetitions,
+            currentSet = 1,
+            totalSets = protocol.setsCount,
+            isInterSetRest = false,
             currentPhase = PhaseType.CONTRACTION,
             phaseRemainingMs = protocol.contractionMs,
             phaseDurationMs = protocol.contractionMs,
@@ -227,7 +233,9 @@ class PhaseEngine(
         phaseRemainingMs: Long,
         interruptionReason: String,
         isDemo: Boolean = true,
-        isFreeMode: Boolean = false
+        isFreeMode: Boolean = false,
+        currentSet: Int = 1,
+        isInterSetRest: Boolean = false
     ): PhaseEngineSnapshot {
         val now = clock.elapsedRealtimeMs()
         lastTickRealtimeMs = now
@@ -235,10 +243,10 @@ class PhaseEngine(
         currentCustomStepIndex = 0
         val clampedConfirmed = confirmedActiveMs.coerceIn(0L, protocol.totalActiveDurationMs)
         lastCheckpointActiveMs = clampedConfirmed
-        val phaseDur = if (currentPhase == PhaseType.CONTRACTION) {
-            protocol.contractionMs
-        } else {
-            protocol.relaxationMs
+        val phaseDur = when {
+            isInterSetRest -> protocol.restBetweenSetsMs.coerceAtLeast(1_000L)
+            currentPhase == PhaseType.CONTRACTION -> protocol.contractionMs
+            else -> protocol.relaxationMs
         }
         val clampedPhaseRem = phaseRemainingMs.coerceIn(1L, phaseDur)
 
@@ -253,6 +261,9 @@ class PhaseEngine(
             metronomeStyleSnapshot = metronomeStyleSnapshot,
             currentRepetition = currentRepetition.coerceIn(1, protocol.repetitions),
             totalRepetitions = protocol.repetitions,
+            currentSet = currentSet.coerceIn(1, protocol.setsCount),
+            totalSets = protocol.setsCount,
+            isInterSetRest = isInterSetRest,
             currentPhase = currentPhase,
             phaseRemainingMs = clampedPhaseRem,
             phaseDurationMs = phaseDur,
@@ -439,11 +450,34 @@ class PhaseEngine(
                         onCheckpoint(snapshot, CheckpointTrigger.COMPLETE)
                         emitSignal(SignalType.SET_COMPLETED)
                     }
+                } else if (snapshot.isInterSetRest) {
+                    val nextSet = (snapshot.currentSet + 1).coerceAtMost(snapshot.totalSets)
+                    val contractDuration = snapshot.protocol.contractionMs
+                    lastMetronomeSecondEmitted = ((contractDuration + 999L) / 1000L).toInt()
+                    snapshot = snapshot.copy(
+                        currentSet = nextSet,
+                        currentRepetition = 1,
+                        isInterSetRest = false,
+                        currentPhase = PhaseType.CONTRACTION,
+                        phaseRemainingMs = contractDuration,
+                        phaseDurationMs = contractDuration,
+                        confirmedActiveMs = newConfirmedActive,
+                        remainingActiveMs = newRemainingActive,
+                        snapshotElapsedRealtimeMs = now
+                    )
+                    lastCheckpointActiveMs = newConfirmedActive
+                    onLog(
+                        "PHASE",
+                        "Подход $nextSet/${snapshot.totalSets}, повтор 1/${snapshot.totalRepetitions}: фаза Сокращение"
+                    )
+                    onCheckpoint(snapshot, CheckpointTrigger.PHASE_CHANGE)
+                    emitSignal(SignalType.CONTRACTION)
                 } else if (snapshot.currentPhase == PhaseType.CONTRACTION) {
                     val relaxDuration = snapshot.protocol.relaxationMs
                     lastMetronomeSecondEmitted = ((relaxDuration + 999L) / 1000L).toInt()
                     snapshot = snapshot.copy(
                         currentPhase = PhaseType.RELAXATION,
+                        isInterSetRest = false,
                         phaseRemainingMs = relaxDuration,
                         phaseDurationMs = relaxDuration,
                         confirmedActiveMs = newConfirmedActive,
@@ -453,7 +487,7 @@ class PhaseEngine(
                     lastCheckpointActiveMs = newConfirmedActive
                     onLog(
                         "PHASE",
-                        "Повтор ${snapshot.currentRepetition}/${snapshot.totalRepetitions}: Сокращение -> Расслабление"
+                        "Подход ${snapshot.currentSet}/${snapshot.totalSets}, повтор ${snapshot.currentRepetition}/${snapshot.totalRepetitions}: Сокращение -> Расслабление"
                     )
                     onCheckpoint(snapshot, CheckpointTrigger.PHASE_CHANGE)
                     emitSignal(SignalType.RELAXATION)
@@ -464,6 +498,7 @@ class PhaseEngine(
                         lastMetronomeSecondEmitted = ((contractDuration + 999L) / 1000L).toInt()
                         snapshot = snapshot.copy(
                             currentRepetition = nextRep,
+                            isInterSetRest = false,
                             currentPhase = PhaseType.CONTRACTION,
                             phaseRemainingMs = contractDuration,
                             phaseDurationMs = contractDuration,
@@ -474,10 +509,53 @@ class PhaseEngine(
                         lastCheckpointActiveMs = newConfirmedActive
                         onLog(
                             "PHASE",
-                            "Начат повтор $nextRep/${snapshot.totalRepetitions}: фаза Сокращение"
+                            "Подход ${snapshot.currentSet}/${snapshot.totalSets}, начат повтор $nextRep/${snapshot.totalRepetitions}: фаза Сокращение"
                         )
                         onCheckpoint(snapshot, CheckpointTrigger.PHASE_CHANGE)
                         emitSignal(SignalType.CONTRACTION)
+                    } else if (snapshot.currentSet < snapshot.totalSets) {
+                        val interSetRestMs = snapshot.protocol.restBetweenSetsMs
+                        if (interSetRestMs > 0L) {
+                            lastMetronomeSecondEmitted = ((interSetRestMs + 999L) / 1000L).toInt()
+                            snapshot = snapshot.copy(
+                                isInterSetRest = true,
+                                currentPhase = PhaseType.RELAXATION,
+                                phaseRemainingMs = interSetRestMs,
+                                phaseDurationMs = interSetRestMs,
+                                confirmedActiveMs = newConfirmedActive,
+                                remainingActiveMs = newRemainingActive,
+                                snapshotElapsedRealtimeMs = now
+                            )
+                            lastCheckpointActiveMs = newConfirmedActive
+                            onLog(
+                                "PHASE",
+                                "Подход ${snapshot.currentSet}/${snapshot.totalSets} завершён -> отдых между подходами (${interSetRestMs / 1000} с)"
+                            )
+                            onCheckpoint(snapshot, CheckpointTrigger.PHASE_CHANGE)
+                            emitSignal(SignalType.SET_COMPLETED)
+                        } else {
+                            val nextSet = snapshot.currentSet + 1
+                            val contractDuration = snapshot.protocol.contractionMs
+                            lastMetronomeSecondEmitted = ((contractDuration + 999L) / 1000L).toInt()
+                            snapshot = snapshot.copy(
+                                currentSet = nextSet,
+                                currentRepetition = 1,
+                                isInterSetRest = false,
+                                currentPhase = PhaseType.CONTRACTION,
+                                phaseRemainingMs = contractDuration,
+                                phaseDurationMs = contractDuration,
+                                confirmedActiveMs = newConfirmedActive,
+                                remainingActiveMs = newRemainingActive,
+                                snapshotElapsedRealtimeMs = now
+                            )
+                            lastCheckpointActiveMs = newConfirmedActive
+                            onLog(
+                                "PHASE",
+                                "Подход $nextSet/${snapshot.totalSets}, повтор 1/${snapshot.totalRepetitions}: фаза Сокращение"
+                            )
+                            onCheckpoint(snapshot, CheckpointTrigger.PHASE_CHANGE)
+                            emitSignal(SignalType.CONTRACTION)
+                        }
                     } else {
                         val finalSignal = if (snapshot.protocol.isLastInGroup) {
                             SignalType.GROUP_COMPLETED
@@ -486,6 +564,7 @@ class PhaseEngine(
                         }
                         snapshot = snapshot.copy(
                             status = RunStatus.COMPLETED,
+                            isInterSetRest = false,
                             phaseRemainingMs = 0L,
                             confirmedActiveMs = snapshot.totalActiveDurationMs,
                             remainingActiveMs = 0L,
@@ -691,6 +770,9 @@ class PhaseEngine(
             protocol = protocol,
             currentRepetition = 1,
             totalRepetitions = protocol.repetitions,
+            currentSet = 1,
+            totalSets = protocol.setsCount,
+            isInterSetRest = false,
             currentPhase = PhaseType.CONTRACTION,
             phaseRemainingMs = protocol.contractionMs,
             phaseDurationMs = protocol.contractionMs,

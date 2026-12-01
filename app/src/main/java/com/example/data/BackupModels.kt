@@ -144,6 +144,8 @@ data class BackupDatabaseSnapshot(
                 put("relaxationMs", a.relaxationMs)
                 put("repetitions", a.repetitions)
                 put("isDemo", a.isDemo)
+                put("setsCount", a.setsCount)
+                put("restBetweenSetsMs", a.restBetweenSetsMs)
             })
         }
         root.put("assignments", assignArr)
@@ -175,6 +177,8 @@ data class BackupDatabaseSnapshot(
                 put("repetitions", s.repetitions)
                 put("isLastInGroup", s.isLastInGroup)
                 put("isDemo", s.isDemo)
+                put("setsCount", s.setsCount)
+                put("restBetweenSetsMs", s.restBetweenSetsMs)
             })
         }
         root.put("slots", slotsArr)
@@ -206,6 +210,10 @@ data class BackupDatabaseSnapshot(
                 if (r.interruptionReason != null) put("interruptionReason", r.interruptionReason)
                 put("isDemo", r.isDemo)
                 put("isFreeMode", r.isFreeMode)
+                put("setsCount", r.setsCount)
+                put("restBetweenSetsMs", r.restBetweenSetsMs)
+                put("currentSet", r.currentSet)
+                put("isInterSetRest", r.isInterSetRest)
             })
         }
         root.put("runs", runsArr)
@@ -358,7 +366,9 @@ data class BackupDatabaseSnapshot(
                         contractionMs = obj.getLong("contractionMs"),
                         relaxationMs = obj.getLong("relaxationMs"),
                         repetitions = obj.getInt("repetitions"),
-                        isDemo = obj.optBoolean("isDemo", false)
+                        isDemo = obj.optBoolean("isDemo", false),
+                        setsCount = obj.optInt("setsCount", 1).coerceIn(1, 20),
+                        restBetweenSetsMs = obj.optLong("restBetweenSetsMs", 15_000L).coerceIn(0L, 180_000L)
                     )
                 )
             }
@@ -395,7 +405,9 @@ data class BackupDatabaseSnapshot(
                         relaxationMs = obj.getLong("relaxationMs"),
                         repetitions = obj.getInt("repetitions"),
                         isLastInGroup = obj.optBoolean("isLastInGroup", false),
-                        isDemo = obj.optBoolean("isDemo", false)
+                        isDemo = obj.optBoolean("isDemo", false),
+                        setsCount = obj.optInt("setsCount", 1).coerceIn(1, 20),
+                        restBetweenSetsMs = obj.optLong("restBetweenSetsMs", 15_000L).coerceIn(0L, 180_000L)
                     )
                 )
             }
@@ -429,7 +441,11 @@ data class BackupDatabaseSnapshot(
                         bootSessionId = obj.optString("bootSessionId", ""),
                         interruptionReason = if (obj.has("interruptionReason") && !obj.isNull("interruptionReason")) obj.getString("interruptionReason") else null,
                         isDemo = obj.optBoolean("isDemo", false),
-                        isFreeMode = obj.optBoolean("isFreeMode", false)
+                        isFreeMode = obj.optBoolean("isFreeMode", false),
+                        setsCount = obj.optInt("setsCount", 1).coerceIn(1, 20),
+                        restBetweenSetsMs = obj.optLong("restBetweenSetsMs", 15_000L).coerceIn(0L, 180_000L),
+                        currentSet = obj.optInt("currentSet", 1).coerceIn(1, 20),
+                        isInterSetRest = obj.optBoolean("isInterSetRest", false)
                     )
                 )
             }
@@ -599,7 +615,9 @@ data class BackupPreferencesSnapshot(
     val lastPsychologyUnlockDate: String = "",
     val pinnedPsychologyTileNumber: Int = 1,
     val favoritePsychologyTiles: Set<Int> = setOf(1),
-    val readPsychologyTiles: Set<Int> = emptySet()
+    val readPsychologyTiles: Set<Int> = emptySet(),
+    val customExtraPresetCyclesCsv: String = "",
+    val customExtraPresetConfigsCsv: String = ""
 ) {
     fun toJson(): String {
         val root = JSONObject().apply {
@@ -623,6 +641,12 @@ data class BackupPreferencesSnapshot(
             put("pinnedPsychologyTileNumber", pinnedPsychologyTileNumber.coerceIn(1, 100))
             put("favoritePsychologyTiles", JSONArray(favoritePsychologyTiles.sorted()))
             put("readPsychologyTiles", JSONArray(readPsychologyTiles.sorted()))
+            if (customExtraPresetCyclesCsv.isNotEmpty()) {
+                put("customExtraPresetCyclesCsv", customExtraPresetCyclesCsv)
+            }
+            if (customExtraPresetConfigsCsv.isNotEmpty()) {
+                put("customExtraPresetConfigsCsv", customExtraPresetConfigsCsv)
+            }
         }
         return root.toString(2)
     }
@@ -656,8 +680,11 @@ data class BackupPreferencesSnapshot(
                 } ?: setOf(1),
                 readPsychologyTiles = root.optJSONArray("readPsychologyTiles")?.let { a ->
                     (0 until a.length()).map { a.optInt(it, 0) }.filter { it in 1..100 }.toSet()
-                } ?: emptySet()
+                } ?: emptySet(),
+                customExtraPresetCyclesCsv = root.optString("customExtraPresetCyclesCsv", ""),
+                customExtraPresetConfigsCsv = root.optString("customExtraPresetConfigsCsv", "")
             )
         }
     }
 }
+

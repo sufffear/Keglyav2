@@ -108,8 +108,10 @@ interface VelarisDao {
         optionalDifficulty: String? = null
     ): Boolean {
         val run = getRunById(runId) ?: return false
+        val sets = run.setsCount.coerceAtLeast(1)
+        val interSetTotal = if (sets > 1) (sets - 1) * run.restBetweenSetsMs else 0L
         val totalMs = if (run.status == RunStatus.COMPLETED.name) run.confirmedActiveMs
-            else (run.contractionMs + run.relaxationMs) * run.repetitions
+            else (run.contractionMs + run.relaxationMs) * run.repetitions * sets + interSetTotal
 
         val updatedRun = run.copy(
             status = RunStatus.COMPLETED.name,

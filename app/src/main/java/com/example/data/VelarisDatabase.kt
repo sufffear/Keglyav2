@@ -28,7 +28,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FreeIntervalTemplateEntity::class,
         CustomProgramEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class VelarisDatabase : RoomDatabase() {
@@ -189,6 +189,19 @@ abstract class VelarisDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `plan_assignments` ADD COLUMN `setsCount` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `plan_assignments` ADD COLUMN `restBetweenSetsMs` INTEGER NOT NULL DEFAULT 15000")
+                db.execSQL("ALTER TABLE `daily_slots` ADD COLUMN `setsCount` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `daily_slots` ADD COLUMN `restBetweenSetsMs` INTEGER NOT NULL DEFAULT 15000")
+                db.execSQL("ALTER TABLE `workout_runs` ADD COLUMN `setsCount` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `workout_runs` ADD COLUMN `restBetweenSetsMs` INTEGER NOT NULL DEFAULT 15000")
+                db.execSQL("ALTER TABLE `workout_runs` ADD COLUMN `currentSet` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `workout_runs` ADD COLUMN `isInterSetRest` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): VelarisDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -196,7 +209,7 @@ abstract class VelarisDatabase : RoomDatabase() {
                     VelarisDatabase::class.java,
                     "velaris_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

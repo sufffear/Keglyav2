@@ -214,7 +214,9 @@ data class DemoProtocolConfig(
     val relaxationMs: Long,
     val repetitions: Int,
     val isLastInGroup: Boolean = false,
-    val group: PlanGroup = PlanGroup.MORNING
+    val group: PlanGroup = PlanGroup.MORNING,
+    val setsCount: Int = 1,
+    val restBetweenSetsMs: Long = 15_000L
 ) {
     init {
         require(contractionMs in 1_000L..120_000L) {
@@ -226,13 +228,26 @@ data class DemoProtocolConfig(
         require(repetitions in 1..500) {
             "Число циклов должно быть целым положительным числом (1..500)"
         }
+        require(setsCount in 1..20) {
+            "Число подходов должно быть целым положительным числом (1..20)"
+        }
+        require(restBetweenSetsMs in 0L..180_000L) {
+            "Отдых между подходами должен быть в пределах 0..180 сек"
+        }
     }
 
     val singleRepDurationMs: Long
         get() = contractionMs + relaxationMs
 
-    val totalActiveDurationMs: Long
+    val singleSetDurationMs: Long
         get() = singleRepDurationMs * repetitions
+
+    val totalActiveDurationMs: Long
+        get() {
+            val sets = setsCount.coerceAtLeast(1)
+            val interSetTotal = if (sets > 1) (sets - 1) * restBetweenSetsMs else 0L
+            return singleSetDurationMs * sets + interSetTotal
+        }
 }
 
 /**
@@ -399,7 +414,10 @@ data class PhaseEngineSnapshot(
     val isCustomProgram: Boolean = false,
     val currentBlockName: String = "",
     val currentBlockIndex: Int = 1,
-    val totalBlocks: Int = 1
+    val totalBlocks: Int = 1,
+    val currentSet: Int = 1,
+    val totalSets: Int = protocol.setsCount,
+    val isInterSetRest: Boolean = false
 ) {
     val isActiveOrPaused: Boolean
         get() = status == RunStatus.PREPARING ||
@@ -417,7 +435,7 @@ data class PhaseEngineSnapshot(
         get() = when (status) {
             RunStatus.IDLE -> "Готов к запуску"
             RunStatus.PREPARING -> "Подготовка… Расслабьтесь"
-            RunStatus.RUNNING -> currentPhase.labelRu
+            RunStatus.RUNNING -> if (isInterSetRest) "Отдых между подходами" else currentPhase.labelRu
             RunStatus.PAUSED -> "Пауза — расслабьтесь"
             RunStatus.INTERRUPTED -> "Пауза — расслабьтесь"
             RunStatus.COMPLETED -> "Тренировка завершена"
