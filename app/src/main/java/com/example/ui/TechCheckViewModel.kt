@@ -120,8 +120,16 @@ class TechCheckViewModel(
         }
     }
 
-    fun startFreeWorkoutAndOpenWorkout(template: com.example.data.FreeIntervalTemplateEntity) {
-        val started = BenchSessionCoordinator.startFreeSession(template)
+    fun startFreeWorkoutAndOpenWorkout(
+        template: com.example.data.FreeIntervalTemplateEntity,
+        setsCountOverride: Int? = null,
+        restBetweenSetsMsOverride: Long? = null
+    ) {
+        val started = BenchSessionCoordinator.startFreeSession(
+            template = template,
+            setsCountOverride = setsCountOverride,
+            restBetweenSetsMsOverride = restBetweenSetsMsOverride
+        )
         if (started) {
             _currentDestination.value = VelarisNavDestination.WORKOUT
             BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_START_FREE)
@@ -129,13 +137,23 @@ class TechCheckViewModel(
     }
 
     fun startExtraPresetBySlotIndex(slotIndex: Int) {
-        val resolvedPresets = com.example.data.ExtraWorkoutPresets.resolveAll(
-            settings.value.customExtraPresetCycles
+        val resolvedPresets = com.example.data.ExtraWorkoutPresets.resolveAllWithConfigs(
+            customCycles = settings.value.customExtraPresetCycles,
+            customConfigs = settings.value.customExtraPresetConfigs
         )
         val preset = resolvedPresets.firstOrNull { it.slotIndex == slotIndex }
             ?: resolvedPresets.firstOrNull()
             ?: return
-        startFreeWorkoutAndOpenWorkout(preset)
+        val cfg = com.example.data.ExtraWorkoutPresets.resolveConfigFor(
+            slotIndex = preset.slotIndex,
+            customCycles = settings.value.customExtraPresetCycles,
+            customConfigs = settings.value.customExtraPresetConfigs
+        )
+        startFreeWorkoutAndOpenWorkout(
+            template = preset,
+            setsCountOverride = cfg.setsCount,
+            restBetweenSetsMsOverride = cfg.restBetweenSetsSec * 1000L
+        )
     }
 
     fun saveFreeTemplate(template: com.example.data.FreeIntervalTemplateEntity) {
@@ -152,6 +170,46 @@ class TechCheckViewModel(
             newRepetitions = newRepetitions,
             scope = scope
         )
+    }
+
+    fun updateMandatorySlotParameters(
+        targetSlot: com.example.data.DailySlotEntity,
+        newContractionMs: Long,
+        newRelaxationMs: Long,
+        newRepetitions: Int,
+        newSetsCount: Int = 1,
+        newRestBetweenSetsMs: Long = 15_000L,
+        scope: com.example.data.MandatoryRepetitionsSaveScope
+    ) {
+        BenchSessionCoordinator.updateMandatorySlotParameters(
+            targetSlot = targetSlot,
+            newContractionMs = newContractionMs,
+            newRelaxationMs = newRelaxationMs,
+            newRepetitions = newRepetitions,
+            newSetsCount = newSetsCount,
+            newRestBetweenSetsMs = newRestBetweenSetsMs,
+            scope = scope
+        )
+    }
+
+    fun updateExtraPresetConfig(config: com.example.data.ExtraPresetConfig) {
+        val clampedC = config.contractionSec.coerceIn(1, 120)
+        val clampedR = config.relaxationSec.coerceIn(1, 120)
+        val maxCycles = com.example.data.ExtraWorkoutPresets.maxCyclesFor(clampedC, clampedR)
+        val clampedReps = config.repetitions.coerceIn(1, maxCycles)
+        val normalized = config.copy(
+            contractionSec = clampedC,
+            relaxationSec = clampedR,
+            repetitions = clampedReps,
+            setsCount = config.setsCount.coerceIn(1, 20),
+            restBetweenSetsSec = config.restBetweenSetsSec.coerceIn(0, 180)
+        )
+        BenchSessionCoordinator.updateSettings { current ->
+            current.copy(
+                customExtraPresetCycles = current.customExtraPresetCycles + (normalized.slotIndex to normalized.repetitions),
+                customExtraPresetConfigs = current.customExtraPresetConfigs + (normalized.slotIndex to normalized)
+            )
+        }
     }
 
     // --- Продвинутый конструктор тренировок ---

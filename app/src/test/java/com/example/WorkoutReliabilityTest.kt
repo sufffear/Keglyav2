@@ -114,4 +114,46 @@ class WorkoutReliabilityTest {
         assertEquals(10, signals.count { it == SignalType.RELAXATION })
         assertEquals(1, signals.count { it == SignalType.SET_COMPLETED })
     }
+
+    @Test fun multiSetProtocolExecutesInterSetRestAndCompletesAllSets() {
+        val multiSet = DemoProtocolConfig(
+            id = "multi_set_test",
+            titleRu = "Два подхода",
+            contractionMs = 1_000L,
+            relaxationMs = 1_000L,
+            repetitions = 2,
+            setsCount = 2,
+            restBetweenSetsMs = 2_000L,
+            isLastInGroup = true,
+            group = PlanGroup.MORNING
+        )
+        signals.clear()
+        assertTrue(engine.start(multiSet))
+
+        // 3s подготовка + 2 повтора * (1s + 1s) = 7s -> переход в отдых между подходами 1 и 2
+        advance(7_000L)
+        val interSetSnap = engine.currentSnapshot()
+        assertEquals(RunStatus.RUNNING, interSetSnap.status)
+        assertTrue(interSetSnap.isInterSetRest)
+        assertEquals(1, interSetSnap.currentSet)
+        assertEquals(2, interSetSnap.totalSets)
+        assertEquals("Отдых между подходами", interSetSnap.headlineCommandRu)
+        assertEquals(1, signals.count { it == SignalType.SET_COMPLETED })
+
+        // Проходит 2s отдыха между подходами -> начало 2-го подхода, 1-й повтор, фаза сжатия
+        advance(2_000L)
+        val set2Start = engine.currentSnapshot()
+        assertFalse(set2Start.isInterSetRest)
+        assertEquals(2, set2Start.currentSet)
+        assertEquals(1, set2Start.currentRepetition)
+        assertEquals(PhaseType.CONTRACTION, set2Start.currentPhase)
+
+        // Ещё 4s второго подхода (2 повтора по 2s) -> полное завершение упражнения
+        advance(4_000L)
+        val finished = engine.currentSnapshot()
+        assertEquals(RunStatus.COMPLETED, finished.status)
+        assertEquals(10_000L, finished.confirmedActiveMs)
+        assertEquals(1, signals.count { it == SignalType.GROUP_COMPLETED })
+    }
 }
+

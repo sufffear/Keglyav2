@@ -320,7 +320,9 @@ object BenchSessionCoordinator {
                     relaxationMs = recovered.relaxationMs,
                     repetitions = recovered.repetitions,
                     isLastInGroup = recovered.isLastInGroup,
-                    group = PlanGroup.fromCode(recovered.groupCode)
+                    group = PlanGroup.fromCode(recovered.groupCode),
+                    setsCount = recovered.setsCount,
+                    restBetweenSetsMs = recovered.restBetweenSetsMs
                 )
                 val restoredPhase = runCatching { PhaseType.valueOf(recovered.currentPhase) }
                     .getOrDefault(PhaseType.CONTRACTION)
@@ -340,7 +342,9 @@ object BenchSessionCoordinator {
                         phaseRemainingMs = recovered.phaseRemainingMs,
                         confirmedActiveMs = recovered.confirmedActiveMs,
                         interruptionReason = recovered.interruptionReason
-                            ?: "Восстановлена прерванная попытка без начисления времени простоя"
+                            ?: "Восстановлена прерванная попытка без начисления времени простоя",
+                        currentSet = recovered.currentSet,
+                        isInterSetRest = recovered.isInterSetRest
                     )
                     _engineSnapshot.value = snap
                 }
@@ -1127,14 +1131,86 @@ object BenchSessionCoordinator {
         newRepetitions: Int,
         scope: com.example.data.MandatoryRepetitionsSaveScope
     ) {
+        updateMandatorySlotParameters(
+            targetSlot = targetSlot,
+            newContractionMs = targetSlot.contractionMs,
+            newRelaxationMs = targetSlot.relaxationMs,
+            newRepetitions = newRepetitions,
+            newSetsCount = targetSlot.setsCount,
+            newRestBetweenSetsMs = targetSlot.restBetweenSetsMs,
+            scope = scope
+        )
+    }
+
+    fun updateMandatorySlotParameters(
+        targetSlot: com.example.data.DailySlotEntity,
+        newContractionMs: Long,
+        newRelaxationMs: Long,
+        newRepetitions: Int,
+        newSetsCount: Int = 1,
+        newRestBetweenSetsMs: Long = 15_000L,
+        scope: com.example.data.MandatoryRepetitionsSaveScope
+    ) {
         val repo = persistenceRepository ?: return
+        val clampedContractionMs = newContractionMs.coerceIn(1_000L, 120_000L)
+        val clampedRelaxationMs = newRelaxationMs.coerceIn(1_000L, 120_000L)
+        val clampedReps = newRepetitions.coerceIn(1, 500)
+        val clampedSets = newSetsCount.coerceIn(1, 20)
+        val clampedRestBetweenSetsMs = newRestBetweenSetsMs.coerceIn(0L, 180_000L)
+
+        // Синхронное оптимистичное обновление в памяти, чтобы мгновенный запуск из диалога использовал новые параметры
+        val suffix = targetSlot.assignmentId.substringAfterLast('_')
+        val isAllPeriods = scope == com.example.data.MandatoryRepetitionsSaveScope.TODAY_ALL_PERIODS ||
+            scope == com.example.data.MandatoryRepetitionsSaveScope.PERMANENT_ALL_PERIODS
+        fun matchesType(assignmentId: String, titleRu: String): Boolean {
+            return if (suffix in listOf("fast", "slow", "endurance")) {
+                assignmentId.endsWith("_$suffix")
+            } else {
+                assignmentId == targetSlot.assignmentId || titleRu == targetSlot.titleRu
+            }
+        }
+        val optimisticSlots = _dailySlots.value.map { item ->
+            val s = item.slot
+            if (matchesType(s.assignmentId, s.titleRu) && (isAllPeriods || s.groupCode == targetSlot.groupCode)) {
+                item.copy(
+                    slot = s.copy(
+                        contractionMs = clampedContractionMs,
+                        relaxationMs = clampedRelaxationMs,
+                        repetitions = clampedReps,
+                        setsCount = clampedSets,
+                        restBetweenSetsMs = clampedRestBetweenSetsMs
+                    )
+                )
+            } else {
+                item
+            }
+        }
+        _dailySlots.value = optimisticSlots
+        if (!phaseEngine.currentSnapshot().isActiveOrPaused) {
+            val currentId = phaseEngine.currentSnapshot().protocol.id
+            val updatedSlot = optimisticSlots.firstOrNull { it.slot.id == currentId }?.slot
+                ?: optimisticSlots.firstOrNull { it.slot.id == targetSlot.id }?.slot
+            if (updatedSlot != null) {
+                val proto = repo.slotToProtocolConfig(updatedSlot)
+                synchronized(this@BenchSessionCoordinator) {
+                    if (phaseEngine.selectProtocolIfIdle(proto)) {
+                        _engineSnapshot.value = phaseEngine.currentSnapshot()
+                    }
+                }
+            }
+        }
+
         coordinatorScope.launch {
             try {
                 val isDemo = isCurrentModeDemo()
                 val planId = activePlanId()
-                repo.updateMandatorySlotRepetitions(
+                repo.updateMandatorySlotParameters(
                     targetSlot = targetSlot,
-                    newRepetitions = newRepetitions,
+                    newContractionMs = clampedContractionMs,
+                    newRelaxationMs = clampedRelaxationMs,
+                    newRepetitions = clampedReps,
+                    newSetsCount = clampedSets,
+                    newRestBetweenSetsMs = clampedRestBetweenSetsMs,
                     scope = scope,
                     planId = planId,
                     isDemo = isDemo
@@ -1160,10 +1236,10 @@ object BenchSessionCoordinator {
                 }
                 appendLog(
                     "SLOT_EDIT",
-                    "Изменено количество повторов «${targetSlot.titleRu}»: $newRepetitions повт. (${scope.titleRu})"
+                    "Изменены параметры «${targetSlot.titleRu}»: $clampedSets подх. × $clampedReps повт. (${clampedContractionMs / 1000}с/${clampedRelaxationMs / 1000}с, ${scope.titleRu})"
                 )
             } catch (e: Exception) {
-                appendLog("SLOT_EDIT_ERR", "Не удалось сохранить повторы: ${e.javaClass.simpleName}")
+                appendLog("SLOT_EDIT_ERR", "Не удалось сохранить параметры: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -1347,7 +1423,11 @@ object BenchSessionCoordinator {
     }
 
     @Synchronized
-    fun startFreeSession(template: FreeIntervalTemplateEntity): Boolean {
+    fun startFreeSession(
+        template: FreeIntervalTemplateEntity,
+        setsCountOverride: Int? = null,
+        restBetweenSetsMsOverride: Long? = null
+    ): Boolean {
         clearPeriodAutoAdvanceState()
         val currentStatus = phaseEngine.currentSnapshot().status
         if (currentStatus == RunStatus.COMPLETED || currentStatus == RunStatus.STOPPED) {
@@ -1378,6 +1458,14 @@ object BenchSessionCoordinator {
             audioVibrationEngine?.requestSessionAudioFocus(_settings.value.duckOtherApps)
         }
 
+        val savedExtraConfig = if (template.slotIndex in 101..103) {
+            _settings.value.customExtraPresetConfigs[template.slotIndex]
+        } else null
+        val effectiveSets = (setsCountOverride ?: savedExtraConfig?.setsCount ?: 1).coerceIn(1, 20)
+        val effectiveRestBetweenSetsMs = (
+            restBetweenSetsMsOverride ?: ((savedExtraConfig?.restBetweenSetsSec ?: 15) * 1000L)
+        ).coerceIn(0L, 180_000L)
+
         val proto = DemoProtocolConfig(
             id = "free_slot_${template.slotIndex}",
             titleRu = "Мои интервалы · ${template.name}",
@@ -1385,7 +1473,9 @@ object BenchSessionCoordinator {
             relaxationMs = template.relaxationSec * 1000L,
             repetitions = template.calculatedCycles,
             isLastInGroup = true,
-            group = PlanGroup.MORNING
+            group = PlanGroup.MORNING,
+            setsCount = effectiveSets,
+            restBetweenSetsMs = effectiveRestBetweenSetsMs
         )
 
         val runId = "free_run_${UUID.randomUUID()}"
@@ -1411,7 +1501,7 @@ object BenchSessionCoordinator {
         if (started) {
             appendLog(
                 "FREE_START",
-                "Запущен свободный подход «${template.name}» (${proto.repetitions} циклов по ${template.contractionSec}с/${template.relaxationSec}с, факт=${template.actualDurationSec}с, demo=$isDemoRun)"
+                "Запущен свободный подход «${template.name}» (${proto.setsCount} подх. × ${proto.repetitions} циклов по ${template.contractionSec}с/${template.relaxationSec}с, demo=$isDemoRun)"
             )
         }
         return started

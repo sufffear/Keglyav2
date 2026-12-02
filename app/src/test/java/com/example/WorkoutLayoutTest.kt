@@ -131,4 +131,146 @@ class WorkoutLayoutTest {
         compose.onNodeWithTag("btn_close_pocket_mode_settings").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(false, visible.value) }
     }
+
+    @Test fun extraWorkoutSettingsDialogAllowsEditingSetsRestContractionRelaxationAndRepetitions() {
+        val customConfigs = mutableStateOf<Map<Int, com.example.data.ExtraPresetConfig>>(emptyMap())
+        val customCycles = mutableStateOf<Map<Int, Int>>(emptyMap())
+        var startedTemplate: com.example.data.FreeIntervalTemplateEntity? = null
+        var startedSetsCount = 0
+        var startedRestMs = 0L
+
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ExtraWorkoutsSection(
+                    locked = false,
+                    customExtraPresetCycles = customCycles.value,
+                    customExtraPresetConfigs = customConfigs.value,
+                    onUpdateExtraPresetCycles = { id, cycles ->
+                        customCycles.value = customCycles.value + (id to cycles)
+                    },
+                    onUpdateExtraPresetConfig = { config ->
+                        customConfigs.value = customConfigs.value + (config.slotIndex to config)
+                        customCycles.value = customCycles.value + (config.slotIndex to config.repetitions)
+                    },
+                    onStart = {},
+                    onStartWithSets = { template, setsCount, restBetweenSetsMs ->
+                        startedTemplate = template
+                        startedSetsCount = setsCount
+                        startedRestMs = restBetweenSetsMs
+                    }
+                )
+            }
+        }
+
+        // Открываем карточку настроек доп. упражнения 101
+        compose.onNodeWithTag("extra_workout_101").performScrollTo().performClick()
+        compose.onNodeWithTag("extra_exercise_settings_dialog").assertExists()
+
+        // Изменяем все 5 параметров: подходы (+1 -> 2), отдых между подходами (+5 -> 20с),
+        // повторы (+5 -> 95), сжатие (+1 -> 2с), расслабление (+1 -> 2с)
+        compose.onNodeWithTag("btn_extra_adjust_sets_+1").performScrollTo().performClick()
+        compose.onNodeWithTag("btn_extra_adjust_rest_sets_+5").performScrollTo().performClick()
+        compose.onNodeWithTag("btn_extra_adjust_reps_+5").performScrollTo().performClick()
+        compose.onNodeWithTag("btn_extra_adjust_contraction_+1").performScrollTo().performClick()
+        compose.onNodeWithTag("btn_extra_adjust_relaxation_+1").performScrollTo().performClick()
+
+        // Сохраняем настройки
+        compose.onNodeWithTag("btn_save_extra_repetitions").performScrollTo().performClick()
+        compose.runOnIdle {
+            val saved = customConfigs.value[101]!!
+            assertEquals(2, saved.setsCount)
+            assertEquals(20, saved.restBetweenSetsSec)
+            assertEquals(95, saved.repetitions)
+            assertEquals(2, saved.contractionSec)
+            assertEquals(2, saved.relaxationSec)
+        }
+
+        // Проверяем запуск с новыми параметрами из диалога
+        compose.onNodeWithTag("extra_workout_101").performScrollTo().performClick()
+        compose.onNodeWithTag("btn_extra_dialog_start_workout_now").performScrollTo().performClick()
+        compose.runOnIdle {
+            val launched = startedTemplate!!
+            assertEquals(2, startedSetsCount)
+            assertEquals(20_000L, startedRestMs)
+            assertEquals(95, launched.calculatedCycles)
+            assertEquals(2, launched.contractionSec)
+            assertEquals(2, launched.relaxationSec)
+        }
+    }
+
+    @Test fun mandatoryExerciseSettingsDialogAllowsEditingAllParametersAndStarting() {
+        val sampleSlot = com.example.data.DailySlotEntity(
+            id = "slot_2026-11-07_MORNING_1",
+            dailyPlanId = "plan_2026-11-07",
+            localDate = "2026-11-07",
+            assignmentId = "real_v2_morning_fast",
+            groupCode = "MORNING",
+            sortOrder = 1,
+            titleRu = "Быстрые сокращения",
+            contractionMs = 1_000L,
+            relaxationMs = 1_000L,
+            repetitions = 15,
+            isLastInGroup = false,
+            isDemo = false,
+            setsCount = 1,
+            restBetweenSetsMs = 15_000L
+        )
+        val sampleItem = com.example.data.DailySlotWithCompletion(
+            slot = sampleSlot,
+            completion = null
+        )
+        var savedC = 0L
+        var savedR = 0L
+        var savedReps = 0
+        var savedSets = 0
+        var savedRest = 0L
+        var startedNow = false
+
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                com.example.ui.MandatoryExerciseSettingsDialog(
+                    item = sampleItem,
+                    isSessionLocked = false,
+                    onDismiss = {},
+                    onSave = { cMs, rMs, reps, sets, restMs, _ ->
+                        savedC = cMs
+                        savedR = rMs
+                        savedReps = reps
+                        savedSets = sets
+                        savedRest = restMs
+                    },
+                    onStartNow = { cMs, rMs, reps, sets, restMs ->
+                        savedC = cMs
+                        savedR = rMs
+                        savedReps = reps
+                        savedSets = sets
+                        savedRest = restMs
+                        startedNow = true
+                    }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("mandatory_exercise_settings_dialog").assertExists()
+
+        // Увеличиваем подходы (+1 -> 2), отдых между подходами (+5 -> 20с),
+        // повторы (+5 -> 20), сжатие (+1 -> 2с), расслабление (+1 -> 2с)
+        compose.onNodeWithTag("btn_adjust_sets_+1").performScrollTo().performClick()
+        compose.onNodeWithTag("btn_adjust_rest_sets_+5").performScrollTo().performClick()
+        compose.onNodeWithTag("btn_adjust_reps_+5").performScrollTo().performClick()
+        compose.onNodeWithTag("btn_adjust_contraction_+1").performScrollTo().performClick()
+        compose.onNodeWithTag("btn_adjust_relaxation_+1").performScrollTo().performClick()
+
+        compose.onNodeWithTag("btn_dialog_start_workout_now").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(true, startedNow)
+            assertEquals(2_000L, savedC)
+            assertEquals(2_000L, savedR)
+            assertEquals(20, savedReps)
+            assertEquals(2, savedSets)
+            assertEquals(20_000L, savedRest)
+        }
+    }
 }
+
+

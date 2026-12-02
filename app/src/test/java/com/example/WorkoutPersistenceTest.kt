@@ -73,4 +73,46 @@ class WorkoutPersistenceTest {
         assertEquals(RunStatus.STOPPED.name, db.velarisDao().getRunById("run")!!.status)
         assertEquals(0, repo.countRealCompletions())
     }
+
+    @Test fun updateMandatorySlotParametersPersistsAllFieldsAcrossPeriods() = runBlocking {
+        val slots = repo.getOrCreateDailySlots(
+            localDate = "2026-11-07",
+            planId = WorkoutPersistenceRepository.REAL_PLAN_STANDARD_3,
+            isDemo = false
+        )
+        val target = slots.first { it.slot.groupCode == PlanGroup.MORNING.code && it.slot.assignmentId.endsWith("_fast") }.slot
+
+        repo.updateMandatorySlotParameters(
+            targetSlot = target,
+            newContractionMs = 3_000L,
+            newRelaxationMs = 2_000L,
+            newRepetitions = 40,
+            newSetsCount = 3,
+            newRestBetweenSetsMs = 10_000L,
+            scope = MandatoryRepetitionsSaveScope.PERMANENT_ALL_PERIODS,
+            planId = WorkoutPersistenceRepository.REAL_PLAN_STANDARD_3,
+            isDemo = false
+        )
+
+        val updated = repo.getOrCreateDailySlots(
+            localDate = "2026-11-07",
+            planId = WorkoutPersistenceRepository.REAL_PLAN_STANDARD_3,
+            isDemo = false
+        )
+        val morningFast = updated.first { it.slot.groupCode == PlanGroup.MORNING.code && it.slot.assignmentId.endsWith("_fast") }.slot
+        val noonFast = updated.first { it.slot.groupCode == PlanGroup.NOON.code && it.slot.assignmentId.endsWith("_fast") }.slot
+        val eveningFast = updated.first { it.slot.groupCode == PlanGroup.EVENING.code && it.slot.assignmentId.endsWith("_fast") }.slot
+
+        listOf(morningFast, noonFast, eveningFast).forEach { slot ->
+            assertEquals(3_000L, slot.contractionMs)
+            assertEquals(2_000L, slot.relaxationMs)
+            assertEquals(40, slot.repetitions)
+            assertEquals(3, slot.setsCount)
+            assertEquals(10_000L, slot.restBetweenSetsMs)
+            // 3 * (40 * 5000) + 2 * 10000 = 620_000L
+            assertEquals(620_000L, slot.totalActiveDurationMs)
+        }
+    }
 }
+
+

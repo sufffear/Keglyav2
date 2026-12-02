@@ -120,6 +120,9 @@ fun VelarisHomeScreen(
     onOpenWorkout: () -> Unit,
     onStartNextSlot: (DailySlotWithCompletion) -> Unit,
     onUpdateMandatorySlotRepetitions: (DailySlotEntity, Int, com.example.data.MandatoryRepetitionsSaveScope) -> Unit = { _, _, _ -> },
+    onUpdateMandatorySlotParameters: (DailySlotEntity, Long, Long, Int, Int, Long, com.example.data.MandatoryRepetitionsSaveScope) -> Unit = { slot, _, _, reps, _, _, scope ->
+        onUpdateMandatorySlotRepetitions(slot, reps, scope)
+    },
     onStartFreeTemplate: (FreeIntervalTemplateEntity) -> Unit,
     onOpenPlan: () -> Unit,
     onOpenProgress: () -> Unit = {},
@@ -202,15 +205,48 @@ fun VelarisHomeScreen(
                 item = editingHomeSlotItem,
                 isSessionLocked = snapshot.isActiveOrPaused,
                 onDismiss = { editingHomeSlotId = null },
-                onSave = { newReps, scope ->
-                    onUpdateMandatorySlotRepetitions(editingHomeSlotItem.slot, newReps, scope)
+                onSave = { newContractionMs, newRelaxationMs, newReps, newSets, newRestSetsMs, scope ->
+                    onUpdateMandatorySlotParameters(
+                        editingHomeSlotItem.slot,
+                        newContractionMs,
+                        newRelaxationMs,
+                        newReps,
+                        newSets,
+                        newRestSetsMs,
+                        scope
+                    )
                     editingHomeSlotId = null
                 },
-                onStartNow = {
+                onStartNow = { newContractionMs, newRelaxationMs, newReps, newSets, newRestSetsMs ->
                     val target = editingHomeSlotItem
+                    val hasChanges = newContractionMs != target.slot.contractionMs ||
+                        newRelaxationMs != target.slot.relaxationMs ||
+                        newReps != target.slot.repetitions ||
+                        newSets != target.slot.setsCount ||
+                        newRestSetsMs != target.slot.restBetweenSetsMs
+                    if (hasChanges) {
+                        onUpdateMandatorySlotParameters(
+                            target.slot,
+                            newContractionMs,
+                            newRelaxationMs,
+                            newReps,
+                            newSets,
+                            newRestSetsMs,
+                            com.example.data.MandatoryRepetitionsSaveScope.TODAY_THIS_PERIOD
+                        )
+                    }
+                    val updatedTarget = target.copy(
+                        slot = target.slot.copy(
+                            contractionMs = newContractionMs,
+                            relaxationMs = newRelaxationMs,
+                            repetitions = newReps,
+                            setsCount = newSets,
+                            restBetweenSetsMs = newRestSetsMs
+                        )
+                    )
                     editingHomeSlotId = null
-                    if (!target.isCompleted && !snapshot.isActiveOrPaused) {
-                        onStartNextSlot(target)
+                    if (!updatedTarget.isCompleted && !snapshot.isActiveOrPaused) {
+                        onStartNextSlot(updatedTarget)
                     }
                 }
             )
@@ -392,6 +428,14 @@ fun VelarisHomeScreen(
                                             accent = palette.primaryAccent,
                                             modifier = Modifier.weight(1.2f)
                                         )
+                                        if (snapshot.totalSets > 1) {
+                                            WorkoutMetricMiniTile(
+                                                label = "Подход",
+                                                value = "${snapshot.currentSet}/${snapshot.totalSets}",
+                                                accent = palette.primaryAccent,
+                                                modifier = Modifier.weight(0.8f)
+                                            )
+                                        }
                                         WorkoutMetricMiniTile(
                                             label = "Цикл",
                                             value = "${snapshot.currentRepetition}/${snapshot.totalRepetitions}",
@@ -523,7 +567,7 @@ fun VelarisHomeScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
-                                            val totalSec = ((nextAvailableSlot.slot.contractionMs + nextAvailableSlot.slot.relaxationMs) * nextAvailableSlot.slot.repetitions / 1000L).toInt()
+                                            val totalSec = (nextAvailableSlot.slot.totalActiveDurationMs / 1000L).toInt()
                                             Text(
                                                 text = "След.: ${formatSecondsMinSec(totalSec)}",
                                                 style = MaterialTheme.typography.labelMedium,
@@ -541,7 +585,7 @@ fun VelarisHomeScreen(
                                                 val slot = item.slot
                                                 val cSec = (slot.contractionMs / 1000L).toInt()
                                                 val rSec = (slot.relaxationMs / 1000L).toInt()
-                                                val slotTotalSec = (((slot.contractionMs + slot.relaxationMs) * slot.repetitions) / 1000L).toInt()
+                                                val slotTotalSec = (slot.totalActiveDurationMs / 1000L).toInt()
                                                 val isLockedUntilTriadDone = item.isCompleted
 
                                                 val rowBg = if (isLockedUntilTriadDone) {
@@ -608,11 +652,12 @@ fun VelarisHomeScreen(
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
+                                                            val setsPrefix = if (slot.setsCount > 1) "${slot.setsCount} подх. × " else ""
                                                             Text(
                                                                 text = if (isLockedUntilTriadDone && currentGroupRemainingCount > 0) {
                                                                     "Закрыто (осталось пройти: $currentGroupRemainingCount)"
                                                                 } else {
-                                                                    "${slot.repetitions} × (${cSec}с / ${rSec}с)"
+                                                                    "$setsPrefix${slot.repetitions} × (${cSec}с / ${rSec}с)"
                                                                 },
                                                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                                                 color = if (isLockedUntilTriadDone) palette.successAccent else palette.secondaryAccent,
@@ -2230,7 +2275,12 @@ fun VelarisPlanScreen(
     onStartSlot: (DailySlotWithCompletion) -> Unit,
     onSelectSlot: (DailySlotWithCompletion) -> Unit,
     onUpdateMandatorySlotRepetitions: (DailySlotEntity, Int, com.example.data.MandatoryRepetitionsSaveScope) -> Unit = { _, _, _ -> },
+    onUpdateMandatorySlotParameters: (DailySlotEntity, Long, Long, Int, Int, Long, com.example.data.MandatoryRepetitionsSaveScope) -> Unit = { slot, _, _, reps, _, _, scope ->
+        onUpdateMandatorySlotRepetitions(slot, reps, scope)
+    },
     onStartFreeTemplate: (FreeIntervalTemplateEntity) -> Unit,
+    onStartExtraPreset: (FreeIntervalTemplateEntity, Int, Long) -> Unit = { t, _, _ -> onStartFreeTemplate(t) },
+    onUpdateExtraPresetConfig: (com.example.data.ExtraPresetConfig) -> Unit = {},
     onSaveFreeTemplate: (FreeIntervalTemplateEntity) -> Unit,
     onStartCustomProgram: (com.example.domain.CustomWorkoutProgram) -> Unit = {},
     onSaveCustomProgram: (com.example.domain.CustomWorkoutProgram) -> Unit = {},
@@ -2321,16 +2371,49 @@ fun VelarisPlanScreen(
                 item = editingMandatorySlotItem,
                 isSessionLocked = snapshot.isActiveOrPaused,
                 onDismiss = { editingMandatorySlotId = null },
-                onSave = { newReps, scope ->
-                    onUpdateMandatorySlotRepetitions(editingMandatorySlotItem.slot, newReps, scope)
+                onSave = { newContractionMs, newRelaxationMs, newReps, newSets, newRestSetsMs, scope ->
+                    onUpdateMandatorySlotParameters(
+                        editingMandatorySlotItem.slot,
+                        newContractionMs,
+                        newRelaxationMs,
+                        newReps,
+                        newSets,
+                        newRestSetsMs,
+                        scope
+                    )
                     editingMandatorySlotId = null
                 },
-                onStartNow = {
+                onStartNow = { newContractionMs, newRelaxationMs, newReps, newSets, newRestSetsMs ->
                     val target = editingMandatorySlotItem
+                    val hasChanges = newContractionMs != target.slot.contractionMs ||
+                        newRelaxationMs != target.slot.relaxationMs ||
+                        newReps != target.slot.repetitions ||
+                        newSets != target.slot.setsCount ||
+                        newRestSetsMs != target.slot.restBetweenSetsMs
+                    if (hasChanges) {
+                        onUpdateMandatorySlotParameters(
+                            target.slot,
+                            newContractionMs,
+                            newRelaxationMs,
+                            newReps,
+                            newSets,
+                            newRestSetsMs,
+                            com.example.data.MandatoryRepetitionsSaveScope.TODAY_THIS_PERIOD
+                        )
+                    }
+                    val updatedTarget = target.copy(
+                        slot = target.slot.copy(
+                            contractionMs = newContractionMs,
+                            relaxationMs = newRelaxationMs,
+                            repetitions = newReps,
+                            setsCount = newSets,
+                            restBetweenSetsMs = newRestSetsMs
+                        )
+                    )
                     editingMandatorySlotId = null
-                    if (!target.isCompleted && !snapshot.isActiveOrPaused) {
-                        onSelectSlot(target)
-                        onStartSlot(target)
+                    if (!updatedTarget.isCompleted && !snapshot.isActiveOrPaused) {
+                        onSelectSlot(updatedTarget)
+                        onStartSlot(updatedTarget)
                     }
                 }
             )
@@ -2339,7 +2422,9 @@ fun VelarisPlanScreen(
         if (selectedMode == "scheduled") {
             val totalSlots = dailySlots.size
             val groupHoldSec = remember(activeGroupSlots) {
-                activeGroupSlots.sumOf { ((it.slot.contractionMs / 1000L) * it.slot.repetitions).toInt() }
+                activeGroupSlots.sumOf {
+                    ((it.slot.contractionMs / 1000L) * it.slot.repetitions * it.slot.setsCount.coerceIn(1, 20)).toInt()
+                }
             }
 
             Column(
@@ -2499,8 +2584,9 @@ fun VelarisPlanScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    val nextSetsPrefix = if (nextSlot.setsCount > 1) "${nextSlot.setsCount} подх. × " else ""
                                     Text(
-                                        text = "Следующее: ${nextSlot.titleRu} · ${nextSlot.repetitions} × (${nextCSec}с / ${nextRSec}с)",
+                                        text = "Следующее: ${nextSlot.titleRu} · $nextSetsPrefix${nextSlot.repetitions} × (${nextCSec}с / ${nextRSec}с)",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = palette.onPrimaryAccent.copy(alpha = 0.88f),
                                         fontWeight = FontWeight.SemiBold,
@@ -2614,14 +2700,22 @@ fun VelarisPlanScreen(
                 locked = snapshot.isActiveOrPaused,
                 completedExtraPresetIds = settings.completedExtraPresetIdsCycle,
                 customExtraPresetCycles = settings.customExtraPresetCycles,
+                customExtraPresetConfigs = settings.customExtraPresetConfigs,
                 onUpdateExtraPresetCycles = { slotIdx, newReps ->
-                    com.example.service.BenchSessionCoordinator.updateSettings { current ->
-                        current.copy(
-                            customExtraPresetCycles = current.customExtraPresetCycles + (slotIdx to newReps)
-                        )
-                    }
+                    val resolvedCfg = com.example.data.ExtraWorkoutPresets.resolveConfigFor(
+                        slotIndex = slotIdx,
+                        customCycles = settings.customExtraPresetCycles,
+                        customConfigs = settings.customExtraPresetConfigs
+                    ).copy(repetitions = newReps)
+                    onUpdateExtraPresetConfig(resolvedCfg)
                 },
-                onStart = onStartFreeTemplate
+                onUpdateExtraPresetConfig = { cfg ->
+                    onUpdateExtraPresetConfig(cfg)
+                },
+                onStart = onStartFreeTemplate,
+                onStartWithSets = { template, setsCount, restBetweenSetsMs ->
+                    onStartExtraPreset(template, setsCount, restBetweenSetsMs)
+                }
             )
 
             // 5. КНОПКА-ПЛАШКА «✨ Конструктор упражнений  ›»
@@ -2833,7 +2927,7 @@ private fun PeriodWorkoutCard(
     val slot = item.slot
     val cSec = (slot.contractionMs / 1000L).toInt()
     val rSec = (slot.relaxationMs / 1000L).toInt()
-    val totalSec = (((slot.contractionMs + slot.relaxationMs) * slot.repetitions) / 1000L).toInt()
+    val totalSec = (slot.totalActiveDurationMs / 1000L).toInt()
     val isLockedByTriad = item.isCompleted
 
     val iconSymbol = when {
@@ -2904,7 +2998,8 @@ private fun PeriodWorkoutCard(
                 )
             }
 
-            // Центральная колонка: Название + Формула `100 × (1с / 1с)`
+            // Центральная колонка: Название + Формула `[N подх. × ]100 × (1с / 1с)`
+            val setsPrefix = if (slot.setsCount > 1) "${slot.setsCount} подх. × " else ""
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -2919,9 +3014,9 @@ private fun PeriodWorkoutCard(
                 )
                 Text(
                     text = if (isLockedByTriad && remainingInGroup > 0) {
-                        "${slot.repetitions} × (${cSec}с / ${rSec}с) · Закрыто"
+                        "$setsPrefix${slot.repetitions} × (${cSec}с / ${rSec}с) · Закрыто"
                     } else {
-                        "${slot.repetitions} × (${cSec}с / ${rSec}с)"
+                        "$setsPrefix${slot.repetitions} × (${cSec}с / ${rSec}с)"
                     },
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
@@ -2992,43 +3087,98 @@ private fun PeriodWorkoutCard(
 
 /**
  * Диалог настроек обязательного упражнения (открывается при нажатии на название/карточку упражнения):
- * - Показывает параметры упражнения (сжатие, отдых, текущее время и количество повторов);
- * - Позволяет изменить количество повторов кнопками `-10`, `-5`, `-1`, `+1`, `+5`, `+10` или вводом числа;
- * - При нажатии «Сохранить» открывает шаг подтверждения с выбором, как именно сохранить повторы:
+ * - Позволяет изменить ВСЕ параметры упражнения:
+ *   1) Количество подходов (1–20);
+ *   2) Отдых между подходами в секундах (0–180 с);
+ *   3) Количество повторов (сжиманий) в подходе (1–500);
+ *   4) Время сжатия / удержания в секундах (1–120 с);
+ *   5) Время отдыха / расслабления в секундах (1–120 с);
+ * - При нажатии «Сохранить…» открывает шаг подтверждения с выбором области сохранения:
  *   1) Только на этот период сегодня («Утро», «Обед» или «Вечер»);
  *   2) На сегодня для всех периодов (Утро, Обед и Вечер);
  *   3) Постоянно для этого периода (на сегодня и следующие дни);
  *   4) Постоянно для всех периодов дня (Утро, Обед и Вечер).
  */
 @Composable
-private fun MandatoryExerciseSettingsDialog(
+internal fun MandatoryExerciseSettingsDialog(
     item: DailySlotWithCompletion,
     isSessionLocked: Boolean,
     onDismiss: () -> Unit,
-    onSave: (newRepetitions: Int, scope: com.example.data.MandatoryRepetitionsSaveScope) -> Unit,
-    onStartNow: () -> Unit
+    onSave: (
+        newContractionMs: Long,
+        newRelaxationMs: Long,
+        newRepetitions: Int,
+        newSetsCount: Int,
+        newRestBetweenSetsMs: Long,
+        scope: com.example.data.MandatoryRepetitionsSaveScope
+    ) -> Unit,
+    onStartNow: (
+        newContractionMs: Long,
+        newRelaxationMs: Long,
+        newRepetitions: Int,
+        newSetsCount: Int,
+        newRestBetweenSetsMs: Long
+    ) -> Unit
 ) {
     val palette = LocalVelarisPalette.current
     val slot = item.slot
     val group = PlanGroup.fromCode(slot.groupCode)
-    val cSec = (slot.contractionMs / 1000L).toInt()
-    val rSec = (slot.relaxationMs / 1000L).toInt()
+    val initialCSec = (slot.contractionMs / 1000L).toInt().coerceIn(1, 120)
+    val initialRSec = (slot.relaxationMs / 1000L).toInt().coerceIn(1, 120)
+    val initialSets = slot.setsCount.coerceIn(1, 20)
+    val initialRestSetsSec = (slot.restBetweenSetsMs / 1000L).toInt().coerceIn(0, 180)
 
+    var setsText by rememberSaveable(slot.id, initialSets) {
+        mutableStateOf(initialSets.toString())
+    }
+    var restSetsText by rememberSaveable(slot.id, initialRestSetsSec) {
+        mutableStateOf(initialRestSetsSec.toString())
+    }
     var repsText by rememberSaveable(slot.id, slot.repetitions) {
         mutableStateOf(slot.repetitions.toString())
     }
+    var contractionText by rememberSaveable(slot.id, initialCSec) {
+        mutableStateOf(initialCSec.toString())
+    }
+    var relaxationText by rememberSaveable(slot.id, initialRSec) {
+        mutableStateOf(initialRSec.toString())
+    }
+
+    val parsedSets = setsText.toIntOrNull()?.coerceIn(1, 20) ?: initialSets
+    val parsedRestSetsSec = restSetsText.toIntOrNull()?.coerceIn(0, 180) ?: initialRestSetsSec
     val parsedReps = repsText.toIntOrNull()?.coerceIn(1, 500) ?: slot.repetitions
-    val totalDurationSec = (cSec + rSec) * parsedReps
-    val totalHoldSec = cSec * parsedReps
+    val parsedCSec = contractionText.toIntOrNull()?.coerceIn(1, 120) ?: initialCSec
+    val parsedRSec = relaxationText.toIntOrNull()?.coerceIn(1, 120) ?: initialRSec
+
+    val singleSetSec = (parsedCSec + parsedRSec) * parsedReps
+    val interSetRestTotalSec = (parsedSets - 1).coerceAtLeast(0) * parsedRestSetsSec
+    val totalDurationSec = singleSetSec * parsedSets + interSetRestTotalSec
+    val totalHoldSec = parsedCSec * parsedReps * parsedSets
+    val formulaText = if (parsedSets > 1) {
+        "$parsedSets подх. × $parsedReps × (${parsedCSec}с / ${parsedRSec}с)"
+    } else {
+        "$parsedReps × (${parsedCSec}с / ${parsedRSec}с)"
+    }
 
     var showSaveScopeStep by rememberSaveable(slot.id) { mutableStateOf(false) }
     var selectedScope by rememberSaveable(slot.id) {
         mutableStateOf(com.example.data.MandatoryRepetitionsSaveScope.TODAY_ALL_PERIODS)
     }
 
+    fun adjustSets(delta: Int) {
+        setsText = (parsedSets + delta).coerceIn(1, 20).toString()
+    }
+    fun adjustRestSets(delta: Int) {
+        restSetsText = (parsedRestSetsSec + delta).coerceIn(0, 180).toString()
+    }
     fun adjustReps(delta: Int) {
-        val next = (parsedReps + delta).coerceIn(1, 500)
-        repsText = next.toString()
+        repsText = (parsedReps + delta).coerceIn(1, 500).toString()
+    }
+    fun adjustContraction(delta: Int) {
+        contractionText = (parsedCSec + delta).coerceIn(1, 120).toString()
+    }
+    fun adjustRelaxation(delta: Int) {
+        relaxationText = (parsedRSec + delta).coerceIn(1, 120).toString()
     }
 
     androidx.activity.compose.BackHandler {
@@ -3071,7 +3221,7 @@ private fun MandatoryExerciseSettingsDialog(
             if (!showSaveScopeStep) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Сводка параметров упражнения
                     Surface(
@@ -3096,7 +3246,7 @@ private fun MandatoryExerciseSettingsDialog(
                                     color = palette.textSecondary
                                 )
                                 Text(
-                                    text = "$parsedReps × (${cSec}с / ${rSec}с)",
+                                    text = formulaText,
                                     style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                                     color = palette.primaryAccent,
                                     fontWeight = FontWeight.ExtraBold
@@ -3107,14 +3257,20 @@ private fun MandatoryExerciseSettingsDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 WorkoutMetricMiniTile(
+                                    label = "Подходы",
+                                    value = "$parsedSets",
+                                    accent = palette.primaryAccent,
+                                    modifier = Modifier.weight(0.8f)
+                                )
+                                WorkoutMetricMiniTile(
                                     label = "Сжатие",
-                                    value = "${cSec} с",
+                                    value = "${parsedCSec} с",
                                     accent = palette.primaryAccent,
                                     modifier = Modifier.weight(1f)
                                 )
                                 WorkoutMetricMiniTile(
                                     label = "Отдых",
-                                    value = "${rSec} с",
+                                    value = "${parsedRSec} с",
                                     accent = palette.secondaryAccent,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -3126,76 +3282,86 @@ private fun MandatoryExerciseSettingsDialog(
                                 )
                             }
                             Text(
-                                text = "Суммарное время сжатия за подход: $totalHoldSec сек.",
+                                text = "Суммарное время сжатия: $totalHoldSec сек." +
+                                    if (parsedSets > 1) " (отдых между подходами: ${parsedRestSetsSec} с)" else "",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = palette.textSecondary
                             )
                         }
                     }
 
-                    // Настройка количества повторений
-                    Text(
-                        text = "Количество повторов (сжиманий):",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.Bold
+                    // 1. Количество подходов (1–20)
+                    ExerciseParameterStepperSection(
+                        titleRu = "Количество подходов:",
+                        inputLabelRu = "Подходов (1–20)",
+                        valueText = setsText,
+                        onValueChange = { raw -> setsText = raw.filter { it.isDigit() }.take(2) },
+                        deltas = listOf(-5, -1, 1, 5),
+                        onAdjust = ::adjustSets,
+                        inputTestTag = "input_mandatory_sets",
+                        buttonTagPrefix = "btn_adjust_sets"
                     )
 
-                    OutlinedTextField(
-                        value = repsText,
-                        onValueChange = { raw ->
-                            val digits = raw.filter { it.isDigit() }.take(3)
-                            repsText = digits
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        label = { Text("Повторов (1–500)") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("input_mandatory_repetitions")
-                    )
-
-                    // Быстрые кнопки изменения повторов (-10, -5, -1, +1, +5, +10)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(-10, -5, -1, 1, 5, 10).forEach { delta ->
-                            val label = if (delta > 0) "+$delta" else "$delta"
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = palette.surface,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 38.dp)
-                                    .border(
-                                        1.dp,
-                                        if (delta > 0) palette.primaryAccent.copy(alpha = 0.45f) else palette.outline.copy(alpha = 0.35f),
-                                        RoundedCornerShape(10.dp)
-                                    )
-                                    .clickable { adjustReps(delta) }
-                                    .testTag("btn_adjust_reps_$label")
-                            ) {
-                                Box(
-                                    modifier = Modifier.heightIn(min = 38.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                        color = if (delta > 0) palette.primaryAccent else palette.textPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
+                    // 2. Отдых между подходами (показывается, когда подходов > 1 или редактируется)
+                    if (parsedSets > 1) {
+                        ExerciseParameterStepperSection(
+                            titleRu = "Отдых между подходами (сек):",
+                            inputLabelRu = "Отдых между подходами (0–180 с)",
+                            valueText = restSetsText,
+                            onValueChange = { raw -> restSetsText = raw.filter { it.isDigit() }.take(3) },
+                            deltas = listOf(-10, -5, 5, 10),
+                            onAdjust = ::adjustRestSets,
+                            inputTestTag = "input_mandatory_rest_between_sets",
+                            buttonTagPrefix = "btn_adjust_rest_sets"
+                        )
                     }
+
+                    // 3. Количество повторов (сжиманий) в подходе (1–500)
+                    ExerciseParameterStepperSection(
+                        titleRu = "Количество повторов (сжиманий) в подходе:",
+                        inputLabelRu = "Повторов (1–500)",
+                        valueText = repsText,
+                        onValueChange = { raw -> repsText = raw.filter { it.isDigit() }.take(3) },
+                        deltas = listOf(-10, -5, -1, 1, 5, 10),
+                        onAdjust = ::adjustReps,
+                        inputTestTag = "input_mandatory_repetitions",
+                        buttonTagPrefix = "btn_adjust_reps"
+                    )
+
+                    // 4. Время сжатия и время отдыха (1–120 сек)
+                    ExerciseParameterStepperSection(
+                        titleRu = "Время сжатия / удержания (сек):",
+                        inputLabelRu = "Сжатие (1–120 с)",
+                        valueText = contractionText,
+                        onValueChange = { raw -> contractionText = raw.filter { it.isDigit() }.take(3) },
+                        deltas = listOf(-5, -1, 1, 5),
+                        onAdjust = ::adjustContraction,
+                        inputTestTag = "input_mandatory_contraction",
+                        buttonTagPrefix = "btn_adjust_contraction"
+                    )
+
+                    ExerciseParameterStepperSection(
+                        titleRu = "Время отдыха / расслабления (сек):",
+                        inputLabelRu = "Отдых (1–120 с)",
+                        valueText = relaxationText,
+                        onValueChange = { raw -> relaxationText = raw.filter { it.isDigit() }.take(3) },
+                        deltas = listOf(-5, -1, 1, 5),
+                        onAdjust = ::adjustRelaxation,
+                        inputTestTag = "input_mandatory_relaxation",
+                        buttonTagPrefix = "btn_adjust_relaxation"
+                    )
 
                     if (!item.isCompleted && !isSessionLocked) {
                         OutlinedButton(
-                            onClick = onStartNow,
+                            onClick = {
+                                onStartNow(
+                                    parsedCSec * 1000L,
+                                    parsedRSec * 1000L,
+                                    parsedReps,
+                                    parsedSets,
+                                    parsedRestSetsSec * 1000L
+                                )
+                            },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3225,7 +3391,7 @@ private fun MandatoryExerciseSettingsDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Новое значение: $parsedReps повт. (${formatSecondsMinSec(totalDurationSec)}). Выберите, куда применить настройку для «${slot.titleRu}»:",
+                        text = "Новые параметры: $formulaText (${formatSecondsMinSec(totalDurationSec)}). Выберите, куда применить настройку для «${slot.titleRu}»:",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary
                     )
@@ -3312,7 +3478,16 @@ private fun MandatoryExerciseSettingsDialog(
                     }
                 } else {
                     Button(
-                        onClick = { onSave(parsedReps, selectedScope) },
+                        onClick = {
+                            onSave(
+                                parsedCSec * 1000L,
+                                parsedRSec * 1000L,
+                                parsedReps,
+                                parsedSets,
+                                parsedRestSetsSec * 1000L,
+                                selectedScope
+                            )
+                        },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.successAccent,
@@ -3328,10 +3503,81 @@ private fun MandatoryExerciseSettingsDialog(
     }
 }
 
+@Composable
+private fun ExerciseParameterStepperSection(
+    titleRu: String,
+    inputLabelRu: String,
+    valueText: String,
+    onValueChange: (String) -> Unit,
+    deltas: List<Int>,
+    onAdjust: (Int) -> Unit,
+    inputTestTag: String,
+    buttonTagPrefix: String
+) {
+    val palette = LocalVelarisPalette.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = titleRu,
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.textPrimary,
+            fontWeight = FontWeight.Bold
+        )
+        OutlinedTextField(
+            value = valueText,
+            onValueChange = onValueChange,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            label = { Text(inputLabelRu) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(inputTestTag)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            deltas.forEach { delta ->
+                val label = if (delta > 0) "+$delta" else "$delta"
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.surface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .border(
+                            1.dp,
+                            if (delta > 0) palette.primaryAccent.copy(alpha = 0.45f) else palette.outline.copy(alpha = 0.35f),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onAdjust(delta) }
+                        .testTag("${buttonTagPrefix}_$label")
+                ) {
+                    Box(
+                        modifier = Modifier.heightIn(min = 38.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = if (delta > 0) palette.primaryAccent else palette.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Три дополнительных упражнения («Быстрые сокращения», «Силовые сокращения», «Длительные удержания»)
  * в том же компактном горизонтальном дизайне карточек, что и основные упражнения:
- * - При нажатии на саму карточку / название открывается окно настроек упражнения с изменением количества повторов и кнопкой запуска;
+ * - При нажатии на саму карточку / название открывается окно настроек упражнения со всеми параметрами (подходы, отдых между подходами, повторы, сжатие, отдых) и кнопкой запуска;
  * - При нажатии на квадратную кнопку `▶` справа упражнение запускается сразу без открытия настроек.
  * Если пользователь прошёл быструю тренировку (1с/1с), она закрывается до тех пор, пока не будут пройдены остальные две.
  */
@@ -3340,17 +3586,26 @@ internal fun ExtraWorkoutsSection(
     locked: Boolean,
     completedExtraPresetIds: Set<Int> = emptySet(),
     customExtraPresetCycles: Map<Int, Int> = emptyMap(),
+    customExtraPresetConfigs: Map<Int, com.example.data.ExtraPresetConfig> = emptyMap(),
     onUpdateExtraPresetCycles: (slotIndex: Int, newRepetitions: Int) -> Unit = { _, _ -> },
+    onUpdateExtraPresetConfig: (com.example.data.ExtraPresetConfig) -> Unit = {},
+    onStartWithSets: ((FreeIntervalTemplateEntity, Int, Long) -> Unit)? = null,
     onStart: (FreeIntervalTemplateEntity) -> Unit
 ) {
     val palette = LocalVelarisPalette.current
     var localCustomCycles by remember(customExtraPresetCycles) {
         mutableStateOf(customExtraPresetCycles)
     }
+    var localCustomConfigs by remember(customExtraPresetConfigs) {
+        mutableStateOf(customExtraPresetConfigs)
+    }
     var editingExtraSlotIndex by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    val resolvedTemplates = remember(localCustomCycles) {
-        com.example.data.ExtraWorkoutPresets.resolveAll(localCustomCycles)
+    val resolvedTemplates = remember(localCustomCycles, localCustomConfigs) {
+        com.example.data.ExtraWorkoutPresets.resolveAllWithConfigs(
+            customCycles = localCustomCycles,
+            customConfigs = localCustomConfigs
+        )
     }
     val editingTemplate = remember(editingExtraSlotIndex, resolvedTemplates) {
         editingExtraSlotIndex?.let { slotIdx ->
@@ -3361,27 +3616,68 @@ internal fun ExtraWorkoutsSection(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (editingTemplate != null) {
             val isCompletedInTriad = editingTemplate.slotIndex in completedExtraPresetIds
+            val currentCfg = remember(editingTemplate.slotIndex, localCustomCycles, localCustomConfigs) {
+                com.example.data.ExtraWorkoutPresets.resolveConfigFor(
+                    slotIndex = editingTemplate.slotIndex,
+                    customCycles = localCustomCycles,
+                    customConfigs = localCustomConfigs
+                )
+            }
             ExtraExerciseSettingsDialog(
                 template = editingTemplate,
+                initialConfig = currentCfg,
                 isCompletedInTriad = isCompletedInTriad,
                 isSessionLocked = locked,
                 onDismiss = { editingExtraSlotIndex = null },
-                onSave = { newReps ->
-                    localCustomCycles = localCustomCycles + (editingTemplate.slotIndex to newReps)
-                    onUpdateExtraPresetCycles(editingTemplate.slotIndex, newReps)
+                onSave = { updatedCfg ->
+                    localCustomCycles = localCustomCycles + (updatedCfg.slotIndex to updatedCfg.repetitions)
+                    localCustomConfigs = localCustomConfigs + (updatedCfg.slotIndex to updatedCfg)
+                    onUpdateExtraPresetCycles(updatedCfg.slotIndex, updatedCfg.repetitions)
+                    onUpdateExtraPresetConfig(updatedCfg)
                     editingExtraSlotIndex = null
                 },
-                onStartNow = { chosenReps ->
-                    val updated = com.example.data.ExtraWorkoutPresets.withRepetitions(editingTemplate, chosenReps)
-                    localCustomCycles = localCustomCycles + (editingTemplate.slotIndex to updated.calculatedCycles)
-                    onUpdateExtraPresetCycles(editingTemplate.slotIndex, updated.calculatedCycles)
+                onStartNow = { updatedCfg ->
+                    val updatedTemplate = com.example.data.ExtraWorkoutPresets.withConfig(
+                        template = editingTemplate,
+                        contractionSec = updatedCfg.contractionSec,
+                        relaxationSec = updatedCfg.relaxationSec,
+                        repetitions = updatedCfg.repetitions
+                    )
+                    val normalizedCfg = updatedCfg.copy(
+                        contractionSec = updatedTemplate.contractionSec,
+                        relaxationSec = updatedTemplate.relaxationSec,
+                        repetitions = updatedTemplate.calculatedCycles
+                    )
+                    localCustomCycles = localCustomCycles + (normalizedCfg.slotIndex to normalizedCfg.repetitions)
+                    localCustomConfigs = localCustomConfigs + (normalizedCfg.slotIndex to normalizedCfg)
+                    onUpdateExtraPresetCycles(normalizedCfg.slotIndex, normalizedCfg.repetitions)
+                    onUpdateExtraPresetConfig(normalizedCfg)
                     editingExtraSlotIndex = null
-                    onStart(updated)
+                    if (onStartWithSets != null) {
+                        onStartWithSets(
+                            updatedTemplate,
+                            normalizedCfg.setsCount,
+                            normalizedCfg.restBetweenSetsSec * 1000L
+                        )
+                    } else {
+                        onStart(updatedTemplate)
+                    }
                 }
             )
         }
 
         resolvedTemplates.forEach { template ->
+            val cfg = com.example.data.ExtraWorkoutPresets.resolveConfigFor(
+                slotIndex = template.slotIndex,
+                customCycles = localCustomCycles,
+                customConfigs = localCustomConfigs
+            )
+            val setsCount = cfg.setsCount.coerceIn(1, 20)
+            val restBetweenSetsSec = cfg.restBetweenSetsSec.coerceIn(0, 180)
+            val totalDurationWithSetsSec = template.actualDurationSec * setsCount +
+                (setsCount - 1).coerceAtLeast(0) * restBetweenSetsSec
+            val setsPrefix = if (setsCount > 1) "$setsCount подх. × " else ""
+
             val isCompletedInTriad = template.slotIndex in completedExtraPresetIds
             val iconSymbol = when {
                 isCompletedInTriad -> "✓"
@@ -3444,7 +3740,7 @@ internal fun ExtraWorkoutsSection(
                         )
                     }
 
-                    // Центральная колонка: Название + Формула `90 × (1с / 1с)`
+                    // Центральная колонка: Название + Формула `[N подх. × ]90 × (1с / 1с)`
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -3459,9 +3755,9 @@ internal fun ExtraWorkoutsSection(
                         )
                         Text(
                             text = if (isCompletedInTriad) {
-                                "${template.calculatedCycles} × (${template.contractionSec}с / ${template.relaxationSec}с) · Закрыто"
+                                "$setsPrefix${template.calculatedCycles} × (${template.contractionSec}с / ${template.relaxationSec}с) · Закрыто"
                             } else {
-                                "${template.calculatedCycles} × (${template.contractionSec}с / ${template.relaxationSec}с)"
+                                "$setsPrefix${template.calculatedCycles} × (${template.contractionSec}с / ${template.relaxationSec}с)"
                             },
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold,
@@ -3478,7 +3774,7 @@ internal fun ExtraWorkoutsSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "⏱ ${formatSecondsMinSec(template.actualDurationSec)}",
+                            text = "⏱ ${formatSecondsMinSec(totalDurationWithSetsSec)}",
                             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.Bold,
                             color = palette.textPrimary,
@@ -3506,7 +3802,13 @@ internal fun ExtraWorkoutsSection(
                                     },
                                     RoundedCornerShape(12.dp)
                                 )
-                                .clickable(enabled = !locked && !isCompletedInTriad) { onStart(template) }
+                                .clickable(enabled = !locked && !isCompletedInTriad) {
+                                    if (onStartWithSets != null) {
+                                        onStartWithSets(template, setsCount, restBetweenSetsSec * 1000L)
+                                    } else {
+                                        onStart(template)
+                                    }
+                                }
                                 .testTag("btn_start_extra_${template.slotIndex}"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -3535,36 +3837,95 @@ internal fun ExtraWorkoutsSection(
 
 /**
  * Окно настроек дополнительного упражнения (открывается при нажатии на название/карточку дополнительного упражнения):
- * - Показывает параметры упражнения (сжатие, отдых, текущее время и количество повторов);
- * - Позволяет изменить количество повторов кнопками `-10`, `-5`, `-1`, `+1`, `+5`, `+10` или вводом числа;
+ * - Позволяет изменить ВСЕ параметры упражнения:
+ *   1) Количество подходов (1–20);
+ *   2) Отдых между подходами в секундах (0–180 с);
+ *   3) Количество повторов (сжиманий) в подходе (1–maxReps);
+ *   4) Время сжатия / удержания в секундах (1–120 с);
+ *   5) Время отдыха / расслабления в секундах (1–120 с);
  * - Позволяет сохранить настройки или сразу запустить упражнение кнопкой «Запустить упражнение сейчас».
  */
 @Composable
 private fun ExtraExerciseSettingsDialog(
     template: FreeIntervalTemplateEntity,
+    initialConfig: com.example.data.ExtraPresetConfig,
     isCompletedInTriad: Boolean,
     isSessionLocked: Boolean,
     onDismiss: () -> Unit,
-    onSave: (newRepetitions: Int) -> Unit,
-    onStartNow: (repetitions: Int) -> Unit
+    onSave: (com.example.data.ExtraPresetConfig) -> Unit,
+    onStartNow: (com.example.data.ExtraPresetConfig) -> Unit
 ) {
     androidx.activity.compose.BackHandler(onBack = onDismiss)
     val palette = LocalVelarisPalette.current
-    val cSec = template.contractionSec
-    val rSec = template.relaxationSec
-    val maxReps = com.example.data.ExtraWorkoutPresets.maxCyclesFor(template)
 
-    var repsText by rememberSaveable(template.slotIndex, template.calculatedCycles) {
-        mutableStateOf(template.calculatedCycles.toString())
+    var setsText by rememberSaveable(template.slotIndex, initialConfig.setsCount) {
+        mutableStateOf(initialConfig.setsCount.toString())
     }
-    val parsedReps = repsText.toIntOrNull()?.coerceIn(1, maxReps) ?: template.calculatedCycles
-    val totalDurationSec = (cSec + rSec) * parsedReps
-    val totalHoldSec = cSec * parsedReps
+    var restSetsText by rememberSaveable(template.slotIndex, initialConfig.restBetweenSetsSec) {
+        mutableStateOf(initialConfig.restBetweenSetsSec.toString())
+    }
+    var contractionText by rememberSaveable(template.slotIndex, initialConfig.contractionSec) {
+        mutableStateOf(initialConfig.contractionSec.toString())
+    }
+    var relaxationText by rememberSaveable(template.slotIndex, initialConfig.relaxationSec) {
+        mutableStateOf(initialConfig.relaxationSec.toString())
+    }
 
+    val parsedSets = setsText.toIntOrNull()?.coerceIn(1, 20) ?: initialConfig.setsCount.coerceIn(1, 20)
+    val parsedRestSetsSec = restSetsText.toIntOrNull()?.coerceIn(0, 180) ?: initialConfig.restBetweenSetsSec.coerceIn(0, 180)
+    val parsedCSec = contractionText.toIntOrNull()?.coerceIn(1, 120) ?: initialConfig.contractionSec.coerceIn(1, 120)
+    val parsedRSec = relaxationText.toIntOrNull()?.coerceIn(1, 120) ?: initialConfig.relaxationSec.coerceIn(1, 120)
+    val maxReps = com.example.data.ExtraWorkoutPresets.maxCyclesFor(parsedCSec, parsedRSec)
+
+    var repsText by rememberSaveable(template.slotIndex, initialConfig.repetitions) {
+        mutableStateOf(initialConfig.repetitions.toString())
+    }
+    val parsedReps = repsText.toIntOrNull()?.coerceIn(1, maxReps) ?: initialConfig.repetitions.coerceIn(1, maxReps)
+
+    val singleSetSec = (parsedCSec + parsedRSec) * parsedReps
+    val interSetRestTotalSec = (parsedSets - 1).coerceAtLeast(0) * parsedRestSetsSec
+    val totalDurationSec = singleSetSec * parsedSets + interSetRestTotalSec
+    val totalHoldSec = parsedCSec * parsedReps * parsedSets
+    val formulaText = if (parsedSets > 1) {
+        "$parsedSets подх. × $parsedReps × (${parsedCSec}с / ${parsedRSec}с)"
+    } else {
+        "$parsedReps × (${parsedCSec}с / ${parsedRSec}с)"
+    }
+
+    fun adjustSets(delta: Int) {
+        setsText = (parsedSets + delta).coerceIn(1, 20).toString()
+    }
+    fun adjustRestSets(delta: Int) {
+        restSetsText = (parsedRestSetsSec + delta).coerceIn(0, 180).toString()
+    }
     fun adjustReps(delta: Int) {
-        val next = (parsedReps + delta).coerceIn(1, maxReps)
-        repsText = next.toString()
+        repsText = (parsedReps + delta).coerceIn(1, maxReps).toString()
     }
+    fun adjustContraction(delta: Int) {
+        val nextC = (parsedCSec + delta).coerceIn(1, 120)
+        contractionText = nextC.toString()
+        val nextMax = com.example.data.ExtraWorkoutPresets.maxCyclesFor(nextC, parsedRSec)
+        if (parsedReps > nextMax) {
+            repsText = nextMax.toString()
+        }
+    }
+    fun adjustRelaxation(delta: Int) {
+        val nextR = (parsedRSec + delta).coerceIn(1, 120)
+        relaxationText = nextR.toString()
+        val nextMax = com.example.data.ExtraWorkoutPresets.maxCyclesFor(parsedCSec, nextR)
+        if (parsedReps > nextMax) {
+            repsText = nextMax.toString()
+        }
+    }
+
+    fun buildCurrentConfig() = com.example.data.ExtraPresetConfig(
+        slotIndex = template.slotIndex,
+        contractionSec = parsedCSec,
+        relaxationSec = parsedRSec,
+        repetitions = parsedReps,
+        setsCount = parsedSets,
+        restBetweenSetsSec = parsedRestSetsSec
+    )
 
     Card(
         modifier = Modifier
@@ -3579,7 +3940,7 @@ private fun ExtraExerciseSettingsDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -3589,7 +3950,7 @@ private fun ExtraExerciseSettingsDialog(
                     fontWeight = FontWeight.ExtraBold
                 )
                 Text(
-                    text = "Дополнительное упражнение · ${cSec}с сжатие / ${rSec}с отдых",
+                    text = "Дополнительное упражнение · ${parsedCSec}с сжатие / ${parsedRSec}с отдых",
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.secondaryAccent,
                     fontWeight = FontWeight.SemiBold
@@ -3618,7 +3979,7 @@ private fun ExtraExerciseSettingsDialog(
                             color = palette.textSecondary
                         )
                         Text(
-                            text = "$parsedReps × (${cSec}с / ${rSec}с)",
+                            text = formulaText,
                             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                             color = palette.primaryAccent,
                             fontWeight = FontWeight.ExtraBold
@@ -3629,14 +3990,20 @@ private fun ExtraExerciseSettingsDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         WorkoutMetricMiniTile(
+                            label = "Подходы",
+                            value = "$parsedSets",
+                            accent = palette.primaryAccent,
+                            modifier = Modifier.weight(0.8f)
+                        )
+                        WorkoutMetricMiniTile(
                             label = "Сжатие",
-                            value = "${cSec} с",
+                            value = "${parsedCSec} с",
                             accent = palette.primaryAccent,
                             modifier = Modifier.weight(1f)
                         )
                         WorkoutMetricMiniTile(
                             label = "Отдых",
-                            value = "${rSec} с",
+                            value = "${parsedRSec} с",
                             accent = palette.secondaryAccent,
                             modifier = Modifier.weight(1f)
                         )
@@ -3648,74 +4015,78 @@ private fun ExtraExerciseSettingsDialog(
                         )
                     }
                     Text(
-                        text = "Суммарное время сжатия за подход: $totalHoldSec сек.",
+                        text = "Суммарное время сжатия: $totalHoldSec сек." +
+                            if (parsedSets > 1) " (отдых между подходами: ${parsedRestSetsSec} с)" else "",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = palette.textSecondary
                     )
                 }
             }
 
-            Text(
-                text = "Количество повторов (сжиманий):",
-                style = MaterialTheme.typography.labelLarge,
-                color = palette.textPrimary,
-                fontWeight = FontWeight.Bold
+            // 1. Количество подходов (1–20)
+            ExerciseParameterStepperSection(
+                titleRu = "Количество подходов:",
+                inputLabelRu = "Подходов (1–20)",
+                valueText = setsText,
+                onValueChange = { raw -> setsText = raw.filter { it.isDigit() }.take(2) },
+                deltas = listOf(-5, -1, 1, 5),
+                onAdjust = ::adjustSets,
+                inputTestTag = "input_extra_sets",
+                buttonTagPrefix = "btn_extra_adjust_sets"
             )
 
-            OutlinedTextField(
-                value = repsText,
-                onValueChange = { raw ->
-                    val digits = raw.filter { it.isDigit() }.take(3)
-                    repsText = digits
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                label = { Text("Повторов (1–$maxReps)") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("input_extra_repetitions")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf(-10, -5, -1, 1, 5, 10).forEach { delta ->
-                    val label = if (delta > 0) "+$delta" else "$delta"
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = palette.surface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 38.dp)
-                            .border(
-                                1.dp,
-                                if (delta > 0) palette.primaryAccent.copy(alpha = 0.45f) else palette.outline.copy(alpha = 0.35f),
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable { adjustReps(delta) }
-                            .testTag("btn_extra_adjust_reps_$label")
-                    ) {
-                        Box(
-                            modifier = Modifier.heightIn(min = 38.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = if (delta > 0) palette.primaryAccent else palette.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
+            // 2. Отдых между подходами
+            if (parsedSets > 1) {
+                ExerciseParameterStepperSection(
+                    titleRu = "Отдых между подходами (сек):",
+                    inputLabelRu = "Отдых между подходами (0–180 с)",
+                    valueText = restSetsText,
+                    onValueChange = { raw -> restSetsText = raw.filter { it.isDigit() }.take(3) },
+                    deltas = listOf(-10, -5, 5, 10),
+                    onAdjust = ::adjustRestSets,
+                    inputTestTag = "input_extra_rest_between_sets",
+                    buttonTagPrefix = "btn_extra_adjust_rest_sets"
+                )
             }
+
+            // 3. Количество повторов в подходе
+            ExerciseParameterStepperSection(
+                titleRu = "Количество повторов (сжиманий) в подходе:",
+                inputLabelRu = "Повторов (1–$maxReps)",
+                valueText = repsText,
+                onValueChange = { raw -> repsText = raw.filter { it.isDigit() }.take(3) },
+                deltas = listOf(-10, -5, -1, 1, 5, 10),
+                onAdjust = ::adjustReps,
+                inputTestTag = "input_extra_repetitions",
+                buttonTagPrefix = "btn_extra_adjust_reps"
+            )
+
+            // 4. Время сжатия и время отдыха
+            ExerciseParameterStepperSection(
+                titleRu = "Время сжатия / удержания (сек):",
+                inputLabelRu = "Сжатие (1–120 с)",
+                valueText = contractionText,
+                onValueChange = { raw -> contractionText = raw.filter { it.isDigit() }.take(3) },
+                deltas = listOf(-5, -1, 1, 5),
+                onAdjust = ::adjustContraction,
+                inputTestTag = "input_extra_contraction",
+                buttonTagPrefix = "btn_extra_adjust_contraction"
+            )
+
+            ExerciseParameterStepperSection(
+                titleRu = "Время отдыха / расслабления (сек):",
+                inputLabelRu = "Отдых (1–120 с)",
+                valueText = relaxationText,
+                onValueChange = { raw -> relaxationText = raw.filter { it.isDigit() }.take(3) },
+                deltas = listOf(-5, -1, 1, 5),
+                onAdjust = ::adjustRelaxation,
+                inputTestTag = "input_extra_relaxation",
+                buttonTagPrefix = "btn_extra_adjust_relaxation"
+            )
 
             if (!isCompletedInTriad && !isSessionLocked) {
                 OutlinedButton(
-                    onClick = { onStartNow(parsedReps) },
+                    onClick = { onStartNow(buildCurrentConfig()) },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3751,7 +4122,7 @@ private fun ExtraExerciseSettingsDialog(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
-                    onClick = { onSave(parsedReps) },
+                    onClick = { onSave(buildCurrentConfig()) },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.primaryAccent,

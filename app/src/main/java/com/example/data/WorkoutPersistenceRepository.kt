@@ -25,19 +25,19 @@ enum class MandatoryRepetitionsSaveScope(
 ) {
     TODAY_THIS_PERIOD(
         titleRu = "Только на этот период сегодня",
-        subtitleRu = "Изменит повторы только для выбранного этапа (Утро, Обед или Вечер) на сегодня"
+        subtitleRu = "Изменит параметры только для выбранного этапа (Утро, Обед или Вечер) на сегодня"
     ),
     TODAY_ALL_PERIODS(
         titleRu = "На сегодня (Утро, Обед и Вечер)",
-        subtitleRu = "Применит количество повторов этого упражнения ко всем 3 периодам сегодняшнего дня"
+        subtitleRu = "Применит все параметры этого упражнения ко всем 3 периодам сегодняшнего дня"
     ),
     PERMANENT_THIS_PERIOD(
         titleRu = "Постоянно для этого периода",
-        subtitleRu = "Сохранит повторы для выбранного периода сегодня и на все следующие дни"
+        subtitleRu = "Сохранит параметры для выбранного периода сегодня и на все следующие дни"
     ),
     PERMANENT_ALL_PERIODS(
         titleRu = "Постоянно (Утро, Обед и Вечер)",
-        subtitleRu = "Сохранит повторы для всех периодов дня сегодня и в ежедневном расписании"
+        subtitleRu = "Сохранит параметры для всех периодов дня сегодня и в ежедневном расписании"
     )
 }
 
@@ -307,7 +307,9 @@ class WorkoutPersistenceRepository(
                     relaxationMs = a.relaxationMs,
                     repetitions = a.repetitions,
                     isLastInGroup = (maxOrderByGroup[a.groupCode] == a.sortOrder),
-                    isDemo = isDemo
+                    isDemo = isDemo,
+                    setsCount = a.setsCount,
+                    restBetweenSetsMs = a.restBetweenSetsMs
                 )
             }
             dao.insertDailySlotsIgnore(slotsToInsert)
@@ -390,11 +392,13 @@ class WorkoutPersistenceRepository(
         fun computeCompletionHoldSeconds(comp: WorkoutCompletionEntity): Int {
             val slot = allSlotsMap[comp.slotId]
             if (slot != null) {
-                return ((slot.contractionMs * slot.repetitions) / 1000L).toInt().coerceAtLeast(1)
+                val sets = slot.setsCount.coerceIn(1, 20)
+                return ((slot.contractionMs * slot.repetitions * sets) / 1000L).toInt().coerceAtLeast(1)
             }
             val run = allRunsMap[comp.runId]
             if (run != null) {
-                return ((run.contractionMs * run.repetitions) / 1000L).toInt().coerceAtLeast(1)
+                val sets = run.setsCount.coerceIn(1, 20)
+                return ((run.contractionMs * run.repetitions * sets) / 1000L).toInt().coerceAtLeast(1)
             }
             return 100
         }
@@ -402,11 +406,13 @@ class WorkoutPersistenceRepository(
         fun computeCompletionTotalSeconds(comp: WorkoutCompletionEntity): Int {
             val slot = allSlotsMap[comp.slotId]
             if (slot != null) {
-                return (((slot.contractionMs + slot.relaxationMs) * slot.repetitions) / 1000L).toInt().coerceAtLeast(1)
+                return (slot.totalActiveDurationMs / 1000L).toInt().coerceAtLeast(1)
             }
             val run = allRunsMap[comp.runId]
             if (run != null) {
-                val fromProto = (((run.contractionMs + run.relaxationMs) * run.repetitions) / 1000L).toInt()
+                val sets = run.setsCount.coerceIn(1, 20)
+                val interSetTotalMs = (sets - 1).coerceAtLeast(0) * run.restBetweenSetsMs.coerceAtLeast(0L)
+                val fromProto = ((((run.contractionMs + run.relaxationMs) * run.repetitions * sets) + interSetTotalMs) / 1000L).toInt()
                 val fromConfirmed = (run.confirmedActiveMs / 1000L).toInt()
                 return maxOf(fromProto, fromConfirmed, 1)
             }
@@ -835,7 +841,40 @@ class WorkoutPersistenceRepository(
         planId: String,
         isDemo: Boolean
     ) {
+        updateMandatorySlotParameters(
+            targetSlot = targetSlot,
+            newContractionMs = targetSlot.contractionMs,
+            newRelaxationMs = targetSlot.relaxationMs,
+            newRepetitions = newRepetitions,
+            newSetsCount = targetSlot.setsCount,
+            newRestBetweenSetsMs = targetSlot.restBetweenSetsMs,
+            scope = scope,
+            planId = planId,
+            isDemo = isDemo
+        )
+    }
+
+    /**
+     * Обновляет все параметры обязательного упражнения (количество подходов, отдых между подходами,
+     * количество повторений, время сжатия и время отдыха) с выбранной областью сохранения.
+     */
+    suspend fun updateMandatorySlotParameters(
+        targetSlot: DailySlotEntity,
+        newContractionMs: Long,
+        newRelaxationMs: Long,
+        newRepetitions: Int,
+        newSetsCount: Int = 1,
+        newRestBetweenSetsMs: Long = 15_000L,
+        scope: MandatoryRepetitionsSaveScope,
+        planId: String,
+        isDemo: Boolean
+    ) {
+        val clampedContractionMs = newContractionMs.coerceIn(1_000L, 120_000L)
+        val clampedRelaxationMs = newRelaxationMs.coerceIn(1_000L, 120_000L)
         val clampedReps = newRepetitions.coerceIn(1, 500)
+        val clampedSets = newSetsCount.coerceIn(1, 20)
+        val clampedRestBetweenSetsMs = newRestBetweenSetsMs.coerceIn(0L, 180_000L)
+
         val suffix = targetSlot.assignmentId.substringAfterLast('_')
         val isAllPeriods = scope == MandatoryRepetitionsSaveScope.TODAY_ALL_PERIODS ||
             scope == MandatoryRepetitionsSaveScope.PERMANENT_ALL_PERIODS
@@ -856,7 +895,13 @@ class WorkoutPersistenceRepository(
             val typeMatch = matchesWorkoutType(slot.assignmentId, slot.titleRu)
             val periodMatch = isAllPeriods || slot.groupCode == targetSlot.groupCode
             if (typeMatch && periodMatch) {
-                slot.copy(repetitions = clampedReps)
+                slot.copy(
+                    contractionMs = clampedContractionMs,
+                    relaxationMs = clampedRelaxationMs,
+                    repetitions = clampedReps,
+                    setsCount = clampedSets,
+                    restBetweenSetsMs = clampedRestBetweenSetsMs
+                )
             } else {
                 null
             }
@@ -865,7 +910,7 @@ class WorkoutPersistenceRepository(
             dao.insertDailySlots(updatedTodaySlots)
         }
 
-        // 2. Если выбран постоянный режим — обновляем шаблон плана (plan_assignments), чтобы в следующие дни использовалось новое число повторов
+        // 2. Если выбран постоянный режим — обновляем шаблон плана (plan_assignments) на следующие дни
         if (isPermanent) {
             val plan = dao.getTrainingPlanById(planId)
             val planVersion = plan?.version ?: if (planId == REAL_PLAN_STANDARD_3) REAL_PLAN_CURRENT_VERSION else 1
@@ -874,7 +919,13 @@ class WorkoutPersistenceRepository(
                 val typeMatch = matchesWorkoutType(assignment.id, assignment.titleRu)
                 val periodMatch = isAllPeriods || assignment.groupCode == targetSlot.groupCode
                 if (typeMatch && periodMatch) {
-                    assignment.copy(repetitions = clampedReps)
+                    assignment.copy(
+                        contractionMs = clampedContractionMs,
+                        relaxationMs = clampedRelaxationMs,
+                        repetitions = clampedReps,
+                        setsCount = clampedSets,
+                        restBetweenSetsMs = clampedRestBetweenSetsMs
+                    )
                 } else {
                     null
                 }
@@ -936,7 +987,11 @@ class WorkoutPersistenceRepository(
             bootSessionId = timeProvider.bootSessionId(),
             interruptionReason = snapshot.interruptionReason,
             isDemo = snapshot.isDemo,
-            isFreeMode = snapshot.isFreeMode
+            isFreeMode = snapshot.isFreeMode,
+            setsCount = snapshot.protocol.setsCount,
+            restBetweenSetsMs = snapshot.protocol.restBetweenSetsMs,
+            currentSet = snapshot.currentSet,
+            isInterSetRest = snapshot.isInterSetRest
         )
     }
 
@@ -1015,7 +1070,9 @@ class WorkoutPersistenceRepository(
             relaxationMs = slot.relaxationMs,
             repetitions = slot.repetitions,
             isLastInGroup = slot.isLastInGroup,
-            group = group
+            group = group,
+            setsCount = slot.setsCount,
+            restBetweenSetsMs = slot.restBetweenSetsMs
         )
     }
 

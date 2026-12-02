@@ -267,10 +267,17 @@ class BenchTimerService : Service() {
             }
             RunStatus.RUNNING -> {
                 val sec = ((snapshot.phaseRemainingMs + 999L) / 1000L).coerceAtLeast(1L)
+                val setPrefix = if (snapshot.totalSets > 1) {
+                    "Подход ${snapshot.currentSet}/${snapshot.totalSets} · "
+                } else {
+                    ""
+                }
                 if (snapshot.isCustomProgram && snapshot.currentBlockName.isNotBlank()) {
                     "${snapshot.currentBlockName} · ${snapshot.currentPhase.labelRu} · $sec с"
+                } else if (snapshot.isInterSetRest) {
+                    "${setPrefix}Отдых между подходами · $sec с"
                 } else {
-                    "Цикл ${snapshot.currentRepetition}/${snapshot.totalRepetitions} · ${snapshot.currentPhase.labelRu} · $sec с"
+                    "${setPrefix}Цикл ${snapshot.currentRepetition}/${snapshot.totalRepetitions} · ${snapshot.currentPhase.labelRu} · $sec с"
                 }
             }
             RunStatus.PAUSED,

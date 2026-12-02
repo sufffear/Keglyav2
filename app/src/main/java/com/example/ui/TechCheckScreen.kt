@@ -271,6 +271,40 @@ fun ActiveWorkoutTimerRing(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (snapshot.totalSets > 1) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = palette.surfaceElevated,
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .border(1.dp, palette.primaryAccent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Подход",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = "${snapshot.currentSet} из ${snapshot.totalSets}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            color = palette.primaryAccent,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("timer_current_set_text")
+                        )
+                    }
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = palette.surfaceElevated,
@@ -541,6 +575,17 @@ fun TechCheckScreen(
                                     onUpdateMandatorySlotRepetitions = { slot, reps, scope ->
                                         viewModel.updateMandatorySlotRepetitions(slot, reps, scope)
                                     },
+                                    onUpdateMandatorySlotParameters = { slot, cMs, rMs, reps, sets, restMs, scope ->
+                                        viewModel.updateMandatorySlotParameters(
+                                            targetSlot = slot,
+                                            newContractionMs = cMs,
+                                            newRelaxationMs = rMs,
+                                            newRepetitions = reps,
+                                            newSetsCount = sets,
+                                            newRestBetweenSetsMs = restMs,
+                                            scope = scope
+                                        )
+                                    },
                                     onStartFreeTemplate = { template -> viewModel.startFreeWorkoutAndOpenWorkout(template) },
                                     onOpenPlan = { viewModel.navigateTo(VelarisNavDestination.PLAN) },
                                     onOpenProgress = { viewModel.navigateTo(VelarisNavDestination.PROGRESS) },
@@ -581,7 +626,26 @@ fun TechCheckScreen(
                                     onUpdateMandatorySlotRepetitions = { slot, reps, scope ->
                                         viewModel.updateMandatorySlotRepetitions(slot, reps, scope)
                                     },
+                                    onUpdateMandatorySlotParameters = { slot, cMs, rMs, reps, sets, restMs, scope ->
+                                        viewModel.updateMandatorySlotParameters(
+                                            targetSlot = slot,
+                                            newContractionMs = cMs,
+                                            newRelaxationMs = rMs,
+                                            newRepetitions = reps,
+                                            newSetsCount = sets,
+                                            newRestBetweenSetsMs = restMs,
+                                            scope = scope
+                                        )
+                                    },
                                     onStartFreeTemplate = { template -> viewModel.startFreeWorkoutAndOpenWorkout(template) },
+                                    onStartExtraPreset = { template, setsCount, restBetweenSetsMs ->
+                                        viewModel.startFreeWorkoutAndOpenWorkout(
+                                            template = template,
+                                            setsCountOverride = setsCount,
+                                            restBetweenSetsMsOverride = restBetweenSetsMs
+                                        )
+                                    },
+                                    onUpdateExtraPresetConfig = { cfg -> viewModel.updateExtraPresetConfig(cfg) },
                                     onSaveFreeTemplate = { template -> viewModel.saveFreeTemplate(template) },
                                     onStartCustomProgram = { prog -> viewModel.startCustomProgramAndOpenWorkout(prog) },
                                     onSaveCustomProgram = { prog -> viewModel.saveCustomProgram(prog) },
@@ -784,8 +848,13 @@ fun CompactActiveWorkoutBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val setCompactPrefix = if (snapshot.totalSets > 1) {
+                        "Подход ${snapshot.currentSet}/${snapshot.totalSets} · "
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = "Цикл ${snapshot.currentRepetition}/${snapshot.totalRepetitions} · Осталось ${formatDurationCompact(snapshot.remainingActiveMs)}",
+                        text = "${setCompactPrefix}Цикл ${snapshot.currentRepetition}/${snapshot.totalRepetitions} · Осталось ${formatDurationCompact(snapshot.remainingActiveMs)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = palette.textSecondary,
                         maxLines = 1,
@@ -1328,8 +1397,13 @@ private fun WorkoutCompletionRewardCard(
                         color = palette.textSecondary,
                         fontWeight = FontWeight.Medium
                     )
+                    val setsCompletedInfo = if (snapshot.totalSets > 1) {
+                        "Подходов: ${snapshot.totalSets} · "
+                    } else {
+                        ""
+                    }
                     Text(
-                        text = "Выполнено: ${formatDurationCompact(snapshot.totalActiveDurationMs)} · Циклов: ${snapshot.totalRepetitions}",
+                        text = "Выполнено: ${formatDurationCompact(snapshot.totalActiveDurationMs)} · ${setsCompletedInfo}Циклов: ${snapshot.totalRepetitions}",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textPrimary,
                         fontWeight = FontWeight.SemiBold,
