@@ -177,6 +177,14 @@ data class CustomWorkoutProgram(
 ) {
     val totalDurationSec: Int get() = blocks.sumOf { it.totalDurationSec }
     val totalDurationMs: Long get() = totalDurationSec * 1000L
+    val totalContractionMs: Long
+        get() = expandAllSteps()
+            .filter { it.phaseType == PhaseType.CONTRACTION }
+            .sumOf { it.durationMs }
+    val totalRelaxationMs: Long
+        get() = expandAllSteps()
+            .filter { it.phaseType == PhaseType.RELAXATION }
+            .sumOf { it.durationMs }
     val totalCycles: Int get() = blocks.sumOf {
         if (it.type == WorkoutBlockType.CUSTOM_SEQUENCE) it.sequenceCycles else it.repetitions
     }

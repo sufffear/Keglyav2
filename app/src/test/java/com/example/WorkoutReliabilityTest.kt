@@ -153,7 +153,53 @@ class WorkoutReliabilityTest {
         val finished = engine.currentSnapshot()
         assertEquals(RunStatus.COMPLETED, finished.status)
         assertEquals(10_000L, finished.confirmedActiveMs)
+        assertEquals(4_000L, finished.confirmedHoldMs)
         assertEquals(1, signals.count { it == SignalType.GROUP_COMPLETED })
     }
+
+    @Test fun pureContractionTimeExcludesRelaxationAndInterSetRest() {
+        val proto = DemoProtocolConfig(
+            id = "pure_hold_check",
+            titleRu = "Проверка чистого сжатия",
+            contractionMs = 3_000L,
+            relaxationMs = 5_000L,
+            repetitions = 2,
+            setsCount = 2,
+            restBetweenSetsMs = 10_000L,
+            isLastInGroup = false,
+            group = PlanGroup.MORNING
+        )
+        assertTrue(engine.start(proto))
+
+        // 3s подготовка + 3s первой фазы сжатия
+        advance(6_000L)
+        assertEquals(3_000L, engine.currentSnapshot().confirmedActiveMs)
+        assertEquals(3_000L, engine.currentSnapshot().confirmedHoldMs)
+        assertEquals(PhaseType.RELAXATION, engine.currentSnapshot().currentPhase)
+
+        // 5s фазы отдыха: общее активное время растёт до 8s, но чистое сжатие остаётся ровно 3s
+        advance(5_000L)
+        assertEquals(8_000L, engine.currentSnapshot().confirmedActiveMs)
+        assertEquals(3_000L, engine.currentSnapshot().confirmedHoldMs)
+        assertEquals(5_000L, engine.currentSnapshot().confirmedRelaxationMs)
+
+        // 2-й повтор 1-го подхода: 3s сжатие + 5s отдых
+        advance(8_000L)
+        assertEquals(16_000L, engine.currentSnapshot().confirmedActiveMs)
+        assertEquals(6_000L, engine.currentSnapshot().confirmedHoldMs)
+        assertTrue(engine.currentSnapshot().isInterSetRest)
+
+        // 10s отдыха между подходами: активное время растёт до 26s, чистое сжатие остаётся 6s
+        advance(10_000L)
+        assertEquals(26_000L, engine.currentSnapshot().confirmedActiveMs)
+        assertEquals(6_000L, engine.currentSnapshot().confirmedHoldMs)
+
+        // Досрочное завершение: в зачёт чистого сжатия идёт ровно 6s (без 10s отдыха в повторах и 10s между подходами)
+        val completedEarly = engine.completeEarly()
+        assertEquals(RunStatus.COMPLETED, completedEarly.status)
+        assertEquals(26_000L, completedEarly.confirmedActiveMs)
+        assertEquals(6_000L, completedEarly.confirmedHoldMs)
+    }
 }
+
 

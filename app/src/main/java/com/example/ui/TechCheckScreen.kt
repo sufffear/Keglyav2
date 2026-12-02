@@ -1402,8 +1402,25 @@ private fun WorkoutCompletionRewardCard(
                     } else {
                         ""
                     }
+                    val actualTotalMs = if (snapshot.confirmedActiveMs > 0L) {
+                        snapshot.confirmedActiveMs
+                    } else {
+                        snapshot.totalActiveDurationMs
+                    }
+                    val actualPureHoldMs = if (snapshot.confirmedHoldMs > 0L) {
+                        snapshot.confirmedHoldMs
+                    } else {
+                        com.example.domain.computePureHoldMs(
+                            confirmedActiveMs = actualTotalMs,
+                            contractionMs = snapshot.protocol.contractionMs,
+                            relaxationMs = snapshot.protocol.relaxationMs,
+                            repetitions = snapshot.protocol.repetitions,
+                            setsCount = snapshot.protocol.setsCount,
+                            restBetweenSetsMs = snapshot.protocol.restBetweenSetsMs
+                        )
+                    }
                     Text(
-                        text = "Выполнено: ${formatDurationCompact(snapshot.totalActiveDurationMs)} · ${setsCompletedInfo}Циклов: ${snapshot.totalRepetitions}",
+                        text = "Чистое сжатие: ${formatDurationCompact(actualPureHoldMs)} · Всего: ${formatDurationCompact(actualTotalMs)} · ${setsCompletedInfo}Циклов: ${snapshot.totalRepetitions}",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textPrimary,
                         fontWeight = FontWeight.SemiBold,

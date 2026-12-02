@@ -242,12 +242,64 @@ data class DemoProtocolConfig(
     val singleSetDurationMs: Long
         get() = singleRepDurationMs * repetitions
 
+    val totalHoldDurationMs: Long
+        get() = contractionMs * repetitions * setsCount.coerceAtLeast(1)
+
     val totalActiveDurationMs: Long
         get() {
             val sets = setsCount.coerceAtLeast(1)
             val interSetTotal = if (sets > 1) (sets - 1) * restBetweenSetsMs else 0L
             return singleSetDurationMs * sets + interSetTotal
         }
+
+    val totalRelaxationDurationMs: Long
+        get() = (totalActiveDurationMs - totalHoldDurationMs).coerceAtLeast(0L)
+}
+
+/**
+ * Вычисляет строго чистое время сжатия (удержания) в миллисекундах без фаз отдыха и без пауз между подходами.
+ * Если тренировка завершена досрочно (`confirmedActiveMs < plannedTotalMs`),
+ * раскладывает фактическое активное время по подходам и циклам и суммирует только миллисекунды,
+ * проведённые внутри фазы `CONTRACTION`.
+ */
+fun computePureHoldMs(
+    confirmedActiveMs: Long,
+    contractionMs: Long,
+    relaxationMs: Long,
+    repetitions: Int,
+    setsCount: Int = 1,
+    restBetweenSetsMs: Long = 0L
+): Long {
+    val cMs = contractionMs.coerceAtLeast(1_000L)
+    val rMs = relaxationMs.coerceAtLeast(1_000L)
+    val reps = repetitions.coerceAtLeast(1)
+    val sets = setsCount.coerceIn(1, 20)
+    val interRestMs = if (sets > 1) restBetweenSetsMs.coerceAtLeast(0L) else 0L
+    val singleRepMs = cMs + rMs
+    val singleSetMs = singleRepMs * reps
+    val plannedTotalMs = singleSetMs * sets + (sets - 1) * interRestMs
+    val plannedHoldMs = cMs * reps * sets
+
+    if (confirmedActiveMs <= 0L || confirmedActiveMs >= plannedTotalMs) {
+        return plannedHoldMs
+    }
+
+    var remainingMs = confirmedActiveMs
+    var accumulatedHoldMs = 0L
+    for (setIdx in 1..sets) {
+        if (remainingMs <= 0L) break
+        val timeInThisSet = minOf(remainingMs, singleSetMs)
+        val fullReps = timeInThisSet / singleRepMs
+        val remInRep = timeInThisSet % singleRepMs
+        accumulatedHoldMs += fullReps * cMs + minOf(remInRep, cMs)
+        remainingMs -= timeInThisSet
+        // Отдых между подходами не входит в чистое сжатие
+        if (setIdx < sets && remainingMs > 0L) {
+            val restConsumed = minOf(remainingMs, interRestMs)
+            remainingMs -= restConsumed
+        }
+    }
+    return accumulatedHoldMs.coerceIn(0L, plannedHoldMs)
 }
 
 /**
@@ -417,8 +469,12 @@ data class PhaseEngineSnapshot(
     val totalBlocks: Int = 1,
     val currentSet: Int = 1,
     val totalSets: Int = protocol.setsCount,
-    val isInterSetRest: Boolean = false
+    val isInterSetRest: Boolean = false,
+    val confirmedHoldMs: Long = 0L,
+    val totalHoldDurationMs: Long = protocol.totalHoldDurationMs
 ) {
+    val confirmedRelaxationMs: Long
+        get() = (confirmedActiveMs - confirmedHoldMs).coerceAtLeast(0L)
     val isActiveOrPaused: Boolean
         get() = status == RunStatus.PREPARING ||
             status == RunStatus.RUNNING ||

@@ -390,31 +390,42 @@ class WorkoutPersistenceRepository(
         val availableFreezeShields = (totalEarnedShields - effectiveFrozenDates.size).coerceIn(0, 3)
 
         fun computeCompletionHoldSeconds(comp: WorkoutCompletionEntity): Int {
+            val run = allRunsMap[comp.runId]
             val slot = allSlotsMap[comp.slotId]
+            if (run != null) {
+                val pureHoldMs = com.example.domain.computePureHoldMs(
+                    confirmedActiveMs = run.confirmedActiveMs,
+                    contractionMs = run.contractionMs,
+                    relaxationMs = run.relaxationMs,
+                    repetitions = run.repetitions,
+                    setsCount = run.setsCount,
+                    restBetweenSetsMs = run.restBetweenSetsMs
+                )
+                return (pureHoldMs / 1000L).toInt().coerceAtLeast(1)
+            }
             if (slot != null) {
                 val sets = slot.setsCount.coerceIn(1, 20)
                 return ((slot.contractionMs * slot.repetitions * sets) / 1000L).toInt().coerceAtLeast(1)
-            }
-            val run = allRunsMap[comp.runId]
-            if (run != null) {
-                val sets = run.setsCount.coerceIn(1, 20)
-                return ((run.contractionMs * run.repetitions * sets) / 1000L).toInt().coerceAtLeast(1)
             }
             return 100
         }
 
         fun computeCompletionTotalSeconds(comp: WorkoutCompletionEntity): Int {
-            val slot = allSlotsMap[comp.slotId]
-            if (slot != null) {
-                return (slot.totalActiveDurationMs / 1000L).toInt().coerceAtLeast(1)
-            }
             val run = allRunsMap[comp.runId]
+            val slot = allSlotsMap[comp.slotId]
             if (run != null) {
                 val sets = run.setsCount.coerceIn(1, 20)
                 val interSetTotalMs = (sets - 1).coerceAtLeast(0) * run.restBetweenSetsMs.coerceAtLeast(0L)
-                val fromProto = ((((run.contractionMs + run.relaxationMs) * run.repetitions * sets) + interSetTotalMs) / 1000L).toInt()
-                val fromConfirmed = (run.confirmedActiveMs / 1000L).toInt()
-                return maxOf(fromProto, fromConfirmed, 1)
+                val plannedTotalMs = ((run.contractionMs + run.relaxationMs) * run.repetitions * sets) + interSetTotalMs
+                val actualMs = if (run.confirmedActiveMs in 1L until plannedTotalMs) {
+                    run.confirmedActiveMs
+                } else {
+                    plannedTotalMs
+                }
+                return (actualMs / 1000L).toInt().coerceAtLeast(1)
+            }
+            if (slot != null) {
+                return (slot.totalActiveDurationMs / 1000L).toInt().coerceAtLeast(1)
             }
             return 200
         }

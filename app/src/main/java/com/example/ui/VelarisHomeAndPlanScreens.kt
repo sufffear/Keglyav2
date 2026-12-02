@@ -1964,14 +1964,14 @@ fun WeeklyOverviewCard(
                             )
 
                             DaySummaryMetricBlock(
-                                label = "Время",
-                                value = formatHoldDurationCompactRu(totalDurationSec),
-                                subtext = if (selectedSummary.holdSecondsTotal > 0) {
-                                    "Сжатие ${formatHoldDurationCompactRu(selectedSummary.holdSecondsTotal)}"
+                                label = "Чистое сжатие",
+                                value = formatHoldDurationCompactRu(selectedSummary.holdSecondsTotal),
+                                subtext = if (totalDurationSec > 0) {
+                                    "С отдыхом ${formatHoldDurationCompactRu(totalDurationSec)}"
                                 } else {
-                                    "0 с сжатия"
+                                    "0 с всего"
                                 },
-                                accentColor = if (totalDurationSec > 0) palette.secondaryAccent else palette.textSecondary,
+                                accentColor = if (selectedSummary.holdSecondsTotal > 0) palette.secondaryAccent else palette.textSecondary,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -2106,7 +2106,8 @@ fun WeeklyOverviewCard(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
-                                                        text = if (session.isMandatory) "Обязательная программа" else "Дополнительное занятие",
+                                                        text = (if (session.isMandatory) "Обязательная программа" else "Дополнительное занятие") +
+                                                            " · Всего с отдыхом: ${formatHoldDurationCompactRu(session.durationSeconds)}",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = palette.textSecondary
                                                     )
@@ -2114,7 +2115,7 @@ fun WeeklyOverviewCard(
                                             }
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = formatHoldDurationCompactRu(session.durationSeconds),
+                                                text = "Сжатие ${formatHoldDurationCompactRu(session.holdSeconds)}",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = palette.secondaryAccent,
                                                 fontWeight = FontWeight.Bold,

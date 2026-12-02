@@ -227,9 +227,26 @@ object MuscleBalanceEvaluator {
                 val cSec = (run.contractionMs / 1000L).coerceAtLeast(1L)
                 val rSec = (run.relaxationMs / 1000L).coerceAtLeast(1L)
                 val reps = run.repetitions.coerceAtLeast(1)
+                val sets = run.setsCount.coerceIn(1, 20)
+                val interSetTotalMs = (sets - 1).coerceAtLeast(0) * run.restBetweenSetsMs.coerceAtLeast(0L)
+                val plannedTotalMs = ((run.contractionMs + run.relaxationMs) * reps * sets) + interSetTotalMs
+                val actualActiveMs = if (run.confirmedActiveMs in 1L until plannedTotalMs) {
+                    run.confirmedActiveMs
+                } else {
+                    plannedTotalMs
+                }
+                val pureHoldMs = computePureHoldMs(
+                    confirmedActiveMs = actualActiveMs,
+                    contractionMs = run.contractionMs,
+                    relaxationMs = run.relaxationMs,
+                    repetitions = reps,
+                    setsCount = sets,
+                    restBetweenSetsMs = run.restBetweenSetsMs
+                )
+                val pureRelaxMs = (actualActiveMs - pureHoldMs).coerceAtLeast(0L)
 
-                totalContractionSec += cSec * reps
-                totalRelaxationSec += rSec * reps
+                totalContractionSec += pureHoldMs / 1000L
+                totalRelaxationSec += pureRelaxMs / 1000L
                 if (run.interruptionReason.isNullOrBlank()) {
                     uninterruptedCompletedRuns++
                 }
@@ -323,6 +340,13 @@ object MuscleBalanceEvaluator {
             )
         }
 
+        val overviewPureHoldSec = weeklyOverview.totalHoldSecondsAllTime.toLong()
+        val overviewPureRelaxSec = (weeklyOverview.totalWorkoutSecondsAllTime - weeklyOverview.totalHoldSecondsAllTime)
+            .coerceAtLeast(0)
+            .toLong()
+        val resolvedContractionSec = maxOf(totalContractionSec, overviewPureHoldSec)
+        val resolvedRelaxationSec = maxOf(totalRelaxationSec, overviewPureRelaxSec)
+
         val balanceMetrics = MuscleBalanceMetrics(
             strengthScore = strengthScore,
             enduranceScore = enduranceScore,
@@ -335,8 +359,8 @@ object MuscleBalanceEvaluator {
             dailyAdviceBodyRu = adviceBody,
             recommendedExtraPresetSlotIndex = presetSlot,
             recommendedExtraPresetTitleRu = presetTitle,
-            totalRelaxationMinutes = ((totalRelaxationSec / 60L).toInt()).coerceAtLeast(totalCompletions * 2),
-            totalContractionMinutes = ((totalContractionSec / 60L).toInt()).coerceAtLeast(totalCompletions * 2),
+            totalRelaxationMinutes = (resolvedRelaxationSec / 60L).toInt(),
+            totalContractionMinutes = (resolvedContractionSec / 60L).toInt(),
             evaluatedSessionsCount = totalCompletions
         )
 

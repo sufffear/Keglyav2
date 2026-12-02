@@ -113,6 +113,50 @@ class WorkoutPersistenceTest {
             assertEquals(620_000L, slot.totalActiveDurationMs)
         }
     }
+
+    @Test fun statisticsHoldSecondsStrictlyExcludeRelaxationAndInterSetRest() = runBlocking {
+        // 1. Полное выполнение тренировки: 10 повторов * (4с сжатие + 6с отдых) = 100с всего (40с чистого сжатия + 60с отдыха)
+        val fullProto = DemoProtocolConfig(
+            id = "slot_full_hold_test",
+            titleRu = "Полный сет",
+            contractionMs = 4_000L,
+            relaxationMs = 6_000L,
+            repetitions = 10,
+            setsCount = 1
+        )
+        val fullSnap = PhaseEngineSnapshot(
+            runId = "run_full_hold",
+            slotId = "slot_full_hold_test",
+            startDate = "2026-11-07",
+            status = RunStatus.COMPLETED,
+            protocol = fullProto,
+            confirmedActiveMs = 100_000L,
+            confirmedHoldMs = 40_000L,
+            totalHoldDurationMs = 40_000L,
+            totalActiveDurationMs = 100_000L,
+            isDemo = false,
+            isFreeMode = true
+        )
+        assertTrue(repo.completeRunAtomically(fullSnap))
+
+        // 2. Досрочное завершение после 1 полного цикла (4с сжатие + 6с отдых = 10с активного времени из 100с)
+        val earlySnap = fullSnap.copy(
+            runId = "run_early_hold",
+            slotId = "slot_early_hold_test",
+            confirmedActiveMs = 10_000L,
+            confirmedHoldMs = 4_000L
+        )
+        assertTrue(repo.completeRunAtomically(earlySnap))
+
+        val overview = repo.loadWeeklyOverview(todayDateStr = "2026-11-07")
+        // Чистое сжатие: 40с + 4с = 44с (фазы отдыха 60с + 6с НЕ входят в чистое сжатие!)
+        assertEquals(44, overview.totalHoldSecondsInWeek)
+        assertEquals(44, overview.totalHoldSecondsAllTime)
+        // Общее время тренировок (с отдыхом): 100с + 10с = 110с
+        assertEquals(110, overview.totalWorkoutSecondsInWeek)
+        assertEquals(110, overview.totalWorkoutSecondsAllTime)
+    }
 }
+
 
 

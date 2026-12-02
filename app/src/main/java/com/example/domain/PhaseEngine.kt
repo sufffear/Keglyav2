@@ -58,6 +58,8 @@ class PhaseEngine(
             phaseDurationMs = protocol.contractionMs,
             prepRemainingMs = 0L,
             confirmedActiveMs = 0L,
+            confirmedHoldMs = 0L,
+            totalHoldDurationMs = protocol.totalHoldDurationMs,
             totalActiveDurationMs = protocol.totalActiveDurationMs,
             remainingActiveMs = protocol.totalActiveDurationMs,
             snapshotElapsedRealtimeMs = now
@@ -112,6 +114,8 @@ class PhaseEngine(
             phaseDurationMs = protocol.contractionMs,
             prepRemainingMs = preparationDurationMs,
             confirmedActiveMs = 0L,
+            confirmedHoldMs = 0L,
+            totalHoldDurationMs = protocol.totalHoldDurationMs,
             totalActiveDurationMs = protocol.totalActiveDurationMs,
             remainingActiveMs = protocol.totalActiveDurationMs,
             snapshotElapsedRealtimeMs = now,
@@ -164,13 +168,20 @@ class PhaseEngine(
         lastMetronomeSecondEmitted = -1
         lastCheckpointActiveMs = 0L
 
-        // Синтезируем виртуальный протокол для совместимости с внешними слушателями
+        val totalContractionStepsMs = steps.filter { it.phaseType == PhaseType.CONTRACTION }.sumOf { it.durationMs }
+        val totalRelaxationStepsMs = steps.filter { it.phaseType == PhaseType.RELAXATION }.sumOf { it.durationMs }
+        val effectiveCycles = program.totalCycles.coerceIn(1, 500)
+        val avgContractionMs = (totalContractionStepsMs / effectiveCycles).coerceIn(1_000L, 120_000L)
+        val avgRelaxationMs = (totalRelaxationStepsMs / effectiveCycles).coerceIn(1_000L, 120_000L)
+
+        // Синтезируем виртуальный протокол для совместимости с внешними слушателями,
+        // сохраняя соотношение чистого сжатия и отдыха без подмешивания отдыха в сжатие
         val proto = DemoProtocolConfig(
             id = program.id,
             titleRu = program.title,
-            contractionMs = firstStep.durationMs.coerceIn(1_000L, 120_000L),
-            relaxationMs = 5_000L,
-            repetitions = program.totalCycles.coerceIn(1, 300),
+            contractionMs = avgContractionMs,
+            relaxationMs = avgRelaxationMs,
+            repetitions = effectiveCycles,
             isLastInGroup = true,
             group = PlanGroup.MORNING
         )
@@ -191,6 +202,8 @@ class PhaseEngine(
             phaseDurationMs = firstStep.durationMs,
             prepRemainingMs = preparationDurationMs,
             confirmedActiveMs = 0L,
+            confirmedHoldMs = 0L,
+            totalHoldDurationMs = totalContractionStepsMs.coerceAtLeast(1_000L),
             totalActiveDurationMs = totalMs,
             remainingActiveMs = totalMs,
             snapshotElapsedRealtimeMs = now,
@@ -250,6 +263,15 @@ class PhaseEngine(
         }
         val clampedPhaseRem = phaseRemainingMs.coerceIn(1L, phaseDur)
 
+        val restoredHoldMs = computePureHoldMs(
+            confirmedActiveMs = clampedConfirmed,
+            contractionMs = protocol.contractionMs,
+            relaxationMs = protocol.relaxationMs,
+            repetitions = protocol.repetitions,
+            setsCount = protocol.setsCount,
+            restBetweenSetsMs = protocol.restBetweenSetsMs
+        )
+
         snapshot = PhaseEngineSnapshot(
             runId = runId,
             slotId = slotId,
@@ -269,6 +291,8 @@ class PhaseEngine(
             phaseDurationMs = phaseDur,
             prepRemainingMs = 0L,
             confirmedActiveMs = clampedConfirmed,
+            confirmedHoldMs = restoredHoldMs,
+            totalHoldDurationMs = protocol.totalHoldDurationMs,
             totalActiveDurationMs = protocol.totalActiveDurationMs,
             remainingActiveMs = (protocol.totalActiveDurationMs - clampedConfirmed).coerceAtLeast(0L),
             snapshotElapsedRealtimeMs = now,
@@ -396,11 +420,17 @@ class PhaseEngine(
                 .coerceAtMost(snapshot.totalActiveDurationMs)
             val newRemainingActive = (snapshot.totalActiveDurationMs - newConfirmedActive)
                 .coerceAtLeast(0L)
+            // Чистое сжатие увеличивается СТРОГО в фазе CONTRACTION (и никогда в RELAXATION или отдыхе между подходами)
+            val isPureContractionStep = (snapshot.currentPhase == PhaseType.CONTRACTION && !snapshot.isInterSetRest)
+            val holdDelta = if (isPureContractionStep) step else 0L
+            val newConfirmedHold = (snapshot.confirmedHoldMs + holdDelta)
+                .coerceAtMost(snapshot.totalHoldDurationMs)
 
             if (newPhaseRemaining > 0L) {
                 snapshot = snapshot.copy(
                     phaseRemainingMs = newPhaseRemaining,
                     confirmedActiveMs = newConfirmedActive,
+                    confirmedHoldMs = newConfirmedHold,
                     remainingActiveMs = newRemainingActive,
                     snapshotElapsedRealtimeMs = now
                 )
@@ -426,6 +456,7 @@ class PhaseEngine(
                             totalRepetitions = nextStep.totalCyclesInBlock,
                             currentBlockName = nextStep.blockName,
                             confirmedActiveMs = newConfirmedActive,
+                            confirmedHoldMs = newConfirmedHold,
                             remainingActiveMs = newRemainingActive,
                             snapshotElapsedRealtimeMs = now
                         )
@@ -441,12 +472,13 @@ class PhaseEngine(
                             status = RunStatus.COMPLETED,
                             phaseRemainingMs = 0L,
                             confirmedActiveMs = snapshot.totalActiveDurationMs,
+                            confirmedHoldMs = snapshot.totalHoldDurationMs,
                             remainingActiveMs = 0L,
                             snapshotElapsedRealtimeMs = now,
                             isStopDialogVisible = false
                         )
                         lastCheckpointActiveMs = snapshot.totalActiveDurationMs
-                        onLog("STATE", "Конструктор: программа успешно завершена (${snapshot.totalActiveDurationMs} мс)")
+                        onLog("STATE", "Конструктор: программа успешно завершена (${snapshot.totalActiveDurationMs} мс, сжатие ${snapshot.totalHoldDurationMs} мс)")
                         onCheckpoint(snapshot, CheckpointTrigger.COMPLETE)
                         emitSignal(SignalType.SET_COMPLETED)
                     }
@@ -462,6 +494,7 @@ class PhaseEngine(
                         phaseRemainingMs = contractDuration,
                         phaseDurationMs = contractDuration,
                         confirmedActiveMs = newConfirmedActive,
+                        confirmedHoldMs = newConfirmedHold,
                         remainingActiveMs = newRemainingActive,
                         snapshotElapsedRealtimeMs = now
                     )
@@ -481,6 +514,7 @@ class PhaseEngine(
                         phaseRemainingMs = relaxDuration,
                         phaseDurationMs = relaxDuration,
                         confirmedActiveMs = newConfirmedActive,
+                        confirmedHoldMs = newConfirmedHold,
                         remainingActiveMs = newRemainingActive,
                         snapshotElapsedRealtimeMs = now
                     )
@@ -503,6 +537,7 @@ class PhaseEngine(
                             phaseRemainingMs = contractDuration,
                             phaseDurationMs = contractDuration,
                             confirmedActiveMs = newConfirmedActive,
+                            confirmedHoldMs = newConfirmedHold,
                             remainingActiveMs = newRemainingActive,
                             snapshotElapsedRealtimeMs = now
                         )
@@ -523,6 +558,7 @@ class PhaseEngine(
                                 phaseRemainingMs = interSetRestMs,
                                 phaseDurationMs = interSetRestMs,
                                 confirmedActiveMs = newConfirmedActive,
+                                confirmedHoldMs = newConfirmedHold,
                                 remainingActiveMs = newRemainingActive,
                                 snapshotElapsedRealtimeMs = now
                             )
@@ -545,6 +581,7 @@ class PhaseEngine(
                                 phaseRemainingMs = contractDuration,
                                 phaseDurationMs = contractDuration,
                                 confirmedActiveMs = newConfirmedActive,
+                                confirmedHoldMs = newConfirmedHold,
                                 remainingActiveMs = newRemainingActive,
                                 snapshotElapsedRealtimeMs = now
                             )
@@ -567,6 +604,7 @@ class PhaseEngine(
                             isInterSetRest = false,
                             phaseRemainingMs = 0L,
                             confirmedActiveMs = snapshot.totalActiveDurationMs,
+                            confirmedHoldMs = snapshot.totalHoldDurationMs,
                             remainingActiveMs = 0L,
                             snapshotElapsedRealtimeMs = now,
                             isStopDialogVisible = false
@@ -574,7 +612,7 @@ class PhaseEngine(
                         lastCheckpointActiveMs = snapshot.totalActiveDurationMs
                         onLog(
                             "STATE",
-                            "RUNNING -> COMPLETED (активное время ${snapshot.totalActiveDurationMs} мс, сигнал: ${finalSignal.labelRu})"
+                            "RUNNING -> COMPLETED (активное время ${snapshot.totalActiveDurationMs} мс, чистое сжатие ${snapshot.totalHoldDurationMs} мс, сигнал: ${finalSignal.labelRu})"
                         )
                         onCheckpoint(snapshot, CheckpointTrigger.COMPLETE)
                         emitSignal(finalSignal)
@@ -617,9 +655,13 @@ class PhaseEngine(
         if (delta in 1..schedulerDelayThresholdMs && snapshot.status == RunStatus.RUNNING) {
             val step = minOf(delta, snapshot.phaseRemainingMs - 1L).coerceAtLeast(0L)
             val newConfirmed = (snapshot.confirmedActiveMs + step).coerceAtMost(snapshot.totalActiveDurationMs)
+            val isPureContractionStep = (snapshot.currentPhase == PhaseType.CONTRACTION && !snapshot.isInterSetRest)
+            val holdDelta = if (isPureContractionStep) step else 0L
+            val newConfirmedHold = (snapshot.confirmedHoldMs + holdDelta).coerceAtMost(snapshot.totalHoldDurationMs)
             snapshot = snapshot.copy(
                 phaseRemainingMs = snapshot.phaseRemainingMs - step,
                 confirmedActiveMs = newConfirmed,
+                confirmedHoldMs = newConfirmedHold,
                 remainingActiveMs = (snapshot.totalActiveDurationMs - newConfirmed).coerceAtLeast(0L)
             )
         }
@@ -744,17 +786,30 @@ class PhaseEngine(
             SignalType.SET_COMPLETED
         }
         val activeMs = snapshot.confirmedActiveMs.coerceAtLeast(1_000L)
+        val pureHoldMs = if (snapshot.confirmedHoldMs > 0L) {
+            snapshot.confirmedHoldMs
+        } else {
+            computePureHoldMs(
+                confirmedActiveMs = activeMs,
+                contractionMs = snapshot.protocol.contractionMs,
+                relaxationMs = snapshot.protocol.relaxationMs,
+                repetitions = snapshot.protocol.repetitions,
+                setsCount = snapshot.protocol.setsCount,
+                restBetweenSetsMs = snapshot.protocol.restBetweenSetsMs
+            )
+        }
         snapshot = snapshot.copy(
             status = RunStatus.COMPLETED,
             phaseRemainingMs = 0L,
             prepRemainingMs = 0L,
             confirmedActiveMs = activeMs,
+            confirmedHoldMs = pureHoldMs,
             remainingActiveMs = 0L,
             snapshotElapsedRealtimeMs = now,
             isStopDialogVisible = false
         )
         lastCheckpointActiveMs = activeMs
-        onLog("STATE", "Сет закрыт по кнопке «Завершить» -> COMPLETED (активное время $activeMs мс)")
+        onLog("STATE", "Сет закрыт по кнопке «Завершить» -> COMPLETED (активное время $activeMs мс, чистое сжатие $pureHoldMs мс)")
         onCheckpoint(snapshot, CheckpointTrigger.COMPLETE)
         emitSignal(finalSignal)
         return snapshot
@@ -778,6 +833,8 @@ class PhaseEngine(
             phaseDurationMs = protocol.contractionMs,
             prepRemainingMs = 0L,
             confirmedActiveMs = 0L,
+            confirmedHoldMs = 0L,
+            totalHoldDurationMs = protocol.totalHoldDurationMs,
             totalActiveDurationMs = protocol.totalActiveDurationMs,
             remainingActiveMs = protocol.totalActiveDurationMs,
             snapshotElapsedRealtimeMs = now
