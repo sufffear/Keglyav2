@@ -62,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -413,6 +414,23 @@ fun TechCheckScreen(
         runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
     }
 
+    // Стабилизированный срез состояния таймера (обновляется не чаще 1 раза в секунду вместо 20 Гц / каждые 50 мс)
+    // для экранов Главная, Тренировки и Настройки, где не требуется 60fps отрисовка кольца таймера.
+    val screenSnapshot by remember {
+        derivedStateOf {
+            snapshot.copy(
+                snapshotElapsedRealtimeMs = 0L,
+                phaseRemainingMs = ((snapshot.phaseRemainingMs + 999L) / 1000L) * 1000L,
+                prepRemainingMs = ((snapshot.prepRemainingMs + 999L) / 1000L) * 1000L,
+                remainingActiveMs = ((snapshot.remainingActiveMs + 999L) / 1000L) * 1000L,
+                confirmedActiveMs = (snapshot.confirmedActiveMs / 1000L) * 1000L,
+                confirmedHoldMs = (snapshot.confirmedHoldMs / 1000L) * 1000L,
+                lastSchedulerDriftMs = 0L,
+                maxSchedulerDriftMs = 0L
+            )
+        }
+    }
+
     // Системная кнопка «Назад» предсказуемо возвращает пользователя без потери активного подхода
     BackHandler(enabled = currentDestination != VelarisNavDestination.HOME) {
         if (currentDestination == VelarisNavDestination.DIAGNOSTICS) {
@@ -563,7 +581,7 @@ fun TechCheckScreen(
                             VelarisNavDestination.HOME,
                             VelarisNavDestination.READER -> {
                                 VelarisHomeScreen(
-                                    snapshot = snapshot,
+                                    snapshot = screenSnapshot,
                                     settings = settings,
                                     dailySlots = dailySlots,
                                     freeTemplates = freeTemplates,
@@ -616,7 +634,7 @@ fun TechCheckScreen(
 
                             VelarisNavDestination.PLAN -> {
                                 VelarisPlanScreen(
-                                    snapshot = snapshot,
+                                    snapshot = screenSnapshot,
                                     settings = settings,
                                     dailySlots = dailySlots,
                                     freeTemplates = freeTemplates,
@@ -716,7 +734,7 @@ fun TechCheckScreen(
                             VelarisNavDestination.SETTINGS -> {
                                 VelarisSettingsScreen(
                                     settings = settings,
-                                    snapshot = snapshot,
+                                    snapshot = screenSnapshot,
                                     storyState = storyState,
                                     pendingRestorePreview = pendingRestorePreview,
                                     backupOperationBanner = backupOperationBanner,
@@ -1930,9 +1948,3 @@ private fun StopWorkoutConfirmDialog(
     )
 }
 
-internal fun formatDurationCompact(ms: Long): String {
-    val totalSec = ((ms + 999L) / 1000L).coerceAtLeast(0L)
-    val min = totalSec / 60L
-    val sec = totalSec % 60L
-    return String.format(Locale.US, "%d:%02d", min, sec)
-}

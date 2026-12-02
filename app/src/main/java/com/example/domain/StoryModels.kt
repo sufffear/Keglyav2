@@ -847,6 +847,9 @@ object MarkdownNovelParser {
         return steps
     }
 
+    private val IMAGE_REGEX = Regex("""!\[([^\]]*)]\(([^)]*)\)""")
+    private val LINK_REGEX = Regex("""\[([^\]]+)]\(([^)]*)\)""")
+
     /**
      * Преобразует встроенную Markdown-разметку (`**жирный**`, `*курсив*`, `***жирный курсив***`, `` `код` ``,
      * `![alt](url)`, `[текст](url)`) в чистый авторский текст `plainText` и список диапазонов оформления `NovelInlineSpan`.
@@ -860,15 +863,13 @@ object MarkdownNovelParser {
         if (rawMarkdown.isEmpty()) return "" to emptyList()
 
         // 1. Безопасно заменяем внешние изображения ![alt](url) -> [Изображение: alt] без сетевых обращений
-        val imageRegex = Regex("""!\[([^\]]*)]\(([^)]*)\)""")
-        var preProcessed = imageRegex.replace(rawMarkdown) { match ->
+        var preProcessed = IMAGE_REGEX.replace(rawMarkdown) { match ->
             val alt = match.groupValues[1].trim().ifEmpty { "иллюстрация" }
             "[Изображение: $alt]"
         }
 
         // 2. Безопасно преобразуем ссылки [текст](url) -> текст
-        val linkRegex = Regex("""\[([^\]]+)]\(([^)]*)\)""")
-        preProcessed = linkRegex.replace(preProcessed) { match ->
+        preProcessed = LINK_REGEX.replace(preProcessed) { match ->
             match.groupValues[1]
         }
 

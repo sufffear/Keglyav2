@@ -449,15 +449,9 @@ class WorkoutPersistenceRepository(
             }
         }
 
-        fun buildSummaryForDate(date: LocalDate): WeeklyDaySummary {
-            val key = date.format(DateTimeFormatter.ISO_LOCAL_DATE)
-            val daySlots = realSlotsByDate[key].orEmpty()
-            val dayCompletions = realCompletionsByDate[key].orEmpty()
-            val plannedCompletions = dayCompletions.filter { !it.isFreeMode }
-            val freeCompletions = dayCompletions.filter { it.isFreeMode }
-            val completedSlotIds = dayCompletions.map { it.slotId }.toSet()
-
-            val completedSessions = dayCompletions.map { comp ->
+        // Предварительный однократный расчёт CompletedSessionItem по всем реальным завершениям
+        val sessionsByDate = realCompletionsByDate.mapValues { (_, dayCompletions) ->
+            dayCompletions.map { comp ->
                 CompletedSessionItem(
                     id = comp.runId.ifBlank { comp.slotId },
                     titleRu = resolveCompletionTitleRu(comp),
@@ -466,8 +460,21 @@ class WorkoutPersistenceRepository(
                     holdSeconds = computeCompletionHoldSeconds(comp)
                 )
             }
-            val completedTitles = completedSessions.map { it.titleRu }
+        }
 
+        fun buildSummaryForDate(date: LocalDate, key: String = date.format(DateTimeFormatter.ISO_LOCAL_DATE)): WeeklyDaySummary {
+            val daySlots = realSlotsByDate[key].orEmpty()
+            val dayCompletions = realCompletionsByDate[key].orEmpty()
+            val completedSessions = sessionsByDate[key].orEmpty()
+            var plannedCount = 0
+            var freeCount = 0
+            val completedSlotIds = HashSet<String>(dayCompletions.size)
+            for (comp in dayCompletions) {
+                if (comp.isFreeMode) freeCount++ else plannedCount++
+                completedSlotIds.add(comp.slotId)
+            }
+
+            val completedTitles = completedSessions.map { it.titleRu }
             val holdSecondsForDay = completedSessions.sumOf { it.holdSeconds }
             val totalSecondsForDay = completedSessions.sumOf { it.durationSeconds }
 
@@ -496,8 +503,8 @@ class WorkoutPersistenceRepository(
                 isToday = (key == todayDateStr),
                 completedCount = dayCompletions.size,
                 assignedCount = daySlots.size.coerceAtLeast(9),
-                plannedCompletedCount = plannedCompletions.size,
-                freeCompletedCount = freeCompletions.size,
+                plannedCompletedCount = plannedCount,
+                freeCompletedCount = freeCount,
                 completedTitlesRu = completedTitles,
                 holdSecondsTotal = holdSecondsForDay,
                 totalWorkoutSeconds = totalSecondsForDay,
@@ -508,23 +515,26 @@ class WorkoutPersistenceRepository(
             )
         }
 
-        val heatmapSummaries = heatmapDates.map { date -> buildSummaryForDate(date) }
-
         val calendarMap = mutableMapOf<String, WeeklyDaySummary>()
         val earliestMonthStart = baseDate.withDayOfMonth(1).minusMonths(5)
         val latestMonthEnd = baseDate.withDayOfMonth(baseDate.lengthOfMonth())
         var calCursor = earliestMonthStart
         while (!calCursor.isAfter(latestMonthEnd)) {
-            val summary = buildSummaryForDate(calCursor)
-            calendarMap[summary.localDate] = summary
+            val key = calCursor.format(DateTimeFormatter.ISO_LOCAL_DATE)
+            calendarMap[key] = buildSummaryForDate(calCursor, key)
             calCursor = calCursor.plusDays(1)
         }
         (realCompletionsByDate.keys + effectiveFrozenDates + listOfNotNull(selectedDateStr)).forEach { dateStr ->
             if (dateStr !in calendarMap) {
                 runCatching { LocalDate.parse(dateStr) }.getOrNull()?.let { parsed ->
-                    calendarMap[dateStr] = buildSummaryForDate(parsed)
+                    calendarMap[dateStr] = buildSummaryForDate(parsed, dateStr)
                 }
             }
+        }
+
+        val heatmapSummaries = heatmapDates.mapIndexed { idx, date ->
+            val key = heatmapKeys[idx]
+            calendarMap.getOrPut(key) { buildSummaryForDate(date, key) }
         }
 
         val last7Days = heatmapSummaries.takeLast(7)
@@ -538,9 +548,15 @@ class WorkoutPersistenceRepository(
         val totalAllTime = allRealCompletions.size
         val totalHoldWeek = last7Days.sumOf { it.holdSecondsTotal }
         val prevWeekHoldSeconds = prev7Days.sumOf { it.holdSecondsTotal }
-        val totalHoldAllTime = allRealCompletions.sumOf { computeCompletionHoldSeconds(it) }
+        var totalHoldAllTime = 0
+        var totalWorkoutAllTime = 0
+        for (sessions in sessionsByDate.values) {
+            for (s in sessions) {
+                totalHoldAllTime += s.holdSeconds
+                totalWorkoutAllTime += s.durationSeconds
+            }
+        }
         val totalWorkoutWeek = last7Days.sumOf { it.totalWorkoutSeconds }
-        val totalWorkoutAllTime = allRealCompletions.sumOf { computeCompletionTotalSeconds(it) }
 
         val weekHoldDeltaSec = totalHoldWeek - prevWeekHoldSeconds
         val weekSessDelta = totalWeek - prevWeekCompletions
@@ -631,53 +647,9 @@ class WorkoutPersistenceRepository(
         val activeDaysMonth = heatmapSummaries.count { it.completedCount > 0 }
 
         // Коллекционная витрина «Жетоны рубежей»
-        val rawMilestones = listOf(
-            StreakMilestoneInfo(
-                targetDays = 3,
-                titleRu = "Искра ритма",
-                badgeEmoji = "🔥",
-                descriptionRu = "3 дня подряд: запуск нейромышечного отклика и включение базовой привычки."
-            ),
-            StreakMilestoneInfo(
-                targetDays = 7,
-                titleRu = "Железная неделя",
-                badgeEmoji = "⚡",
-                descriptionRu = "7 дней подряд: полная неделя дисциплины и уверенный контроль быстрых сжиманий."
-            ),
-            StreakMilestoneInfo(
-                targetDays = 14,
-                titleRu = "Двойной контур",
-                badgeEmoji = "🛡️",
-                descriptionRu = "14 дней подряд: синхронное укрепление быстрых и медленных мышечных волокон."
-            ),
-            StreakMilestoneInfo(
-                targetDays = 21,
-                titleRu = "Нейро-привычка",
-                badgeEmoji = "💎",
-                descriptionRu = "21 день подряд: тренировки стали автоматическим утренним, дневным и вечерним ритуалом."
-            ),
-            StreakMilestoneInfo(
-                targetDays = 30,
-                titleRu = "Мастер контроля",
-                badgeEmoji = "👑",
-                descriptionRu = "30 дней подряд: месяц без обрыва цепи и высокая выносливость на 25-секундных удержаниях."
-            ),
-            StreakMilestoneInfo(
-                targetDays = 60,
-                titleRu = "Титан тонуса",
-                badgeEmoji = "🏆",
-                descriptionRu = "60 дней подряд: глубокий мышечный тонус и эталонная стабильность."
-            ),
-            StreakMilestoneInfo(
-                targetDays = 100,
-                titleRu = "Легенда Velaris",
-                badgeEmoji = "🌟",
-                descriptionRu = "100 дней подряд: высший титул дисциплины и мастерства Velaris."
-            )
-        )
-        val nextMilestoneRaw = rawMilestones.firstOrNull { it.targetDays > currentStreak } ?: rawMilestones.last()
+        val nextMilestoneRaw = RAW_MILESTONES.firstOrNull { it.targetDays > currentStreak } ?: RAW_MILESTONES.last()
         val maxUnlockedStreak = maxOf(currentStreak, bestStreak)
-        val milestones = rawMilestones.map { m ->
+        val milestones = RAW_MILESTONES.map { m ->
             m.copy(
                 isUnlocked = maxUnlockedStreak >= m.targetDays,
                 isCurrentTarget = m.targetDays == nextMilestoneRaw.targetDays && maxUnlockedStreak < m.targetDays
@@ -1092,5 +1064,50 @@ class WorkoutPersistenceRepository(
         const val DEMO_PLAN_ZERO_SLOTS = "demo_plan_zero_slots"
         const val REAL_PLAN_STANDARD_3 = "real_plan_standard_3"
         const val REAL_PLAN_CURRENT_VERSION = 2
+
+        private val RAW_MILESTONES = listOf(
+            StreakMilestoneInfo(
+                targetDays = 3,
+                titleRu = "Искра ритма",
+                badgeEmoji = "🔥",
+                descriptionRu = "3 дня подряд: запуск нейромышечного отклика и включение базовой привычки."
+            ),
+            StreakMilestoneInfo(
+                targetDays = 7,
+                titleRu = "Железная неделя",
+                badgeEmoji = "⚡",
+                descriptionRu = "7 дней подряд: полная неделя дисциплины и уверенный контроль быстрых сжиманий."
+            ),
+            StreakMilestoneInfo(
+                targetDays = 14,
+                titleRu = "Двойной контур",
+                badgeEmoji = "🛡️",
+                descriptionRu = "14 дней подряд: синхронное укрепление быстрых и медленных мышечных волокон."
+            ),
+            StreakMilestoneInfo(
+                targetDays = 21,
+                titleRu = "Нейро-привычка",
+                badgeEmoji = "💎",
+                descriptionRu = "21 день подряд: тренировки стали автоматическим утренним, дневным и вечерним ритуалом."
+            ),
+            StreakMilestoneInfo(
+                targetDays = 30,
+                titleRu = "Мастер контроля",
+                badgeEmoji = "👑",
+                descriptionRu = "30 дней подряд: месяц без обрыва цепи и высокая выносливость на 25-секундных удержаниях."
+            ),
+            StreakMilestoneInfo(
+                targetDays = 60,
+                titleRu = "Титан тонуса",
+                badgeEmoji = "🏆",
+                descriptionRu = "60 дней подряд: глубокий мышечный тонус и эталонная стабильность."
+            ),
+            StreakMilestoneInfo(
+                targetDays = 100,
+                titleRu = "Легенда Velaris",
+                badgeEmoji = "🌟",
+                descriptionRu = "100 дней подряд: высший титул дисциплины и мастерства Velaris."
+            )
+        )
     }
 }
