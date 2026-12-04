@@ -39,7 +39,7 @@ internal class WorkoutSession(
     clock: MonotonicClock,
     private val wallTimeMs: () -> Long,
     private val save: (CompletedWorkout) -> Boolean,
-    private val cue: (SignalType) -> Unit,
+    private val cue: (WorkoutCue) -> Unit,
     private val cancelCue: () -> Unit
 ) {
     private val mutableState = MutableStateFlow(WorkoutScreenState())
@@ -54,7 +54,8 @@ internal class WorkoutSession(
         resumeWithPreparation = false,
         onSignal = { signal, _, _ ->
             when (signal) {
-                SignalType.CONTRACTION, SignalType.RELAXATION -> cue(signal)
+                SignalType.CONTRACTION -> cue(WorkoutCue.CONTRACTION)
+                SignalType.RELAXATION -> cue(WorkoutCue.RELAXATION)
                 SignalType.PAUSED -> cancelCue()
                 else -> Unit
             }
@@ -117,7 +118,7 @@ internal class WorkoutSession(
 
     fun serviceEnded() {
         engine.interrupt("Фоновый сервис остановлен системой", includePaused = true)
-        publish()
+        publish(playTerminalCue = false)
     }
 
     fun dismissResult() {
@@ -141,12 +142,20 @@ internal class WorkoutSession(
         return (snapshot.snapshotElapsedRealtimeMs + untilDisplayChanges - nowMs).coerceAtLeast(0)
     }
 
-    private fun publish() {
+    private fun publish(playTerminalCue: Boolean = true) {
         val snapshot = engine.currentSnapshot()
         val remaining = if (snapshot.prepRemainingMs > 0) {
             snapshot.prepRemainingMs
         } else {
             snapshot.phaseRemainingMs
+        }
+        val previousStatus = mutableState.value.status
+        if (playTerminalCue && snapshot.status != previousStatus) {
+            when (snapshot.status) {
+                RunStatus.COMPLETED -> cue(WorkoutCue.COMPLETED)
+                RunStatus.INTERRUPTED -> cue(WorkoutCue.INTERRUPTED)
+                else -> Unit
+            }
         }
         mutableState.value = WorkoutScreenState(
             status = snapshot.status,

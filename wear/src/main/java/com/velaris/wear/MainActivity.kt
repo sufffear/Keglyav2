@@ -60,10 +60,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by app.session.state.collectAsStateWithLifecycle()
             var showingHistory by rememberSaveable { mutableStateOf(false) }
+            var showingSettings by rememberSaveable { mutableStateOf(false) }
             MaterialTheme(colors = VelarisColors) {
                 when {
                     state.status != RunStatus.IDLE -> WorkoutScreen(state, app.session)
                     showingHistory -> HistoryScreen(app.history) { showingHistory = false }
+                    showingSettings -> SignalSettingsScreen(
+                        settings = app.signalSettings,
+                        signals = app.signals,
+                        delayedTest = { cue ->
+                            ContextCompat.startForegroundService(
+                                this,
+                                Intent(this, WorkoutService::class.java)
+                                    .putExtra(WorkoutService.EXTRA_TEST_CUE, cue.name)
+                            )
+                        },
+                        onBack = { showingSettings = false }
+                    )
                     else -> ProgramsScreen(
                         onProgram = { programId ->
                             ContextCompat.startForegroundService(
@@ -72,7 +85,8 @@ class MainActivity : ComponentActivity() {
                                     .putExtra(WorkoutService.EXTRA_PROGRAM, programId)
                             )
                         },
-                        onHistory = { showingHistory = true }
+                        onHistory = { showingHistory = true },
+                        onSettings = { showingSettings = true }
                     )
                 }
             }
@@ -93,7 +107,7 @@ private val VelarisColors = Colors(
 )
 
 @Composable
-internal fun ProgramsScreen(onProgram: (String) -> Unit, onHistory: () -> Unit) {
+internal fun ProgramsScreen(onProgram: (String) -> Unit, onHistory: () -> Unit, onSettings: () -> Unit) {
     val listState = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = listState) }) {
         ScalingLazyColumn(
@@ -115,6 +129,7 @@ internal fun ProgramsScreen(onProgram: (String) -> Unit, onHistory: () -> Unit) 
                 }
             }
             item { ActionChip("История", onHistory) }
+            item { ActionChip("Настройки", onSettings) }
         }
     }
 }

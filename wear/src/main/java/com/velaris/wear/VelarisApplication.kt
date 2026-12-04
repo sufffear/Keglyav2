@@ -3,21 +3,15 @@ package com.velaris.wear
 import android.app.Application
 import android.database.sqlite.SQLiteException
 import android.os.SystemClock
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
-import android.os.VibratorManager
 import android.util.Log
-import com.example.domain.SignalType
 
 class VelarisApplication : Application() {
     internal val history by lazy { WorkoutHistory(this) }
 
-    internal val session by lazy {
-        val vibrator = getSystemService(VibratorManager::class.java).defaultVibrator
-        val cueAttributes = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION)
-        val contraction = VibrationEffect.createOneShot(160, VibrationEffect.DEFAULT_AMPLITUDE)
-        val rest = VibrationEffect.createWaveform(longArrayOf(0, 65, 75, 65), -1)
+    internal val signalSettings by lazy { SignalSettings(this) }
+    internal val signals by lazy { WorkoutSignals(this) }
 
+    internal val session by lazy {
         WorkoutSession(
             clock = SystemClock::elapsedRealtime,
             wallTimeMs = System::currentTimeMillis,
@@ -30,10 +24,8 @@ class VelarisApplication : Application() {
                     false
                 }
             },
-            cue = { signal ->
-                vibrator.vibrate(if (signal == SignalType.CONTRACTION) contraction else rest, cueAttributes)
-            },
-            cancelCue = vibrator::cancel
+            cue = { signals.play(it, signalSettings.options.value) },
+            cancelCue = signals::cancel
         )
     }
 }

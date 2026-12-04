@@ -1,0 +1,86 @@
+package com.velaris.wear
+
+import android.content.Intent
+import android.os.Looper
+import android.os.VibrationAttributes
+import android.os.VibratorManager
+import androidx.test.core.app.ApplicationProvider
+import com.example.domain.RunStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class WorkoutSignalsTest {
+    private val app = ApplicationProvider.getApplicationContext<VelarisApplication>()
+
+    @Test
+    fun settingsPersistIndependentSwitchesAndEachSelectedPattern() {
+        val settings = SignalSettings(app)
+        assertEquals(SignalOptions(), settings.options.value)
+        val chosen = SignalOptions(
+            vibration = false,
+            sound = true,
+            mode = VibrationMode.NOTIFICATION,
+            extended = setOf(WorkoutCue.RELAXATION, WorkoutCue.INTERRUPTED)
+        )
+        settings.update(chosen)
+        assertEquals(chosen, SignalSettings(app).options.value)
+    }
+
+    @Test
+    fun patternsAreDistinctAndPhaseCuesFitEvenWithSchedulerDelay() {
+        val patterns = WorkoutCue.entries.flatMap { listOf(it.standard, it.extended) }
+        assertEquals(8, patterns.distinct().size)
+        assertTrue(patterns.all { it.sum() < 1_000 && it.first() == 0L })
+        val phasePatterns = listOf(WorkoutCue.CONTRACTION, WorkoutCue.RELAXATION)
+            .flatMap { listOf(it.standard, it.extended) }
+        assertTrue(phasePatterns.all { it.sum() + 300 < 1_000 })
+    }
+
+    @Test
+    fun delayedTestUsesServiceAndStopsAfterPlaybackWithoutStartingAWorkout() {
+        val vibrator = shadowOf(app.getSystemService(VibratorManager::class.java).defaultVibrator)
+        vibrator.setHasVibrator(true)
+        val intent = Intent(app, WorkoutService::class.java)
+            .putExtra(WorkoutService.EXTRA_TEST_CUE, WorkoutCue.CONTRACTION.name)
+        val controller = Robolectric.buildService(WorkoutService::class.java, intent)
+            .create().startCommand(0, 1)
+        val service = shadowOf(controller.get())
+        val looper = shadowOf(Looper.getMainLooper())
+
+        looper.idleFor(Duration.ofMillis(4_999))
+        assertFalse(vibrator.isVibrating)
+        assertFalse(service.isStoppedBySelf)
+        looper.idleFor(Duration.ofMillis(1))
+        assertTrue(vibrator.isVibrating)
+        assertEquals(VibrationAttributes.USAGE_ALARM, (vibrator.vibrationAttributesFromLastVibration as VibrationAttributes).usage)
+        assertFalse(service.isStoppedBySelf)
+        looper.idleFor(Duration.ofMillis(240))
+        assertTrue(service.isStoppedBySelf)
+        assertEquals(RunStatus.IDLE, app.session.state.value.status)
+        assertTrue(app.history.list().isEmpty())
+        controller.destroy()
+    }
+
+    @Test
+    fun vibrationSwitchControlsActualAndroidRequest() {
+        val vibrator = shadowOf(app.getSystemService(VibratorManager::class.java).defaultVibrator)
+        vibrator.setHasVibrator(true)
+        app.signals.play(WorkoutCue.RELAXATION, SignalOptions(vibration = false))
+        assertFalse(vibrator.isVibrating)
+        app.signals.play(WorkoutCue.RELAXATION, SignalOptions(mode = VibrationMode.NOTIFICATION))
+        assertTrue(vibrator.isVibrating)
+        assertEquals(VibrationAttributes.USAGE_NOTIFICATION, (vibrator.vibrationAttributesFromLastVibration as VibrationAttributes).usage)
+        app.signals.cancel()
+        assertFalse(vibrator.isVibrating)
+    }
+}

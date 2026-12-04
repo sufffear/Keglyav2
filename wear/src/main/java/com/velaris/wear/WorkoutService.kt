@@ -14,9 +14,18 @@ import android.os.SystemClock
 import com.example.domain.RunStatus
 
 class WorkoutService : Service() {
-    private val session get() = (application as VelarisApplication).session
+    private val app get() = application as VelarisApplication
+    private val session get() = app.session
     private val handler = Handler(Looper.getMainLooper())
     private val update = Runnable { session.tick() }
+    private val finish = Runnable { syncExecution() }
+    private var diagnosticCue: WorkoutCue? = null
+    private val playDiagnostic = Runnable {
+        val cue = diagnosticCue ?: return@Runnable
+        diagnosticCue = null
+        app.signals.play(cue, app.signalSettings.options.value)
+        syncExecution()
+    }
     private lateinit var wakeLock: PowerManager.WakeLock
     private var activeNotificationStatus: RunStatus? = null
 
@@ -32,8 +41,20 @@ class WorkoutService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val program = watchPrograms.firstOrNull { it.id == intent?.getStringExtra(EXTRA_PROGRAM) }
-        startForeground(NOTIFICATION_ID, notification(paused = false))
-        if (program != null) session.start(program)
+        val testCue = WorkoutCue.entries.firstOrNull { it.name == intent?.getStringExtra(EXTRA_TEST_CUE) }
+        val diagnostic = testCue != null && session.state.value.status == RunStatus.IDLE
+        startForeground(NOTIFICATION_ID, notification(paused = false, diagnostic = diagnostic))
+        if (diagnostic) {
+            handler.removeCallbacks(playDiagnostic)
+            app.signals.cancel()
+            diagnosticCue = testCue
+            handler.postDelayed(playDiagnostic, TEST_DELAY_MS)
+        } else if (program != null) {
+            if (session.state.value.status == RunStatus.IDLE) app.signals.cancel()
+            diagnosticCue = null
+            handler.removeCallbacks(playDiagnostic)
+            session.start(program)
+        }
         syncExecution()
         return START_NOT_STICKY
     }
@@ -42,7 +63,8 @@ class WorkoutService : Service() {
 
     override fun onDestroy() {
         session.onStateChanged = null
-        handler.removeCallbacks(update)
+        handler.removeCallbacksAndMessages(null)
+        app.signals.release()
         if (wakeLock.isHeld) wakeLock.release()
         session.serviceEnded()
         super.onDestroy()
@@ -50,20 +72,27 @@ class WorkoutService : Service() {
 
     private fun syncExecution() {
         handler.removeCallbacks(update)
+        handler.removeCallbacks(finish)
         val status = session.state.value.status
         val running = status == RunStatus.PREPARING || status == RunStatus.RUNNING
         val paused = status == RunStatus.PAUSED
-        if (running) {
+        val outputMs = if (running || paused) 0L else app.signals.remainingMs
+        if (running || diagnosticCue != null || outputMs > 0) {
             if (!wakeLock.isHeld) {
-                // A single uninterrupted attempt fits within this 11-minute timeout.
+                // A single uninterrupted attempt and its final cue fit within this timeout.
                 wakeLock.acquire(11 * 60_000L)
             }
-            handler.postDelayed(update, session.delayToNextUpdate(SystemClock.elapsedRealtime()))
         } else if (wakeLock.isHeld) {
             wakeLock.release()
         }
+        if (running) handler.postDelayed(update, session.delayToNextUpdate(SystemClock.elapsedRealtime()))
 
         if (!running && !paused) {
+            if (diagnosticCue != null) return
+            if (outputMs > 0) {
+                handler.postDelayed(finish, outputMs)
+                return
+            }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         } else if (status != activeNotificationStatus) {
@@ -73,7 +102,7 @@ class WorkoutService : Service() {
         }
     }
 
-    private fun notification(paused: Boolean): Notification {
+    private fun notification(paused: Boolean, diagnostic: Boolean = false): Notification {
         val open = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java)
@@ -83,7 +112,13 @@ class WorkoutService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_velaris)
             .setContentTitle("Velaris")
-            .setContentText(if (paused) "Тренировка на паузе" else "Идёт тренировка")
+            .setContentText(
+                when {
+                    diagnostic -> "Проверка сигнала"
+                    paused -> "Тренировка на паузе"
+                    else -> "Идёт тренировка"
+                }
+            )
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
@@ -93,6 +128,8 @@ class WorkoutService : Service() {
 
     companion object {
         internal const val EXTRA_PROGRAM = "program"
+        internal const val EXTRA_TEST_CUE = "test_cue"
+        internal const val TEST_DELAY_MS = 5_000L
         private const val CHANNEL_ID = "workout"
         private const val NOTIFICATION_ID = 1
     }

@@ -39,10 +39,15 @@ class RoundLayoutTest {
     fun allProgramsAndHistoryAreReachableInTheRoundList() {
         var selected: String? = null
         var historyOpened = false
+        var settingsOpened = false
         compose.setContent {
             Box(Modifier.size(192.dp).clip(CircleShape)) {
                 MaterialTheme {
-                    ProgramsScreen(onProgram = { selected = it }, onHistory = { historyOpened = true })
+                    ProgramsScreen(
+                        onProgram = { selected = it },
+                        onHistory = { historyOpened = true },
+                        onSettings = { settingsOpened = true }
+                    )
                 }
             }
         }
@@ -62,6 +67,9 @@ class RoundLayoutTest {
         list.performScrollToIndex(4)
         compose.onNodeWithText("История").assertIsDisplayed().performClick()
         compose.runOnIdle { assertTrue(historyOpened) }
+        list.performScrollToIndex(5)
+        compose.onNodeWithText("Настройки").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(settingsOpened) }
     }
 
     @Test

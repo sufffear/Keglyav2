@@ -1,0 +1,168 @@
+package com.velaris.wear
+
+import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.ListHeader
+import androidx.wear.compose.material.PositionIndicator
+import androidx.wear.compose.material.Scaffold
+import androidx.wear.compose.material.Switch
+import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.ToggleChip
+import kotlinx.coroutines.delay
+
+@Composable
+internal fun SignalSettingsScreen(
+    settings: SignalSettings,
+    signals: WorkoutSignals,
+    delayedTest: (WorkoutCue) -> Unit,
+    onBack: () -> Unit
+) {
+    val options by settings.options.collectAsStateWithLifecycle()
+    var selected by rememberSaveable { mutableStateOf<WorkoutCue?>(null) }
+    val cue = selected
+    val back = {
+        if (selected == null) onBack() else selected = null
+    }
+    BackHandler(onBack = back)
+    if (cue == null) {
+        val view = LocalView.current
+        SignalList("Настройки") {
+            item {
+                SignalToggle("Вибрация", options.vibration) { checked ->
+                    if (!checked) signals.cancel()
+                    settings.update(options.copy(vibration = checked))
+                }
+            }
+            item {
+                SignalToggle("Звук", options.sound) { checked ->
+                    if (!checked) signals.release()
+                    settings.update(options.copy(sound = checked))
+                }
+            }
+            item {
+                SignalChip("Режим вибрации", options.mode.title) {
+                    val mode = if (options.mode == VibrationMode.TIMER) {
+                        VibrationMode.NOTIFICATION
+                    } else {
+                        VibrationMode.TIMER
+                    }
+                    settings.update(options.copy(mode = mode))
+                }
+            }
+            WorkoutCue.entries.forEach { event ->
+                item(key = event.name) {
+                    SignalChip(event.title, patternName(event in options.extended)) { selected = event }
+                }
+            }
+            item {
+                SignalChip("Системный отклик", enabled = options.vibration) {
+                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                }
+            }
+            item { SignalChip("К программам", onClick = onBack) }
+        }
+    } else {
+        var waiting by remember(cue) { mutableStateOf(false) }
+        LaunchedEffect(waiting) {
+            if (waiting) {
+                delay(WorkoutService.TEST_DELAY_MS)
+                waiting = false
+            }
+        }
+        val hasOutput = options.sound || options.vibration
+        SignalList(cue.title) {
+            item {
+                SignalChip("Рисунок", patternName(cue in options.extended)) {
+                    val extended = if (cue in options.extended) options.extended - cue else options.extended + cue
+                    settings.update(options.copy(extended = extended))
+                }
+            }
+            item {
+                SignalChip("Проверить", enabled = hasOutput && !waiting) { signals.play(cue, options) }
+            }
+            item {
+                SignalChip("Тест через 5 с", enabled = hasOutput && !waiting) {
+                    delayedTest(cue)
+                    waiting = true
+                }
+            }
+            if (waiting || !hasOutput) {
+                item {
+                    Text(
+                        if (waiting) "Можно погасить экран" else "Включите звук или вибрацию",
+                        modifier = Modifier.fillMaxWidth(0.76f),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+            item { SignalChip("Назад", onClick = back) }
+        }
+    }
+}
+
+private fun patternName(extended: Boolean): String = if (extended) "Длиннее" else "Обычный"
+
+@Composable
+private fun SignalList(title: String, items: ScalingLazyListScope.() -> Unit) {
+    val state = rememberScalingLazyListState()
+    Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = state) }) {
+        ScalingLazyColumn(
+            state = state,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            item { ListHeader { Text(title) } }
+            items()
+        }
+    }
+}
+
+@Composable
+private fun SignalToggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    ToggleChip(
+        checked = checked,
+        onCheckedChange = change,
+        modifier = Modifier.fillMaxWidth(0.82f),
+        label = { Text(title) },
+        toggleControl = { Switch(checked = checked) }
+    )
+}
+
+@Composable
+private fun SignalChip(
+    title: String,
+    detail: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Chip(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(0.82f),
+        label = { Text(title) },
+        secondaryLabel = detail?.let { { Text(it) } },
+        colors = ChipDefaults.secondaryChipColors()
+    )
+}

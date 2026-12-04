@@ -2,7 +2,6 @@ package com.velaris.wear
 
 import com.example.domain.PhaseType
 import com.example.domain.RunStatus
-import com.example.domain.SignalType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,7 +10,7 @@ import org.junit.Test
 class WorkoutSessionTest {
     private var now = 0L
     private val saved = mutableListOf<CompletedWorkout>()
-    private val cues = mutableListOf<SignalType>()
+    private val cues = mutableListOf<WorkoutCue>()
     private var cancellations = 0
     private val session = WorkoutSession(
         clock = { now },
@@ -44,7 +43,7 @@ class WorkoutSessionTest {
                 assertEquals(seconds, state.seconds)
                 advance(1_000)
             }
-            assertEquals(listOf(SignalType.CONTRACTION), cues)
+            assertEquals(listOf(WorkoutCue.CONTRACTION), cues)
             repeat(cycles.toInt()) { repetition ->
                 assertEquals(repetition + 1, state.cycle)
                 assertEquals(RunStatus.RUNNING, state.status)
@@ -62,7 +61,7 @@ class WorkoutSessionTest {
             assertEquals(RunStatus.COMPLETED, state.status)
             advance(1_000)
             advance(1_000)
-            assertEquals(List(cycles.toInt()) { listOf(SignalType.CONTRACTION, SignalType.RELAXATION) }.flatten(), cues)
+            assertEquals(List(cycles.toInt()) { listOf(WorkoutCue.CONTRACTION, WorkoutCue.RELAXATION) }.flatten() + WorkoutCue.COMPLETED, cues)
             assertEquals(index + 1, saved.size)
             assertEquals(program.titleRu, saved.last().title)
             assertEquals(duration, saved.last().durationMs)
@@ -80,7 +79,7 @@ class WorkoutSessionTest {
         assertEquals(RunStatus.PAUSED, state.status)
         assertEquals(1, cancellations)
         advance(60_000)
-        assertEquals(listOf(SignalType.CONTRACTION), cues)
+        assertEquals(listOf(WorkoutCue.CONTRACTION), cues)
         session.start(watchPrograms.last())
         assertEquals(100, state.cycles)
         session.resume()
@@ -89,7 +88,7 @@ class WorkoutSessionTest {
         assertEquals(PhaseType.CONTRACTION, state.phase)
         advance(1)
         assertEquals(PhaseType.RELAXATION, state.phase)
-        assertEquals(listOf(SignalType.CONTRACTION, SignalType.RELAXATION), cues)
+        assertEquals(listOf(WorkoutCue.CONTRACTION, WorkoutCue.RELAXATION), cues)
         assertTrue(saved.isEmpty())
     }
 
@@ -116,6 +115,7 @@ class WorkoutSessionTest {
         session.requestStop()
         session.confirmStop()
         assertEquals(RunStatus.STOPPED, state.status)
+        assertEquals(listOf(WorkoutCue.CONTRACTION), cues)
         advance(1_000_000)
         assertTrue(saved.isEmpty())
     }
@@ -126,11 +126,12 @@ class WorkoutSessionTest {
         advance(3_000)
         advance(2_050)
         assertEquals(RunStatus.INTERRUPTED, state.status)
-        assertEquals(listOf(SignalType.CONTRACTION), cues)
+        assertEquals(listOf(WorkoutCue.CONTRACTION, WorkoutCue.INTERRUPTED), cues)
         assertEquals(1, cancellations)
         session.resume()
         advance(1_000_000)
         assertEquals(RunStatus.INTERRUPTED, state.status)
+        assertEquals(listOf(WorkoutCue.CONTRACTION, WorkoutCue.INTERRUPTED), cues)
         assertTrue(saved.isEmpty())
         session.dismissResult()
         assertEquals(RunStatus.IDLE, state.status)
@@ -145,7 +146,7 @@ class WorkoutSessionTest {
         assertEquals(PhaseType.RELAXATION, state.phase)
         advance(3_000)
         assertEquals(RunStatus.COMPLETED, state.status)
-        assertEquals(listOf(SignalType.CONTRACTION, SignalType.RELAXATION), cues)
+        assertEquals(listOf(WorkoutCue.CONTRACTION, WorkoutCue.RELAXATION, WorkoutCue.COMPLETED), cues)
         assertEquals(program.totalActiveDurationMs, saved.single().durationMs)
     }
 
