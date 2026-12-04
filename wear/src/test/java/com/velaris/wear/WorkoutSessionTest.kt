@@ -1,0 +1,169 @@
+package com.velaris.wear
+
+import com.example.domain.PhaseType
+import com.example.domain.RunStatus
+import com.example.domain.SignalType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WorkoutSessionTest {
+    private var now = 0L
+    private val saved = mutableListOf<CompletedWorkout>()
+    private val cues = mutableListOf<SignalType>()
+    private var cancellations = 0
+    private val session = WorkoutSession(
+        clock = { now },
+        wallTimeMs = { 1_800_000_000_000 },
+        save = { saved.add(it) },
+        cue = { cues.add(it) },
+        cancelCue = { cancellations++ }
+    )
+    private val state get() = session.state.value
+
+    @Test
+    fun presetsCompleteEveryCycleIncludingFinalRestAndSaveOnce() {
+        val expected = listOf(
+            listOf(100L, 1_000L, 1_000L, 200_000L),
+            listOf(10L, 25_000L, 10_000L, 350_000L),
+            listOf(10L, 45_000L, 15_000L, 600_000L)
+        )
+        assertEquals(3, watchPrograms.size)
+        watchPrograms.zip(expected).forEachIndexed { index, (program, values) ->
+            val (cycles, contraction, rest, duration) = values
+            assertEquals(cycles, program.repetitions.toLong())
+            assertEquals(contraction, program.contractionMs)
+            assertEquals(rest, program.relaxationMs)
+            assertEquals(duration, program.totalActiveDurationMs)
+            val startedAt = now
+            session.start(program)
+            cues.clear()
+            for (seconds in 3L downTo 1L) {
+                assertEquals(RunStatus.PREPARING, state.status)
+                assertEquals(seconds, state.seconds)
+                advance(1_000)
+            }
+            assertEquals(listOf(SignalType.CONTRACTION), cues)
+            repeat(cycles.toInt()) { repetition ->
+                assertEquals(repetition + 1, state.cycle)
+                assertEquals(RunStatus.RUNNING, state.status)
+                assertEquals(PhaseType.CONTRACTION, state.phase)
+                advance(contraction)
+                assertEquals(PhaseType.RELAXATION, state.phase)
+                assertEquals(repetition + 1, state.cycle)
+                assertEquals(rest / 1_000, state.seconds)
+                advance(rest - 1)
+                assertEquals(RunStatus.RUNNING, state.status)
+                assertEquals(index, saved.size)
+                advance(1)
+            }
+            assertEquals(duration + 3_000, now - startedAt)
+            assertEquals(RunStatus.COMPLETED, state.status)
+            advance(1_000)
+            advance(1_000)
+            assertEquals(List(cycles.toInt()) { listOf(SignalType.CONTRACTION, SignalType.RELAXATION) }.flatten(), cues)
+            assertEquals(index + 1, saved.size)
+            assertEquals(program.titleRu, saved.last().title)
+            assertEquals(duration, saved.last().durationMs)
+            assertEquals(1_800_000_000_000L, saved.last().completedAtMs)
+        }
+        assertEquals(3, saved.map { it.id }.distinct().size)
+    }
+
+    @Test
+    fun pauseFreezesPhaseAndContinuesFromExactRemainderWithoutCue() {
+        session.start(watchPrograms.first())
+        advance(3_000)
+        now += 370
+        session.pause()
+        assertEquals(RunStatus.PAUSED, state.status)
+        assertEquals(1, cancellations)
+        advance(60_000)
+        assertEquals(listOf(SignalType.CONTRACTION), cues)
+        session.start(watchPrograms.last())
+        assertEquals(100, state.cycles)
+        session.resume()
+        assertEquals(RunStatus.RUNNING, state.status)
+        advance(629)
+        assertEquals(PhaseType.CONTRACTION, state.phase)
+        advance(1)
+        assertEquals(PhaseType.RELAXATION, state.phase)
+        assertEquals(listOf(SignalType.CONTRACTION, SignalType.RELAXATION), cues)
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test
+    fun cancelledStopDuringCountdownResumesCountdownAndRequiresConfirmationAgain() {
+        session.start(watchPrograms.first())
+        advance(1_200)
+        session.requestStop()
+        assertEquals(RunStatus.PAUSED, state.status)
+        assertTrue(state.confirmingStop)
+        session.resume()
+        assertEquals(RunStatus.PAUSED, state.status)
+        session.cancelStop()
+        assertFalse(state.confirmingStop)
+        advance(1_000)
+        session.resume()
+        advance(1_799)
+        assertEquals(RunStatus.PREPARING, state.status)
+        assertTrue(cues.isEmpty())
+        advance(1)
+        assertEquals(RunStatus.RUNNING, state.status)
+        session.confirmStop()
+        assertEquals(RunStatus.RUNNING, state.status)
+        session.requestStop()
+        session.confirmStop()
+        assertEquals(RunStatus.STOPPED, state.status)
+        advance(1_000_000)
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test
+    fun missedPhaseInterruptsWithoutBacklogOrHistory() {
+        session.start(watchPrograms.first())
+        advance(3_000)
+        advance(2_050)
+        assertEquals(RunStatus.INTERRUPTED, state.status)
+        assertEquals(listOf(SignalType.CONTRACTION), cues)
+        assertEquals(1, cancellations)
+        session.resume()
+        advance(1_000_000)
+        assertEquals(RunStatus.INTERRUPTED, state.status)
+        assertTrue(saved.isEmpty())
+        session.dismissResult()
+        assertEquals(RunStatus.IDLE, state.status)
+    }
+
+    @Test
+    fun lateFinalTickStillCreditsTheWorkoutWhenAllPhaseCuesWereDelivered() {
+        val program = watchPrograms.first().copy(repetitions = 1)
+        session.start(program)
+        advance(3_000)
+        advance(1_000)
+        assertEquals(PhaseType.RELAXATION, state.phase)
+        advance(3_000)
+        assertEquals(RunStatus.COMPLETED, state.status)
+        assertEquals(listOf(SignalType.CONTRACTION, SignalType.RELAXATION), cues)
+        assertEquals(program.totalActiveDurationMs, saved.single().durationMs)
+    }
+
+    @Test
+    fun serviceLossAndFreshProcessDoNotResumeOrCreditAnAttempt() {
+        session.start(watchPrograms.first())
+        advance(3_000)
+        session.pause()
+        session.serviceEnded()
+        assertEquals(RunStatus.INTERRUPTED, state.status)
+        advance(1_000_000)
+        assertTrue(saved.isEmpty())
+        val restarted = WorkoutSession({ now }, { 0L }, { saved.add(it) }, {}, {})
+        assertEquals(RunStatus.IDLE, restarted.state.value.status)
+    }
+
+    private fun advance(ms: Long) {
+        now += ms
+        session.tick()
+    }
+}

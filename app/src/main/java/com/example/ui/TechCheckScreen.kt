@@ -1239,14 +1239,14 @@ fun VelarisActiveWorkoutScreen(
                         palette = palette
                     )
 
-                    if (snapshot.interruptionReason != null) {
+                    snapshot.interruptionReason?.let { reason ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = palette.warningAccent.copy(alpha = 0.16f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = snapshot.interruptionReason,
+                                text = reason,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.warningAccent,
                                 textAlign = TextAlign.Center,
