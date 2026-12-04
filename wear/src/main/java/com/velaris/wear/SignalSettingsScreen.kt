@@ -3,9 +3,12 @@ package com.velaris.wear
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -13,14 +16,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.ListHeader
@@ -49,15 +56,47 @@ internal fun SignalSettingsScreen(
         val view = LocalView.current
         SignalList("Настройки") {
             item {
+                SignalChip("Тихий", "Только вибрация") {
+                    signals.cancel()
+                    settings.update(options.withProfile(SignalProfile.QUIET))
+                }
+            }
+            item {
+                SignalChip("С ритмом", "Звуки фаз и метроном") {
+                    settings.update(options.withProfile(SignalProfile.RHYTHM))
+                }
+            }
+            item {
                 SignalToggle("Вибрация", options.vibration) { checked ->
                     if (!checked) signals.cancel()
                     settings.update(options.copy(vibration = checked))
                 }
             }
             item {
-                SignalToggle("Звук", options.sound) { checked ->
-                    if (!checked) signals.release()
+                SignalToggle("Звуки фаз", options.sound) { checked ->
+                    if (!checked) signals.cancel()
                     settings.update(options.copy(sound = checked))
+                }
+            }
+            item {
+                SignalToggle("Метроном", options.metronome) { checked ->
+                    if (!checked) signals.cancel()
+                    settings.update(options.copy(metronome = checked))
+                }
+            }
+            item {
+                VolumeControl("Громкость фаз", options.cueVolume) {
+                    settings.update(options.copy(cueVolume = it))
+                }
+            }
+            item {
+                VolumeControl("Громкость ритма", options.metronomeVolume) {
+                    settings.update(options.copy(metronomeVolume = it))
+                }
+            }
+            item {
+                SignalChip("Проверить метроном", enabled = options.metronomeVolume > 0) {
+                    signals.tick(options.copy(metronome = true))
                 }
             }
             item {
@@ -90,7 +129,7 @@ internal fun SignalSettingsScreen(
                 waiting = false
             }
         }
-        val hasOutput = options.sound || options.vibration
+        val hasOutput = (options.sound && options.cueVolume > 0 && cue.audio != null) || options.vibration
         SignalList(cue.title) {
             item {
                 SignalChip("Рисунок", patternName(cue in options.extended)) {
@@ -117,6 +156,29 @@ internal fun SignalSettingsScreen(
                 }
             }
             item { SignalChip("Назад", onClick = back) }
+        }
+    }
+}
+
+@Composable
+private fun VolumeControl(title: String, value: Int, change: (Int) -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, textAlign = TextAlign.Center)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = { change((value - 5).coerceAtLeast(0)) },
+                enabled = value > 0,
+                modifier = Modifier.size(43.dp).semantics { contentDescription = "Уменьшить · $title" }
+            ) { Text("−") }
+            Text("$value%", textAlign = TextAlign.Center)
+            Button(
+                onClick = { change((value + 5).coerceAtMost(100)) },
+                enabled = value < 100,
+                modifier = Modifier.size(43.dp).semantics { contentDescription = "Увеличить · $title" }
+            ) { Text("+") }
         }
     }
 }

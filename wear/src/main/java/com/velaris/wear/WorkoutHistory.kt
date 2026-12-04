@@ -5,8 +5,10 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
+internal const val HISTORY_DATABASE = "workout-history.db"
+
 internal class WorkoutHistory(context: Context) :
-    SQLiteOpenHelper(context, "workout-history.db", null, 1) {
+    SQLiteOpenHelper(context, HISTORY_DATABASE, null, 1) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -54,5 +56,13 @@ internal class WorkoutHistory(context: Context) :
                     )
                 }
             }
+        }
+
+    fun lastCompletedTitle(): String? =
+        readableDatabase.query(
+            "completed_workouts", arrayOf("title"), null, null, null, null,
+            "completed_at_ms DESC, rowid DESC", "1"
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
         }
 }

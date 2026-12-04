@@ -54,11 +54,14 @@ import java.text.DateFormat
 import java.util.Date
 
 class MainActivity : ComponentActivity() {
+    private val app get() = application as VelarisApplication
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val app = application as VelarisApplication
+        app.signals.preloadAudio()
         setContent {
             val state by app.session.state.collectAsStateWithLifecycle()
+            val lastProgram by app.lastProgram.collectAsStateWithLifecycle()
             var showingHistory by rememberSaveable { mutableStateOf(false) }
             var showingSettings by rememberSaveable { mutableStateOf(false) }
             MaterialTheme(colors = VelarisColors) {
@@ -78,19 +81,42 @@ class MainActivity : ComponentActivity() {
                         onBack = { showingSettings = false }
                     )
                     else -> ProgramsScreen(
-                        onProgram = { programId ->
-                            ContextCompat.startForegroundService(
-                                this,
-                                Intent(this, WorkoutService::class.java)
-                                    .putExtra(WorkoutService.EXTRA_PROGRAM, programId)
-                            )
-                        },
+                        onProgram = ::startProgram,
                         onHistory = { showingHistory = true },
-                        onSettings = { showingSettings = true }
+                        onSettings = { showingSettings = true },
+                        lastProgramId = lastProgram
                     )
                 }
             }
         }
+        if (savedInstanceState != null) clearTileExtras()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        val programId = intent.getStringExtra(WorkoutTileService.EXTRA_TILE_PROGRAM)
+        val token = intent.getStringExtra(WorkoutTileService.EXTRA_TILE_TOKEN)
+        clearTileExtras()
+        if (programId == null || token == null || token != app.tileToken || programId != app.lastProgram.value) return
+        app.session.dismissResult()
+        if (app.session.state.value.status == RunStatus.IDLE) startProgram(programId)
+    }
+
+    private fun clearTileExtras() {
+        intent.removeExtra(WorkoutTileService.EXTRA_TILE_PROGRAM)
+        intent.removeExtra(WorkoutTileService.EXTRA_TILE_TOKEN)
+    }
+
+    private fun startProgram(programId: String) {
+        ContextCompat.startForegroundService(
+            this,
+            Intent(this, WorkoutService::class.java).putExtra(WorkoutService.EXTRA_PROGRAM, programId)
+        )
     }
 }
 
@@ -107,7 +133,12 @@ private val VelarisColors = Colors(
 )
 
 @Composable
-internal fun ProgramsScreen(onProgram: (String) -> Unit, onHistory: () -> Unit, onSettings: () -> Unit) {
+internal fun ProgramsScreen(
+    onProgram: (String) -> Unit,
+    onHistory: () -> Unit,
+    onSettings: () -> Unit,
+    lastProgramId: String? = null
+) {
     val listState = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = listState) }) {
         ScalingLazyColumn(
@@ -117,6 +148,18 @@ internal fun ProgramsScreen(onProgram: (String) -> Unit, onHistory: () -> Unit, 
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             item { ListHeader { Text("Velaris") } }
+            val last = watchPrograms.firstOrNull { it.id == lastProgramId }
+            if (last != null) {
+                item(key = "repeat") {
+                    Chip(
+                        modifier = Modifier.fillMaxWidth(0.82f),
+                        onClick = { onProgram(last.id) },
+                        label = { Text("Повторить") },
+                        secondaryLabel = { Text(last.titleRu) },
+                        colors = ChipDefaults.primaryChipColors()
+                    )
+                }
+            }
             watchPrograms.forEach { program ->
                 item(key = program.id) {
                     Chip(
@@ -230,8 +273,8 @@ internal fun WorkoutScreen(state: WorkoutScreenState, session: WorkoutSession) {
                 CenterText(label)
                 Text(
                     state.seconds.toString(),
-                    fontSize = 42.sp,
-                    lineHeight = 48.sp,
+                    fontSize = 39.sp,
+                    lineHeight = 42.sp,
                     color = if (state.phase == PhaseType.RELAXATION) {
                         MaterialTheme.colors.secondary
                     } else {
@@ -241,6 +284,11 @@ internal fun WorkoutScreen(state: WorkoutScreenState, session: WorkoutSession) {
                 if (state.status != RunStatus.PREPARING) {
                     Text("Цикл ${state.cycle} из ${state.cycles}", fontSize = 13.sp)
                 }
+                Text(
+                    "До конца ${formatDuration(state.remainingSeconds * 1_000)}",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colors.onSurfaceVariant
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (state.status) {
                         RunStatus.PAUSED -> TimerButton("▶", "Продолжить", session::resume, primary = true)

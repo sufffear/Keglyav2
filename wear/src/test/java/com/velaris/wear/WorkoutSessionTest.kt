@@ -12,14 +12,58 @@ class WorkoutSessionTest {
     private val saved = mutableListOf<CompletedWorkout>()
     private val cues = mutableListOf<WorkoutCue>()
     private var cancellations = 0
+    private var metronomeEnabled = false
+    private val beats = mutableListOf<Long>()
     private val session = WorkoutSession(
         clock = { now },
         wallTimeMs = { 1_800_000_000_000 },
         save = { saved.add(it) },
         cue = { cues.add(it) },
-        cancelCue = { cancellations++ }
+        cancelCue = { cancellations++ },
+        metronomeTick = { beats.add(now) },
+        metronomeEnabled = { metronomeEnabled }
     )
     private val state get() = session.state.value
+
+    @Test
+    fun metronomeFollowsActiveTimeAndPhaseCuesTakeTheBeat() {
+        metronomeEnabled = true
+        val program = watchPrograms[0].copy(contractionMs = 3_000, relaxationMs = 1_000, repetitions = 1)
+        session.start(program)
+        assertEquals(4L, state.remainingSeconds)
+        advance(2_999)
+        assertTrue(beats.isEmpty())
+        advance(1)
+        advance(1_000)
+        assertEquals(listOf(4_000L), beats)
+        assertEquals(3L, state.remainingSeconds)
+        advance(250)
+        session.pause()
+        advance(10_000)
+        assertEquals(listOf(4_000L), beats)
+        assertEquals(3L, state.remainingSeconds)
+        session.resume()
+        assertEquals(750L, session.delayToNextUpdate(now))
+        advance(750)
+        assertEquals(listOf(4_000L, 15_000L), beats)
+        advance(1_000)
+        assertEquals(PhaseType.RELAXATION, state.phase)
+        assertEquals(1L, state.remainingSeconds)
+        advance(1_000)
+        assertEquals(0L, state.remainingSeconds)
+        assertEquals(listOf(4_000L, 15_000L), beats)
+        assertEquals(listOf(WorkoutCue.CONTRACTION, WorkoutCue.RELAXATION, WorkoutCue.COMPLETED), cues)
+    }
+
+    @Test
+    fun fastWorkoutUsesOnlyPhaseCuesWhenEveryBoundaryIsABeat() {
+        metronomeEnabled = true
+        session.start(watchPrograms.first().copy(repetitions = 2))
+        advance(3_000)
+        repeat(4) { advance(1_000) }
+        assertTrue(beats.isEmpty())
+        assertEquals(5, cues.size)
+    }
 
     @Test
     fun presetsCompleteEveryCycleIncludingFinalRestAndSaveOnce() {

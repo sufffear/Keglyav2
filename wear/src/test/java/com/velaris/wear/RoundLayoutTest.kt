@@ -73,6 +73,25 @@ class RoundLayoutTest {
     }
 
     @Test
+    fun repeatOpensTheLastProgramFromTheRoundList() {
+        var selected: String? = null
+        compose.setContent {
+            Box(Modifier.size(192.dp).clip(CircleShape)) {
+                MaterialTheme {
+                    ProgramsScreen(
+                        onProgram = { selected = it },
+                        onHistory = {},
+                        onSettings = {},
+                        lastProgramId = "sustained"
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Повторить").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("sustained", selected) }
+    }
+
+    @Test
     fun phaseTimerAndControlsFitInsideA192DpCircle() {
         val session = WorkoutSession({ 0L }, { 0L }, { true }, {}, {})
         compose.setContent {
@@ -84,7 +103,8 @@ class RoundLayoutTest {
                             phase = PhaseType.CONTRACTION,
                             seconds = 45,
                             cycle = 100,
-                            cycles = 100
+                            cycles = 100,
+                            remainingSeconds = 120
                         ),
                         session
                     )
@@ -100,6 +120,7 @@ class RoundLayoutTest {
             compose.onNodeWithText("Сжатие"),
             compose.onNodeWithText("45"),
             compose.onNodeWithText("Цикл 100 из 100"),
+            compose.onNodeWithText("До конца 2:00"),
             compose.onNodeWithContentDescription("Пауза"),
             compose.onNodeWithContentDescription("Остановить")
         )

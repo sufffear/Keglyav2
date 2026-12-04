@@ -11,8 +11,8 @@ android {
     applicationId = "com.velaris.wear"
     minSdk = 33
     targetSdk = 36
-    versionCode = 2
-    versionName = "0.2.0"
+    versionCode = 3
+    versionName = "0.3.0"
   }
 
   compileOptions {
@@ -29,10 +29,12 @@ dependencies {
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.core.ktx)
+  implementation("androidx.concurrent:concurrent-futures:1.2.0")
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.kotlinx.coroutines.android)
   implementation("androidx.wear.compose:compose-material:1.4.1")
   implementation("androidx.wear.compose:compose-foundation:1.4.1")
+  implementation("androidx.wear.tiles:tiles:1.5.0")
 
   testImplementation(libs.junit)
   testImplementation(libs.robolectric)

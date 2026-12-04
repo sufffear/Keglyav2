@@ -1,11 +1,48 @@
 package com.velaris.wear
 
 import android.app.Application
+import androidx.wear.tiles.TileService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
 import android.database.sqlite.SQLiteException
 import android.os.SystemClock
 import android.util.Log
 
 class VelarisApplication : Application() {
+    private val shortcutPrefs by lazy { getSharedPreferences("workout-shortcuts", MODE_PRIVATE) }
+    private val mutableLastProgram by lazy {
+        val stored = shortcutPrefs.getString("last_program", null)
+        val restored = if (stored == null && getDatabasePath(HISTORY_DATABASE).isFile) {
+            try {
+                val title = history.lastCompletedTitle()
+                watchPrograms.firstOrNull { it.titleRu == title }?.id
+            } catch (error: SQLiteException) {
+                Log.e("VelarisWear", "Could not restore last program", error)
+                null
+            }
+        } else {
+            stored
+        }
+        MutableStateFlow(restored)
+    }
+    internal val lastProgram by lazy { mutableLastProgram.asStateFlow() }
+    internal val tileToken by lazy {
+        shortcutPrefs.getString("tile_token", null) ?: UUID.randomUUID().toString().also {
+            shortcutPrefs.edit().putString("tile_token", it).apply()
+        }
+    }
+
+    internal fun rememberProgram(programId: String) {
+        val previous = mutableLastProgram.value
+        if (shortcutPrefs.getString("last_program", null) != programId) {
+            shortcutPrefs.edit().putString("last_program", programId).apply()
+        }
+        if (previous == programId) return
+        mutableLastProgram.value = programId
+        TileService.getUpdater(this).requestUpdate(WorkoutTileService::class.java)
+    }
+
     internal val history by lazy { WorkoutHistory(this) }
 
     internal val signalSettings by lazy { SignalSettings(this) }
@@ -24,8 +61,10 @@ class VelarisApplication : Application() {
                     false
                 }
             },
-            cue = { signals.play(it, signalSettings.options.value) },
-            cancelCue = signals::cancel
+            cue = { signals.play(it, signalSettings.options.value, inWorkout = true) },
+            cancelCue = signals::cancel,
+            metronomeTick = { signals.tick(signalSettings.options.value) },
+            metronomeEnabled = { signalSettings.options.value.metronome }
         )
     }
 }

@@ -31,7 +31,8 @@ internal data class WorkoutScreenState(
     val cycle: Int = 0,
     val cycles: Int = 0,
     val confirmingStop: Boolean = false,
-    val historyError: Boolean = false
+    val historyError: Boolean = false,
+    val remainingSeconds: Long = 0
 )
 
 // All calls come from the main thread. The activity and service share one session per process.
@@ -40,7 +41,9 @@ internal class WorkoutSession(
     private val wallTimeMs: () -> Long,
     private val save: (CompletedWorkout) -> Boolean,
     private val cue: (WorkoutCue) -> Unit,
-    private val cancelCue: () -> Unit
+    private val cancelCue: () -> Unit,
+    private val metronomeTick: () -> Unit = {},
+    private val metronomeEnabled: () -> Boolean = { false }
 ) {
     private val mutableState = MutableStateFlow(WorkoutScreenState())
     val state = mutableState.asStateFlow()
@@ -56,6 +59,7 @@ internal class WorkoutSession(
             when (signal) {
                 SignalType.CONTRACTION -> cue(WorkoutCue.CONTRACTION)
                 SignalType.RELAXATION -> cue(WorkoutCue.RELAXATION)
+                SignalType.METRONOME_TICK -> metronomeTick()
                 SignalType.PAUSED -> cancelCue()
                 else -> Unit
             }
@@ -72,16 +76,18 @@ internal class WorkoutSession(
                 )
             }
         }
-    ).apply { isMetronomeEnabled = false }
+    )
 
-    fun start(program: DemoProtocolConfig) {
-        if (engine.start(program, runId = UUID.randomUUID().toString())) {
-            historyError = false
-            publish()
-        }
+    fun start(program: DemoProtocolConfig): Boolean {
+        engine.isMetronomeEnabled = metronomeEnabled()
+        if (!engine.start(program, runId = UUID.randomUUID().toString())) return false
+        historyError = false
+        publish()
+        return true
     }
 
     fun tick() {
+        engine.isMetronomeEnabled = metronomeEnabled()
         engine.tick()
         publish()
     }
@@ -164,7 +170,8 @@ internal class WorkoutSession(
             cycle = snapshot.currentRepetition,
             cycles = snapshot.totalRepetitions,
             confirmingStop = snapshot.isStopDialogVisible,
-            historyError = historyError
+            historyError = historyError,
+            remainingSeconds = (snapshot.remainingActiveMs + 999) / 1_000
         )
         onStateChanged?.invoke()
     }

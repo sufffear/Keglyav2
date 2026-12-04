@@ -43,6 +43,7 @@ class WorkoutService : Service() {
         val program = watchPrograms.firstOrNull { it.id == intent?.getStringExtra(EXTRA_PROGRAM) }
         val testCue = WorkoutCue.entries.firstOrNull { it.name == intent?.getStringExtra(EXTRA_TEST_CUE) }
         val diagnostic = testCue != null && session.state.value.status == RunStatus.IDLE
+        app.signals.preloadAudio()
         startForeground(NOTIFICATION_ID, notification(paused = false, diagnostic = diagnostic))
         if (diagnostic) {
             handler.removeCallbacks(playDiagnostic)
@@ -53,7 +54,7 @@ class WorkoutService : Service() {
             if (session.state.value.status == RunStatus.IDLE) app.signals.cancel()
             diagnosticCue = null
             handler.removeCallbacks(playDiagnostic)
-            session.start(program)
+            if (session.start(program)) app.rememberProgram(program.id)
         }
         syncExecution()
         return START_NOT_STICKY
@@ -64,7 +65,7 @@ class WorkoutService : Service() {
     override fun onDestroy() {
         session.onStateChanged = null
         handler.removeCallbacksAndMessages(null)
-        app.signals.release()
+        app.signals.cancel()
         if (wakeLock.isHeld) wakeLock.release()
         session.serviceEnded()
         super.onDestroy()

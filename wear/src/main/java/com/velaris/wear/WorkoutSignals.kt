@@ -1,8 +1,8 @@
 package com.velaris.wear
 
 import android.content.Context
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.media.AudioAttributes
+import android.media.SoundPool
 import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -14,14 +14,21 @@ internal enum class WorkoutCue(
     val title: String,
     val standard: List<Long>,
     val extended: List<Long>,
-    val tone: Int
+    val audio: CueAudio?
 ) {
-    CONTRACTION("Сжатие", listOf(0, 200), listOf(0, 310), ToneGenerator.TONE_PROP_BEEP),
-    RELAXATION("Отдых", listOf(0, 95, 95, 95), listOf(0, 135, 125, 135), ToneGenerator.TONE_PROP_BEEP2),
-    COMPLETED("Завершение", listOf(0, 95, 90, 95, 90, 180), listOf(0, 125, 100, 125, 100, 230), ToneGenerator.TONE_PROP_ACK),
-    INTERRUPTED("Прерывание", listOf(0, 230, 110, 75), listOf(0, 320, 130, 95), ToneGenerator.TONE_PROP_NACK);
+    CONTRACTION("Сжатие", listOf(0, 200), listOf(0, 310), CueAudio.CONTRACTION),
+    RELAXATION("Отдых", listOf(0, 95, 95, 95), listOf(0, 135, 125, 135), CueAudio.RELAXATION),
+    COMPLETED("Завершение", listOf(0, 95, 90, 95, 90, 180), listOf(0, 125, 100, 125, 100, 230), CueAudio.COMPLETED),
+    INTERRUPTED("Прерывание", listOf(0, 230, 110, 75), listOf(0, 320, 130, 95), null);
 
     fun timings(extendedPattern: Boolean): List<Long> = if (extendedPattern) extended else standard
+}
+
+internal enum class CueAudio(val resource: Int, val durationMs: Long) {
+    CONTRACTION(R.raw.cue_contraction, 260),
+    RELAXATION(R.raw.cue_relaxation, 336),
+    COMPLETED(R.raw.cue_completed, 290),
+    METRONOME(R.raw.cue_metronome, 30)
 }
 
 internal enum class VibrationMode(val title: String, val usage: Int) {
@@ -33,8 +40,18 @@ internal data class SignalOptions(
     val vibration: Boolean = true,
     val sound: Boolean = false,
     val mode: VibrationMode = VibrationMode.TIMER,
-    val extended: Set<WorkoutCue> = emptySet()
-)
+    val extended: Set<WorkoutCue> = emptySet(),
+    val metronome: Boolean = false,
+    val cueVolume: Int = 83,
+    val metronomeVolume: Int = 32
+) {
+    fun withProfile(profile: SignalProfile): SignalOptions = when (profile) {
+        SignalProfile.QUIET -> copy(vibration = true, sound = false, metronome = false)
+        SignalProfile.RHYTHM -> copy(sound = true, metronome = true)
+    }
+}
+
+internal enum class SignalProfile { QUIET, RHYTHM }
 
 internal class SignalSettings(context: Context) {
     private val preferences = context.getSharedPreferences("workout-signals", Context.MODE_PRIVATE)
@@ -47,7 +64,10 @@ internal class SignalSettings(context: Context) {
             } ?: VibrationMode.TIMER,
             extended = WorkoutCue.entries.filter {
                 preferences.getBoolean("extended_${it.name}", false)
-            }.toSet()
+            }.toSet(),
+            metronome = preferences.getBoolean("metronome", false),
+            cueVolume = preferences.getInt("cue_volume", 83).coerceIn(0, 100),
+            metronomeVolume = preferences.getInt("metronome_volume", 32).coerceIn(0, 100)
         )
     )
     val options = mutableOptions.asStateFlow()
@@ -57,6 +77,9 @@ internal class SignalSettings(context: Context) {
             putBoolean("vibration", value.vibration)
             putBoolean("sound", value.sound)
             putString("vibration_mode", value.mode.name)
+            putBoolean("metronome", value.metronome)
+            putInt("cue_volume", value.cueVolume)
+            putInt("metronome_volume", value.metronomeVolume)
             WorkoutCue.entries.forEach { putBoolean("extended_${it.name}", it in value.extended) }
         }.apply()
         mutableOptions.value = value
@@ -64,14 +87,30 @@ internal class SignalSettings(context: Context) {
 }
 
 // Owned by the application and called on the main thread.
-internal class WorkoutSignals(context: Context) {
+internal class WorkoutSignals(private val context: Context) {
     private val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
-    private var toneGenerator: ToneGenerator? = null
+    private val pool by lazy {
+        SoundPool.Builder()
+            .setMaxStreams(1)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .build()
+    }
+    private var samples: Map<CueAudio, Int> = emptyMap()
+    private var audioStream = 0
+
+    fun preloadAudio() {
+        if (samples.isEmpty()) samples = CueAudio.entries.associateWith { pool.load(context, it.resource, 1) }
+    }
     private var activeUntil = 0L
 
     val remainingMs: Long get() = (activeUntil - SystemClock.uptimeMillis()).coerceAtLeast(0)
 
-    fun play(cue: WorkoutCue, options: SignalOptions) {
+    fun play(cue: WorkoutCue, options: SignalOptions, inWorkout: Boolean = false) {
         cancel()
         var duration = 0L
         if (options.vibration && vibrator.hasVibrator()) {
@@ -84,25 +123,33 @@ internal class WorkoutSignals(context: Context) {
             vibrator.vibrate(effect, VibrationAttributes.createForUsage(options.mode.usage))
             duration = timings.sum() + 40
         }
-        if (options.sound) {
-            val output = toneGenerator ?: runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 55) }
-                .getOrNull()?.also { toneGenerator = it }
-            if (output?.startTone(cue.tone, 220) == true) {
-                duration = maxOf(duration, 220)
-            }
+        val audio = cue.audio
+        val phase = cue == WorkoutCue.CONTRACTION || cue == WorkoutCue.RELAXATION
+        if (options.sound && options.cueVolume > 0 && audio != null) {
+            duration = maxOf(duration, playAudio(audio, options.cueVolume))
+        } else if (inWorkout && phase && options.metronome) {
+            duration = maxOf(duration, playAudio(CueAudio.METRONOME, options.metronomeVolume))
         }
         activeUntil = SystemClock.uptimeMillis() + duration
     }
 
-    fun cancel() {
-        vibrator.cancel()
-        toneGenerator?.stopTone()
-        activeUntil = 0L
+    fun tick(options: SignalOptions) {
+        if (options.metronome) playAudio(CueAudio.METRONOME, options.metronomeVolume)
     }
 
-    fun release() {
-        cancel()
-        toneGenerator?.release()
-        toneGenerator = null
+    private fun playAudio(audio: CueAudio, level: Int): Long {
+        if (level <= 0) return 0L
+        preloadAudio()
+        if (audioStream != 0) pool.stop(audioStream)
+        val volume = level / 100f
+        audioStream = pool.play(samples.getValue(audio), volume, volume, 1, 0, 1f)
+        return if (audioStream != 0) audio.durationMs + 40 else 0
+    }
+
+    fun cancel() {
+        vibrator.cancel()
+        if (audioStream != 0) pool.stop(audioStream)
+        audioStream = 0
+        activeUntil = 0L
     }
 }

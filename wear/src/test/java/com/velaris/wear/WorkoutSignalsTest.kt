@@ -30,10 +30,22 @@ class WorkoutSignalsTest {
             vibration = false,
             sound = true,
             mode = VibrationMode.NOTIFICATION,
-            extended = setOf(WorkoutCue.RELAXATION, WorkoutCue.INTERRUPTED)
+            extended = setOf(WorkoutCue.RELAXATION, WorkoutCue.INTERRUPTED),
+            metronome = true,
+            cueVolume = 90,
+            metronomeVolume = 20
         )
         settings.update(chosen)
         assertEquals(chosen, SignalSettings(app).options.value)
+    }
+
+    @Test
+    fun profilesChangeChannelsAndPreserveIndividualVolumeLevels() {
+        val options = SignalOptions(vibration = false, cueVolume = 95, metronomeVolume = 22)
+        val rhythm = options.withProfile(SignalProfile.RHYTHM)
+        assertEquals(options.copy(sound = true, metronome = true), rhythm)
+        val quiet = rhythm.withProfile(SignalProfile.QUIET)
+        assertEquals(options.copy(vibration = true), quiet)
     }
 
     @Test
