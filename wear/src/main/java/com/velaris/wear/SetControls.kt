@@ -66,7 +66,7 @@ internal fun ProgramEditor(program: DemoProtocolConfig, back: () -> Unit, save: 
 }
 
 @Composable
-private fun NumberControl(label: String, value: Int, range: IntRange, step: Int = 1, suffix: String = "", change: (Int) -> Unit) {
+internal fun NumberControl(label: String, value: Int, range: IntRange, step: Int = 1, suffix: String = "", change: (Int) -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label)
         Row(verticalAlignment = Alignment.CenterVertically) {

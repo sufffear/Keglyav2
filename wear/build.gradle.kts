@@ -11,8 +11,8 @@ android {
     applicationId = "com.velaris.wear"
     minSdk = 33
     targetSdk = 36
-    versionCode = 6
-    versionName = "0.6.0"
+    versionCode = 7
+    versionName = "0.7.0"
   }
 
   compileOptions {

@@ -132,7 +132,7 @@ internal fun SignalSettingsScreen(
             }
             WorkoutCue.entries.forEach { event ->
                 item(key = event.name) {
-                    SignalChip(event.title, patternName(event in options.extended)) { selected = event }
+                    SignalChip(event.title, if (event.adjustable) options.pattern(event).let { "${it.count} × ${it.duration} мс" } else patternName(event in options.extended)) { selected = event }
                 }
             }
             item {
@@ -152,7 +152,31 @@ internal fun SignalSettingsScreen(
         }
         val hasOutput = (options.sound && options.cueVolume > 0 && cue.audio != null) || options.vibration
         SignalList(cue.title) {
-            item {
+            if (cue.adjustable) {
+                val pattern = options.pattern(cue)
+                fun applyPattern(next: PulsePattern) {
+                    settings.update(options.copy(custom = options.custom + (cue to next)))
+                }
+                item { NumberControl("Импульсы", pattern.count, 1..4) { count ->
+                    val limit = maxPulseDuration(count, cue.gap)
+                    applyPattern(pattern.copy(count = count, duration = minOf(pattern.duration, limit)))
+                } }
+                val limit = maxPulseDuration(pattern.count, cue.gap)
+                item { NumberControl("Длительность", pattern.duration, 40..limit, 10, " мс") {
+                    applyPattern(pattern.copy(duration = it))
+                } }
+                item { Text("До ${limit} мс на импульс", textAlign = TextAlign.Center) }
+                if (signals.supportsIntensity) item { NumberControl("Интенсивность", pattern.strength, 1..100, 5, "%") {
+                    applyPattern(pattern.copy(strength = it))
+                } }
+                else item { Text("На этих часах сила фиксирована. Меняйте длительность.", Modifier.fillMaxWidth(0.75f), textAlign = TextAlign.Center) }
+                item { SignalChip("Почувствовать", enabled = options.vibration && !waiting) {
+                    signals.play(cue, options.copy(sound = false))
+                } }
+                item { SignalChip("По умолчанию") {
+                    settings.update(options.copy(custom = options.custom - cue, extended = options.extended - cue))
+                } }
+            } else item {
                 SignalChip("Рисунок", patternName(cue in options.extended)) {
                     val extended = if (cue in options.extended) options.extended - cue else options.extended + cue
                     settings.update(options.copy(extended = extended))

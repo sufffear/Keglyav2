@@ -27,6 +27,7 @@ class WorkoutSignalsTest {
         val settings = SignalSettings(app)
         assertEquals(SignalOptions(), settings.options.value)
         val chosen = SignalOptions(
+            custom = mapOf(WorkoutCue.CONTRACTION to PulsePattern(3, 170, 95)),
             vibration = false,
             sound = true,
             mode = VibrationMode.NOTIFICATION,
@@ -55,7 +56,7 @@ class WorkoutSignalsTest {
         assertEquals(12, patterns.distinct().size)
         assertTrue(patterns.all { it.sum() < 1_000 && it.first() == 0L })
         for (cue in listOf(WorkoutCue.CONTRACTION, WorkoutCue.CONTRACTION_RHYTHM)) {
-            assertTrue(listOf(cue.standard, cue.extended).all { it.size == 4 })
+            assertTrue(listOf(cue.standard, cue.extended).all { it.size == (if (cue == WorkoutCue.CONTRACTION) 6 else 4) })
         }
         for (cue in listOf(WorkoutCue.RELAXATION, WorkoutCue.RELAXATION_RHYTHM)) {
             assertTrue(listOf(cue.standard, cue.extended).all { it.size == 2 })
@@ -67,6 +68,20 @@ class WorkoutSignalsTest {
         assertTrue(WorkoutCue.RELAXATION.amplitude > WorkoutCue.RELAXATION_RHYTHM.amplitude)
         assertTrue(WorkoutCue.CONTRACTION.standard.sum() > WorkoutCue.CONTRACTION_RHYTHM.extended.sum())
         assertTrue(WorkoutCue.RELAXATION.standard.sum() > WorkoutCue.RELAXATION_RHYTHM.extended.sum())
+    }
+
+    @Test
+    fun customCountsFitShortPhasesIncludingGaps() {
+        for (gap in listOf(80, 100)) {
+            for (count in 1..4) {
+                val max = (690 - (count - 1) * gap) / count
+                val pattern = PulsePattern(count, max, 75)
+                assertTrue(pattern.fits(gap))
+                assertFalse(pattern.copy(duration = max + 1).fits(gap))
+                assertEquals(count * 2, pattern.timings(gap).size)
+                assertTrue(pattern.timings(gap).sum() <= 690)
+            }
+        }
     }
 
     @Test

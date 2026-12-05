@@ -17,15 +17,33 @@ internal enum class WorkoutCue(
     val audio: CueAudio?,
     val amplitude: Int = 255
 ) {
-    CONTRACTION("Сжатие", listOf(0, 205, 115, 205), listOf(0, 260, 120, 260), CueAudio.CONTRACTION),
-    RELAXATION("Отдых", listOf(0, 400), listOf(0, 520), CueAudio.RELAXATION),
+    CONTRACTION("Сжатие", listOf(0, 170, 80, 170, 80, 170), listOf(0, 175, 80, 175, 80, 175), CueAudio.CONTRACTION, 230),
+    RELAXATION("Отдых", listOf(0, 340), listOf(0, 520), CueAudio.RELAXATION),
     COMPLETED("Завершение", listOf(0, 120, 100, 120, 100, 220), listOf(0, 150, 100, 150, 100, 250), CueAudio.COMPLETED),
     INTERRUPTED("Прерывание", listOf(0, 290, 120, 100), listOf(0, 380, 125, 125), null),
-    CONTRACTION_RHYTHM("Ритм сжатия", listOf(0, 100, 55, 110), listOf(0, 125, 55, 135), null, 190),
-    RELAXATION_RHYTHM("Ритм отдыха", listOf(0, 160), listOf(0, 205), null, 190);
+    CONTRACTION_RHYTHM("Ритм сжатия", listOf(0, 140, 100, 140), listOf(0, 170, 100, 170), null, 190),
+    RELAXATION_RHYTHM("Ритм отдыха", listOf(0, 220), listOf(0, 280), null, 190);
 
     fun timings(extendedPattern: Boolean): List<Long> = if (extendedPattern) extended else standard
 }
+
+// Leave room for the engine’s 300 ms scheduling tolerance in a one-second phase.
+internal fun maxPulseDuration(count: Int, gap: Int) = (690 - (count - 1) * gap) / count
+
+internal data class PulsePattern(val count: Int, val duration: Int, val strength: Int) {
+    fun timings(gap: Int) = LongArray(count * 2) { index ->
+        when {
+            index == 0 -> 0L
+            index % 2 == 1 -> duration.toLong()
+            else -> gap.toLong()
+        }
+    }
+
+    fun fits(gap: Int) = count in 1..4 && duration in 40..maxPulseDuration(count, gap) && strength in 1..100
+}
+
+internal val WorkoutCue.adjustable get() = this != WorkoutCue.COMPLETED && this != WorkoutCue.INTERRUPTED
+internal val WorkoutCue.gap get() = if (this == WorkoutCue.CONTRACTION_RHYTHM || this == WorkoutCue.RELAXATION_RHYTHM) 100 else 80
 
 internal enum class CueAudio(val resource: Int, val durationMs: Long) {
     CONTRACTION(R.raw.cue_contraction, 260),
@@ -47,8 +65,14 @@ internal data class SignalOptions(
     val metronome: Boolean = false,
     val cueVolume: Int = 83,
     val metronomeVolume: Int = 32,
+    val custom: Map<WorkoutCue, PulsePattern> = emptyMap(),
     val tactileRhythm: Boolean = true
 ) {
+    fun pattern(cue: WorkoutCue): PulsePattern {
+        val times = cue.timings(cue in extended)
+        return custom[cue] ?: PulsePattern(times.size / 2, times[1].toInt(), (cue.amplitude * 100 + 127) / 255)
+    }
+
     fun withProfile(profile: SignalProfile): SignalOptions = when (profile) {
         SignalProfile.QUIET -> copy(vibration = true, sound = false, metronome = false, tactileRhythm = true)
         SignalProfile.RHYTHM -> copy(sound = true, metronome = true, tactileRhythm = false)
@@ -61,6 +85,14 @@ internal class SignalSettings(context: Context) {
     private val preferences = context.getSharedPreferences("workout-signals", Context.MODE_PRIVATE)
     private val mutableOptions = MutableStateFlow(
         SignalOptions(
+            custom = buildMap {
+                for (cue in WorkoutCue.entries.filter { it.adjustable }) {
+                    val key = cue.name
+                    val pattern = PulsePattern(preferences.getInt("$key.count", 0),
+                        preferences.getInt("$key.ms", 0), preferences.getInt("$key.strength", 0))
+                    if (pattern.fits(cue.gap)) put(cue, pattern)
+                }
+            },
             vibration = preferences.getBoolean("vibration", true),
             sound = preferences.getBoolean("sound", false),
             mode = VibrationMode.entries.firstOrNull {
@@ -79,6 +111,20 @@ internal class SignalSettings(context: Context) {
 
     fun update(value: SignalOptions) {
         preferences.edit().apply {
+            for (cue in WorkoutCue.entries.filter { it.adjustable }) {
+                val key = cue.name
+                val pattern = value.custom[cue]
+                if (pattern == null) {
+                    remove("$key.count")
+                    remove("$key.ms")
+                    remove("$key.strength")
+                } else {
+                    require(pattern.fits(cue.gap))
+                    putInt("$key.count", pattern.count)
+                    putInt("$key.ms", pattern.duration)
+                    putInt("$key.strength", pattern.strength)
+                }
+            }
             putBoolean("vibration", value.vibration)
             putBoolean("sound", value.sound)
             putString("vibration_mode", value.mode.name)
@@ -95,6 +141,7 @@ internal class SignalSettings(context: Context) {
 // Owned by the application and called on the main thread.
 internal class WorkoutSignals(private val context: Context) {
     private val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
+    val supportsIntensity get() = vibrator.hasAmplitudeControl()
     private val pool by lazy {
         SoundPool.Builder()
             .setMaxStreams(1)
@@ -139,9 +186,11 @@ internal class WorkoutSignals(private val context: Context) {
 
     private fun vibrate(cue: WorkoutCue, options: SignalOptions): Long {
         if (!options.vibration || !vibrator.hasVibrator()) return 0L
-        val timings = cue.timings(cue in options.extended).toLongArray()
+        val pattern = options.custom[cue]
+        val strength = pattern?.let { (it.strength * 255 + 50) / 100 } ?: cue.amplitude
+        val timings = pattern?.timings(cue.gap) ?: cue.timings(cue in options.extended).toLongArray()
         val effect = if (vibrator.hasAmplitudeControl()) {
-            val amplitudes = IntArray(timings.size) { if (it % 2 == 0) 0 else cue.amplitude }
+            val amplitudes = IntArray(timings.size) { if (it % 2 == 0) 0 else strength }
             VibrationEffect.createWaveform(timings, amplitudes, -1)
         } else {
             VibrationEffect.createWaveform(timings, -1)
