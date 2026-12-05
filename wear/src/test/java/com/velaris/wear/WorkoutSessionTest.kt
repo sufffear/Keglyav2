@@ -14,6 +14,7 @@ class WorkoutSessionTest {
     private var cancellations = 0
     private var metronomeEnabled = false
     private val beats = mutableListOf<Long>()
+    private val tactileBeats = mutableListOf<Pair<Long, WorkoutCue>>()
     private val session = WorkoutSession(
         clock = { now },
         wallTimeMs = { 1_800_000_000_000 },
@@ -21,7 +22,8 @@ class WorkoutSessionTest {
         cue = { cues.add(it) },
         cancelCue = { cancellations++ },
         metronomeTick = { beats.add(now) },
-        metronomeEnabled = { metronomeEnabled }
+        metronomeEnabled = { metronomeEnabled },
+        tactileRhythm = { tactileBeats.add(now to it) }
     )
     private val state get() = session.state.value
 
@@ -62,7 +64,38 @@ class WorkoutSessionTest {
         advance(3_000)
         repeat(4) { advance(1_000) }
         assertTrue(beats.isEmpty())
+        assertTrue(tactileBeats.isEmpty())
         assertEquals(5, cues.size)
+    }
+
+    @Test
+    fun tactileRhythmRepeatsEachFiveActiveSecondsWithADifferentPatternPerPhase() {
+        session.start(watchPrograms[1].copy(repetitions = 1))
+        advance(3_000)
+        repeat(23) { advance(1_000) }
+        advance(500)
+        session.pause()
+        advance(10_000)
+        assertEquals(
+            listOf(8_000L, 13_000L, 18_000L, 23_000L).map { it to WorkoutCue.CONTRACTION_RHYTHM },
+            tactileBeats
+        )
+        session.resume()
+        advance(500)
+        repeat(11) { advance(1_000) }
+        assertEquals(43_000L to WorkoutCue.RELAXATION_RHYTHM, tactileBeats.last())
+        assertEquals(5, tactileBeats.size)
+        assertEquals(listOf(WorkoutCue.CONTRACTION, WorkoutCue.RELAXATION, WorkoutCue.COMPLETED), cues)
+    }
+
+    @Test
+    fun lateTactileBeatsAreSkippedInsteadOfReplayed() {
+        session.start(watchPrograms[1])
+        advance(3_000)
+        advance(6_000)
+        assertTrue(tactileBeats.isEmpty())
+        repeat(4) { advance(1_000) }
+        assertEquals(listOf(13_000L to WorkoutCue.CONTRACTION_RHYTHM), tactileBeats)
     }
 
     @Test

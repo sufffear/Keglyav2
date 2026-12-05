@@ -56,7 +56,7 @@ internal fun SignalSettingsScreen(
         val view = LocalView.current
         SignalList("Настройки") {
             item {
-                SignalChip("Тихий", "Только вибрация") {
+                SignalChip("Тихий", "Вибрация и ритм") {
                     signals.cancel()
                     settings.update(options.withProfile(SignalProfile.QUIET))
                 }
@@ -70,6 +70,12 @@ internal fun SignalSettingsScreen(
                 SignalToggle("Вибрация", options.vibration) { checked ->
                     if (!checked) signals.cancel()
                     settings.update(options.copy(vibration = checked))
+                }
+            }
+            item {
+                SignalToggle("Тактильный ритм", options.tactileRhythm, enabled = options.vibration) { checked ->
+                    if (!checked) signals.cancel()
+                    settings.update(options.copy(tactileRhythm = checked))
                 }
             }
             item {
@@ -202,9 +208,10 @@ private fun SignalList(title: String, items: ScalingLazyListScope.() -> Unit) {
 }
 
 @Composable
-private fun SignalToggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+private fun SignalToggle(title: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
     ToggleChip(
         checked = checked,
+        enabled = enabled,
         onCheckedChange = change,
         modifier = Modifier.fillMaxWidth(0.82f),
         label = { Text(title) },

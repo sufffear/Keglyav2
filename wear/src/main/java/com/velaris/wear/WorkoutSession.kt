@@ -43,7 +43,8 @@ internal class WorkoutSession(
     private val cue: (WorkoutCue) -> Unit,
     private val cancelCue: () -> Unit,
     private val metronomeTick: () -> Unit = {},
-    private val metronomeEnabled: () -> Boolean = { false }
+    private val metronomeEnabled: () -> Boolean = { false },
+    private val tactileRhythm: (WorkoutCue) -> Unit = {}
 ) {
     private val mutableState = MutableStateFlow(WorkoutScreenState())
     val state = mutableState.asStateFlow()
@@ -88,7 +89,20 @@ internal class WorkoutSession(
 
     fun tick() {
         engine.isMetronomeEnabled = metronomeEnabled()
-        engine.tick()
+        val before = engine.currentSnapshot()
+        val after = engine.tick()
+        if (before.status == RunStatus.RUNNING && after.status == RunStatus.RUNNING &&
+            before.currentPhase == after.currentPhase && before.currentRepetition == after.currentRepetition
+        ) {
+            val beforeMs = before.phaseDurationMs - before.phaseRemainingMs
+            val afterMs = after.phaseDurationMs - after.phaseRemainingMs
+            if (afterMs / 5_000 > beforeMs / 5_000 && afterMs % 5_000 <= 300) {
+                tactileRhythm(
+                    if (after.currentPhase == PhaseType.CONTRACTION) WorkoutCue.CONTRACTION_RHYTHM
+                    else WorkoutCue.RELAXATION_RHYTHM
+                )
+            }
+        }
         publish()
     }
 

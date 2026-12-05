@@ -14,12 +14,15 @@ internal enum class WorkoutCue(
     val title: String,
     val standard: List<Long>,
     val extended: List<Long>,
-    val audio: CueAudio?
+    val audio: CueAudio?,
+    val amplitude: Int = 255
 ) {
-    CONTRACTION("Сжатие", listOf(0, 200), listOf(0, 310), CueAudio.CONTRACTION),
-    RELAXATION("Отдых", listOf(0, 95, 95, 95), listOf(0, 135, 125, 135), CueAudio.RELAXATION),
-    COMPLETED("Завершение", listOf(0, 95, 90, 95, 90, 180), listOf(0, 125, 100, 125, 100, 230), CueAudio.COMPLETED),
-    INTERRUPTED("Прерывание", listOf(0, 230, 110, 75), listOf(0, 320, 130, 95), null);
+    CONTRACTION("Сжатие", listOf(0, 400), listOf(0, 520), CueAudio.CONTRACTION),
+    RELAXATION("Отдых", listOf(0, 170, 105, 170), listOf(0, 220, 105, 220), CueAudio.RELAXATION),
+    COMPLETED("Завершение", listOf(0, 120, 100, 120, 100, 220), listOf(0, 150, 100, 150, 100, 250), CueAudio.COMPLETED),
+    INTERRUPTED("Прерывание", listOf(0, 290, 120, 100), listOf(0, 380, 125, 125), null),
+    CONTRACTION_RHYTHM("Ритм сжатия", listOf(0, 100, 55, 110), listOf(0, 125, 55, 135), null, 190),
+    RELAXATION_RHYTHM("Ритм отдыха", listOf(0, 160), listOf(0, 205), null, 190);
 
     fun timings(extendedPattern: Boolean): List<Long> = if (extendedPattern) extended else standard
 }
@@ -43,11 +46,12 @@ internal data class SignalOptions(
     val extended: Set<WorkoutCue> = emptySet(),
     val metronome: Boolean = false,
     val cueVolume: Int = 83,
-    val metronomeVolume: Int = 32
+    val metronomeVolume: Int = 32,
+    val tactileRhythm: Boolean = true
 ) {
     fun withProfile(profile: SignalProfile): SignalOptions = when (profile) {
-        SignalProfile.QUIET -> copy(vibration = true, sound = false, metronome = false)
-        SignalProfile.RHYTHM -> copy(sound = true, metronome = true)
+        SignalProfile.QUIET -> copy(vibration = true, sound = false, metronome = false, tactileRhythm = true)
+        SignalProfile.RHYTHM -> copy(sound = true, metronome = true, tactileRhythm = false)
     }
 }
 
@@ -67,7 +71,8 @@ internal class SignalSettings(context: Context) {
             }.toSet(),
             metronome = preferences.getBoolean("metronome", false),
             cueVolume = preferences.getInt("cue_volume", 83).coerceIn(0, 100),
-            metronomeVolume = preferences.getInt("metronome_volume", 32).coerceIn(0, 100)
+            metronomeVolume = preferences.getInt("metronome_volume", 32).coerceIn(0, 100),
+            tactileRhythm = preferences.getBoolean("tactile_rhythm", !preferences.getBoolean("sound", false))
         )
     )
     val options = mutableOptions.asStateFlow()
@@ -78,6 +83,7 @@ internal class SignalSettings(context: Context) {
             putBoolean("sound", value.sound)
             putString("vibration_mode", value.mode.name)
             putBoolean("metronome", value.metronome)
+            putBoolean("tactile_rhythm", value.tactileRhythm)
             putInt("cue_volume", value.cueVolume)
             putInt("metronome_volume", value.metronomeVolume)
             WorkoutCue.entries.forEach { putBoolean("extended_${it.name}", it in value.extended) }
@@ -112,17 +118,7 @@ internal class WorkoutSignals(private val context: Context) {
 
     fun play(cue: WorkoutCue, options: SignalOptions, inWorkout: Boolean = false) {
         cancel()
-        var duration = 0L
-        if (options.vibration && vibrator.hasVibrator()) {
-            val timings = cue.timings(cue in options.extended)
-            val effect = if (cue == WorkoutCue.CONTRACTION) {
-                VibrationEffect.createOneShot(timings.last(), VibrationEffect.DEFAULT_AMPLITUDE)
-            } else {
-                VibrationEffect.createWaveform(timings.toLongArray(), -1)
-            }
-            vibrator.vibrate(effect, VibrationAttributes.createForUsage(options.mode.usage))
-            duration = timings.sum() + 40
-        }
+        var duration = vibrate(cue, options)
         val audio = cue.audio
         val phase = cue == WorkoutCue.CONTRACTION || cue == WorkoutCue.RELAXATION
         if (options.sound && options.cueVolume > 0 && audio != null) {
@@ -135,6 +131,23 @@ internal class WorkoutSignals(private val context: Context) {
 
     fun tick(options: SignalOptions) {
         if (options.metronome) playAudio(CueAudio.METRONOME, options.metronomeVolume)
+    }
+
+    fun playTactileRhythm(cue: WorkoutCue, options: SignalOptions) {
+        if (options.tactileRhythm) vibrate(cue, options)
+    }
+
+    private fun vibrate(cue: WorkoutCue, options: SignalOptions): Long {
+        if (!options.vibration || !vibrator.hasVibrator()) return 0L
+        val timings = cue.timings(cue in options.extended).toLongArray()
+        val effect = if (vibrator.hasAmplitudeControl()) {
+            val amplitudes = IntArray(timings.size) { if (it % 2 == 0) 0 else cue.amplitude }
+            VibrationEffect.createWaveform(timings, amplitudes, -1)
+        } else {
+            VibrationEffect.createWaveform(timings, -1)
+        }
+        vibrator.vibrate(effect, VibrationAttributes.createForUsage(options.mode.usage))
+        return timings.sum() + 40
     }
 
     private fun playAudio(audio: CueAudio, level: Int): Long {

@@ -33,7 +33,8 @@ class WorkoutSignalsTest {
             extended = setOf(WorkoutCue.RELAXATION, WorkoutCue.INTERRUPTED),
             metronome = true,
             cueVolume = 90,
-            metronomeVolume = 20
+            metronomeVolume = 20,
+            tactileRhythm = false
         )
         settings.update(chosen)
         assertEquals(chosen, SignalSettings(app).options.value)
@@ -43,7 +44,7 @@ class WorkoutSignalsTest {
     fun profilesChangeChannelsAndPreserveIndividualVolumeLevels() {
         val options = SignalOptions(vibration = false, cueVolume = 95, metronomeVolume = 22)
         val rhythm = options.withProfile(SignalProfile.RHYTHM)
-        assertEquals(options.copy(sound = true, metronome = true), rhythm)
+        assertEquals(options.copy(sound = true, metronome = true, tactileRhythm = false), rhythm)
         val quiet = rhythm.withProfile(SignalProfile.QUIET)
         assertEquals(options.copy(vibration = true), quiet)
     }
@@ -51,11 +52,15 @@ class WorkoutSignalsTest {
     @Test
     fun patternsAreDistinctAndPhaseCuesFitEvenWithSchedulerDelay() {
         val patterns = WorkoutCue.entries.flatMap { listOf(it.standard, it.extended) }
-        assertEquals(8, patterns.distinct().size)
+        assertEquals(12, patterns.distinct().size)
         assertTrue(patterns.all { it.sum() < 1_000 && it.first() == 0L })
         val phasePatterns = listOf(WorkoutCue.CONTRACTION, WorkoutCue.RELAXATION)
             .flatMap { listOf(it.standard, it.extended) }
         assertTrue(phasePatterns.all { it.sum() + 300 < 1_000 })
+        assertTrue(WorkoutCue.CONTRACTION.amplitude > WorkoutCue.CONTRACTION_RHYTHM.amplitude)
+        assertTrue(WorkoutCue.RELAXATION.amplitude > WorkoutCue.RELAXATION_RHYTHM.amplitude)
+        assertTrue(WorkoutCue.CONTRACTION.standard.sum() > WorkoutCue.CONTRACTION_RHYTHM.extended.sum())
+        assertTrue(WorkoutCue.RELAXATION.standard.sum() > WorkoutCue.RELAXATION_RHYTHM.extended.sum())
     }
 
     @Test
@@ -76,7 +81,7 @@ class WorkoutSignalsTest {
         assertTrue(vibrator.isVibrating)
         assertEquals(VibrationAttributes.USAGE_ALARM, (vibrator.vibrationAttributesFromLastVibration as VibrationAttributes).usage)
         assertFalse(service.isStoppedBySelf)
-        looper.idleFor(Duration.ofMillis(240))
+        looper.idleFor(Duration.ofMillis(440))
         assertTrue(service.isStoppedBySelf)
         assertEquals(RunStatus.IDLE, app.session.state.value.status)
         assertTrue(app.history.list().isEmpty())
@@ -94,5 +99,18 @@ class WorkoutSignalsTest {
         assertEquals(VibrationAttributes.USAGE_NOTIFICATION, (vibrator.vibrationAttributesFromLastVibration as VibrationAttributes).usage)
         app.signals.cancel()
         assertFalse(vibrator.isVibrating)
+    }
+
+    @Test
+    fun tactileRhythmHonorsBothVibrationSwitches() {
+        val vibrator = shadowOf(app.getSystemService(VibratorManager::class.java).defaultVibrator)
+        vibrator.setHasVibrator(true)
+        val cue = WorkoutCue.CONTRACTION_RHYTHM
+        app.signals.playTactileRhythm(cue, SignalOptions(vibration = false))
+        assertFalse(vibrator.isVibrating)
+        app.signals.playTactileRhythm(cue, SignalOptions(tactileRhythm = false))
+        assertFalse(vibrator.isVibrating)
+        app.signals.playTactileRhythm(cue, SignalOptions())
+        assertTrue(vibrator.isVibrating)
     }
 }

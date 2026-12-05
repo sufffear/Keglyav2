@@ -64,7 +64,8 @@ class VelarisApplication : Application() {
             cue = { signals.play(it, signalSettings.options.value, inWorkout = true) },
             cancelCue = signals::cancel,
             metronomeTick = { signals.tick(signalSettings.options.value) },
-            metronomeEnabled = { signalSettings.options.value.metronome }
+            metronomeEnabled = { signalSettings.options.value.metronome },
+            tactileRhythm = { signals.playTactileRhythm(it, signalSettings.options.value) }
         )
     }
 }
