@@ -6,6 +6,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
@@ -38,6 +40,7 @@ class RoundLayoutTest {
     @Test
     fun allProgramsAndHistoryAreReachableInTheRoundList() {
         var selected: String? = null
+        var edited: String? = null
         var historyOpened = false
         var settingsOpened = false
         compose.setContent {
@@ -45,6 +48,7 @@ class RoundLayoutTest {
                 MaterialTheme {
                     ProgramsScreen(
                         onProgram = { selected = it },
+                        onEdit = { edited = it },
                         onHistory = { historyOpened = true },
                         onSettings = { settingsOpened = true }
                     )
@@ -63,6 +67,8 @@ class RoundLayoutTest {
             compose.onNodeWithText(duration).assertIsDisplayed()
         }
         compose.onNodeWithText(expected.last().first).performClick()
+        compose.runOnIdle { assertEquals("long", edited); assertEquals(null, selected) }
+        compose.onNodeWithContentDescription("Запустить " + expected.last().first).performClick()
         compose.runOnIdle { assertEquals("long", selected) }
         list.performScrollToIndex(4)
         compose.onNodeWithText("История").assertIsDisplayed().performClick()
@@ -70,6 +76,40 @@ class RoundLayoutTest {
         list.performScrollToIndex(5)
         compose.onNodeWithText("Настройки").assertIsDisplayed().performClick()
         compose.runOnIdle { assertTrue(settingsOpened) }
+    }
+
+    @Test
+    fun editorRejectsOverTenMinutesAndLaunchesAdjustedProgram() {
+        var launched: com.example.domain.DemoProtocolConfig? = null
+        compose.setContent {
+            ProgramEditor(watchPrograms.last(), {}) { program, start -> if (start) launched = program }
+        }
+        val list = compose.onNode(hasScrollAction())
+        list.performScrollToIndex(1)
+        compose.onAllNodesWithText("+")[0].performClick()
+        list.performScrollToIndex(6)
+        compose.onNodeWithText("▶ Запустить").assertIsNotEnabled()
+        list.performScrollToIndex(1)
+        compose.onAllNodesWithText("−")[0].performClick()
+        compose.onAllNodesWithText("−")[0].performClick()
+        list.performScrollToIndex(6)
+        compose.onNodeWithText("▶ Запустить").performClick()
+        compose.runOnIdle { assertEquals(540_000L, launched?.totalActiveDurationMs) }
+    }
+
+    @Test
+    fun setSoundControlsLeaveQuietProfileAndVibrationIntact() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<VelarisApplication>()
+        val quiet = app.signalSettings.options.value.withProfile(SignalProfile.QUIET)
+        app.setOptions.value = quiet
+        compose.setContent { SetAudioPanel {} }
+        compose.onNodeWithText("Звуки фаз").performClick()
+        compose.onNode(hasScrollAction()).performScrollToIndex(2)
+        compose.onNodeWithText("Метроном").performClick()
+        compose.runOnIdle {
+            assertEquals(quiet.copy(sound = true, metronome = true), app.setOptions.value)
+            assertEquals(false, app.signalSettings.options.value.sound)
+        }
     }
 
     @Test

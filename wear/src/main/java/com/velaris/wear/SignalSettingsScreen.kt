@@ -207,7 +207,7 @@ private fun VolumeControl(title: String, value: Int, change: (Int) -> Unit) {
 private fun patternName(extended: Boolean): String = if (extended) "Длиннее" else "Обычный"
 
 @Composable
-private fun SignalList(title: String, items: ScalingLazyListScope.() -> Unit) {
+internal fun SignalList(title: String, items: ScalingLazyListScope.() -> Unit) {
     val state = rememberScalingLazyListState()
     Scaffold(positionIndicator = { PositionIndicator(scalingLazyListState = state) }) {
         ScalingLazyColumn(
@@ -223,7 +223,7 @@ private fun SignalList(title: String, items: ScalingLazyListScope.() -> Unit) {
 }
 
 @Composable
-private fun SignalToggle(title: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+internal fun SignalToggle(title: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
     ToggleChip(
         checked = checked,
         enabled = enabled,
@@ -235,7 +235,7 @@ private fun SignalToggle(title: String, checked: Boolean, enabled: Boolean = tru
 }
 
 @Composable
-private fun SignalChip(
+internal fun SignalChip(
     title: String,
     detail: String? = null,
     enabled: Boolean = true,

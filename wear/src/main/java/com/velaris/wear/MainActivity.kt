@@ -62,9 +62,15 @@ class MainActivity : ComponentActivity() {
             val lastProgram by app.lastProgram.collectAsStateWithLifecycle()
             var showingHistory by rememberSaveable { mutableStateOf(false) }
             var showingSettings by rememberSaveable { mutableStateOf(false) }
+            var editing by rememberSaveable { mutableStateOf<String?>(null) }
             MaterialTheme(colors = VelarisColors) {
                 when {
                     state.status != RunStatus.IDLE -> WorkoutScreen(state, app.session)
+                    editing != null -> ProgramEditor(app.programs().first { it.id == editing }, { editing = null }) { p, launch ->
+                        app.saveProgram(p)
+                        editing = null
+                        if (launch) startProgram(p.id)
+                    }
                     showingHistory -> HistoryScreen(app.history) { showingHistory = false }
                     showingSettings -> SignalSettingsScreen(
                         settings = app.signalSettings,
@@ -79,6 +85,7 @@ class MainActivity : ComponentActivity() {
                         onBack = { showingSettings = false }
                     )
                     else -> ProgramsScreen(
+                        programs = app.programs(), onEdit = { editing = it },
                         onProgram = ::startProgram,
                         onHistory = { showingHistory = true },
                         onSettings = { showingSettings = true },
@@ -135,6 +142,8 @@ internal fun ProgramsScreen(
     onProgram: (String) -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
+    programs: List<com.example.domain.DemoProtocolConfig> = watchPrograms,
+    onEdit: (String) -> Unit = onProgram,
     lastProgramId: String? = null
 ) {
     val listState = rememberScalingLazyListState()
@@ -146,7 +155,7 @@ internal fun ProgramsScreen(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             item { ListHeader { Text("Velaris") } }
-            val last = watchPrograms.firstOrNull { it.id == lastProgramId }
+            val last = programs.firstOrNull { it.id == lastProgramId }
             if (last != null) {
                 item(key = "repeat") {
                     Chip(
@@ -158,15 +167,18 @@ internal fun ProgramsScreen(
                     )
                 }
             }
-            watchPrograms.forEach { program ->
+            programs.forEach { program ->
                 item(key = program.id) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Chip(
                         modifier = Modifier.fillMaxWidth(0.82f),
-                        onClick = { onProgram(program.id) },
+                        onClick = { onEdit(program.id) },
                         label = { Text(program.titleRu) },
                         secondaryLabel = { Text(formatDuration(program.totalActiveDurationMs)) },
                         colors = ChipDefaults.secondaryChipColors()
                     )
+                    TimerButton("▶", "Запустить " + program.titleRu, { onProgram(program.id) })
+                    }
                 }
             }
             item { ActionChip("История", onHistory) }

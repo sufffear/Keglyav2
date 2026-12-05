@@ -43,6 +43,27 @@ class VelarisApplication : Application() {
         TileService.getUpdater(this).requestUpdate(WorkoutTileService::class.java)
     }
 
+    private val presets by lazy { getSharedPreferences("watch-presets", MODE_PRIVATE) }
+    internal fun programs() = watchPrograms.map { base ->
+        base.copy(repetitions = presets.getInt(base.id + ".cycles", base.repetitions),
+            contractionMs = presets.getLong(base.id + ".hold", base.contractionMs),
+            relaxationMs = presets.getLong(base.id + ".rest", base.relaxationMs))
+    }
+
+    internal fun saveProgram(p: com.example.domain.DemoProtocolConfig) {
+        require(p.totalActiveDurationMs <= 600_000)
+        presets.edit().putInt(p.id + ".cycles", p.repetitions)
+            .putLong(p.id + ".hold", p.contractionMs).putLong(p.id + ".rest", p.relaxationMs).apply()
+        TileService.getUpdater(this).requestUpdate(WorkoutTileService::class.java)
+    }
+
+    internal val setOptions = MutableStateFlow(SignalOptions())
+    internal val gain = MutableStateFlow(100)
+    private fun playbackOptions() = setOptions.value.let {
+        val peak = maxOf(it.cueVolume, it.metronomeVolume, 1)
+        it.copy(cueVolume = it.cueVolume * gain.value / peak, metronomeVolume = it.metronomeVolume * gain.value / peak)
+    }
+
     internal val history by lazy { WorkoutHistory(this) }
 
     internal val signalSettings by lazy { SignalSettings(this) }
@@ -61,11 +82,11 @@ class VelarisApplication : Application() {
                     false
                 }
             },
-            cue = { signals.play(it, signalSettings.options.value, inWorkout = true) },
+            cue = { signals.play(it, playbackOptions(), inWorkout = true) },
             cancelCue = signals::cancel,
-            metronomeTick = { signals.tick(signalSettings.options.value) },
-            metronomeEnabled = { signalSettings.options.value.metronome },
-            tactileRhythm = { signals.playTactileRhythm(it, signalSettings.options.value) }
+            metronomeTick = { signals.tick(playbackOptions()) },
+            metronomeEnabled = { playbackOptions().metronome },
+            tactileRhythm = { signals.playTactileRhythm(it, playbackOptions()) }
         )
     }
 }

@@ -40,7 +40,7 @@ class WorkoutService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val program = watchPrograms.firstOrNull { it.id == intent?.getStringExtra(EXTRA_PROGRAM) }
+        val program = app.programs().firstOrNull { it.id == intent?.getStringExtra(EXTRA_PROGRAM) }
         val testCue = WorkoutCue.entries.firstOrNull { it.name == intent?.getStringExtra(EXTRA_TEST_CUE) }
         val diagnostic = testCue != null && session.state.value.status == RunStatus.IDLE
         app.signals.preloadAudio()
@@ -51,7 +51,11 @@ class WorkoutService : Service() {
             diagnosticCue = testCue
             handler.postDelayed(playDiagnostic, TEST_DELAY_MS)
         } else if (program != null) {
-            if (session.state.value.status == RunStatus.IDLE) app.signals.cancel()
+            if (session.state.value.status == RunStatus.IDLE) {
+                app.signals.cancel()
+                app.setOptions.value = app.signalSettings.options.value
+                app.gain.value = maxOf(app.setOptions.value.cueVolume, app.setOptions.value.metronomeVolume)
+            }
             diagnosticCue = null
             handler.removeCallbacks(playDiagnostic)
             if (session.start(program)) app.rememberProgram(program.id)

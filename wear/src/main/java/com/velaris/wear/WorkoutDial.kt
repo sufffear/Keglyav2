@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.compose.material.Text
 import com.example.domain.PhaseType
@@ -33,6 +34,11 @@ private val neutral = List(2) { Color(0xFF939AA8) }
 
 @Composable
 internal fun WorkoutDial(state: WorkoutScreenState, session: WorkoutSession) {
+    var audioOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (audioOpen) {
+        SetAudioPanel { audioOpen = false }
+        return
+    }
     val running = state.status == RunStatus.RUNNING
     val preparing = state.status == RunStatus.PREPARING
     val contraction = state.phase == PhaseType.CONTRACTION
@@ -78,6 +84,7 @@ internal fun WorkoutDial(state: WorkoutScreenState, session: WorkoutSession) {
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
             if (running) {
                 Canvas(Modifier.size(32.dp, 13.dp).semantics {
                     contentDescription = if (contraction) "Сжатие" else "Отдых"
@@ -91,8 +98,21 @@ internal fun WorkoutDial(state: WorkoutScreenState, session: WorkoutSession) {
                     } else drawCircle(palette.first(), radius)
                 }
             } else Text(if (preparing) "Приготовьтесь" else "Пауза", fontSize = 13.sp)
-            Text(state.seconds.toString(), color = Color.White,
-                style = TextStyle(fontSize = 43.sp, lineHeight = 45.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(state.seconds.toString(), color = Color.White,
+                    style = TextStyle(fontSize = 43.sp, lineHeight = 45.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
+                val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as VelarisApplication
+                val options by app.setOptions.collectAsStateWithLifecycle()
+                val gain by app.gain.collectAsStateWithLifecycle()
+                val audible = gain > 0 && (options.sound || options.metronome)
+                androidx.wear.compose.material.Button(onClick = { audioOpen = true }, modifier = Modifier.size(40.dp)) {
+                    androidx.wear.compose.material.Icon(
+                        painter = androidx.compose.ui.res.painterResource(if (audible) R.drawable.sound_on else R.drawable.sound_off),
+                        contentDescription = if (audible) "Звук включён" else "Звук выключен",
+                        modifier = Modifier.size(20.dp))
+                }
+            }
             if (!preparing) Text("${state.cycle}/${state.cycles}", color = Color.White, fontSize = 14.sp)
             Text("До конца ${formatDuration(state.remainingSeconds * 1000)}", color = Color(0xFFBCC1CE), fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

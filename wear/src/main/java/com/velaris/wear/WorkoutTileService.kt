@@ -28,7 +28,7 @@ import androidx.wear.tiles.TileService
 class WorkoutTileService : TileService() {
     override fun onTileRequest(requestParams: TileRequest) = CallbackToFutureAdapter.getFuture<Tile> { future ->
         val app = application as VelarisApplication
-        val program = watchPrograms.firstOrNull { it.id == app.lastProgram.value }
+        val program = app.programs().firstOrNull { it.id == app.lastProgram.value }
         val activity = AndroidActivity.Builder()
             .setPackageName(packageName)
             .setClassName(MainActivity::class.java.name)
