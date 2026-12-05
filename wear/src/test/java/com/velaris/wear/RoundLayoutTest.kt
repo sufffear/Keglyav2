@@ -117,9 +117,9 @@ class RoundLayoutTest {
         val radius = (screen.right.value - screen.left.value) / 2
         assertEquals(96f, radius, 0.5f)
         val elements = listOf(
-            compose.onNodeWithText("Сжатие"),
+            compose.onNodeWithContentDescription("Сжатие"),
             compose.onNodeWithText("45"),
-            compose.onNodeWithText("Цикл 100 из 100"),
+            compose.onNodeWithText("100/100"),
             compose.onNodeWithText("До конца 2:00"),
             compose.onNodeWithContentDescription("Пауза"),
             compose.onNodeWithContentDescription("Остановить")

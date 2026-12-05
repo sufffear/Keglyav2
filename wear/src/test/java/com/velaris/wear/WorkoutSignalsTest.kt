@@ -54,6 +54,12 @@ class WorkoutSignalsTest {
         val patterns = WorkoutCue.entries.flatMap { listOf(it.standard, it.extended) }
         assertEquals(12, patterns.distinct().size)
         assertTrue(patterns.all { it.sum() < 1_000 && it.first() == 0L })
+        for (cue in listOf(WorkoutCue.CONTRACTION, WorkoutCue.CONTRACTION_RHYTHM)) {
+            assertTrue(listOf(cue.standard, cue.extended).all { it.size == 4 })
+        }
+        for (cue in listOf(WorkoutCue.RELAXATION, WorkoutCue.RELAXATION_RHYTHM)) {
+            assertTrue(listOf(cue.standard, cue.extended).all { it.size == 2 })
+        }
         val phasePatterns = listOf(WorkoutCue.CONTRACTION, WorkoutCue.RELAXATION)
             .flatMap { listOf(it.standard, it.extended) }
         assertTrue(phasePatterns.all { it.sum() + 300 < 1_000 })
@@ -81,7 +87,7 @@ class WorkoutSignalsTest {
         assertTrue(vibrator.isVibrating)
         assertEquals(VibrationAttributes.USAGE_ALARM, (vibrator.vibrationAttributesFromLastVibration as VibrationAttributes).usage)
         assertFalse(service.isStoppedBySelf)
-        looper.idleFor(Duration.ofMillis(440))
+        looper.idleFor(Duration.ofMillis(WorkoutCue.CONTRACTION.standard.sum() + 40))
         assertTrue(service.isStoppedBySelf)
         assertEquals(RunStatus.IDLE, app.session.state.value.status)
         assertTrue(app.history.list().isEmpty())

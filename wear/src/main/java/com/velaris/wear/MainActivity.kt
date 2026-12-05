@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -46,7 +45,6 @@ import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
-import com.example.domain.PhaseType
 import com.example.domain.RunStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -237,9 +235,15 @@ private fun HistoryScreen(history: WorkoutHistory, onBack: () -> Unit) {
 
 @Composable
 internal fun WorkoutScreen(state: WorkoutScreenState, session: WorkoutSession) {
-    val terminal = state.status in setOf(RunStatus.COMPLETED, RunStatus.STOPPED, RunStatus.INTERRUPTED)
+    val terminal = state.status == RunStatus.COMPLETED || state.status == RunStatus.STOPPED ||
+        state.status == RunStatus.INTERRUPTED
     BackHandler(enabled = terminal || state.confirmingStop) {
         if (state.confirmingStop) session.cancelStop() else session.dismissResult()
+    }
+
+    if (!terminal && !state.confirmingStop) {
+        WorkoutDial(state, session)
+        return
     }
 
     Column(
@@ -263,41 +267,7 @@ internal fun WorkoutScreen(state: WorkoutScreenState, session: WorkoutSession) {
                 if (state.historyError) CenterText("Запись не сохранилась")
                 ActionChip("К программам", session::dismissResult, primary = true)
             }
-            else -> {
-                val label = when {
-                    state.status == RunStatus.PAUSED -> "Пауза"
-                    state.status == RunStatus.PREPARING -> "Приготовьтесь"
-                    state.phase == PhaseType.CONTRACTION -> "Сжатие"
-                    else -> "Отдых"
-                }
-                CenterText(label)
-                Text(
-                    state.seconds.toString(),
-                    fontSize = 39.sp,
-                    lineHeight = 42.sp,
-                    color = if (state.phase == PhaseType.RELAXATION) {
-                        MaterialTheme.colors.secondary
-                    } else {
-                        MaterialTheme.colors.primary
-                    }
-                )
-                if (state.status != RunStatus.PREPARING) {
-                    Text("Цикл ${state.cycle} из ${state.cycles}", fontSize = 13.sp)
-                }
-                Text(
-                    "До конца ${formatDuration(state.remainingSeconds * 1_000)}",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colors.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (state.status) {
-                        RunStatus.PAUSED -> TimerButton("▶", "Продолжить", session::resume, primary = true)
-                        RunStatus.RUNNING -> TimerButton("Ⅱ", "Пауза", session::pause, primary = true)
-                        else -> Unit
-                    }
-                    TimerButton("■", "Остановить", session::requestStop)
-                }
-            }
+
         }
     }
 }
@@ -323,7 +293,7 @@ private fun ActionChip(text: String, onClick: () -> Unit, primary: Boolean = fal
 }
 
 @Composable
-private fun TimerButton(symbol: String, description: String, onClick: () -> Unit, primary: Boolean = false) {
+internal fun TimerButton(symbol: String, description: String, onClick: () -> Unit, primary: Boolean = false) {
     Button(
         onClick = onClick,
         modifier = Modifier.size(48.dp).semantics { contentDescription = description },

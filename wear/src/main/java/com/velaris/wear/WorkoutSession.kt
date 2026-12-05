@@ -32,6 +32,9 @@ internal data class WorkoutScreenState(
     val cycles: Int = 0,
     val confirmingStop: Boolean = false,
     val historyError: Boolean = false,
+    val phaseDurationMs: Long = 0,
+    val phaseRemainingMs: Long = 0,
+    val snapshotTimeMs: Long = 0,
     val remainingSeconds: Long = 0
 )
 
@@ -185,6 +188,9 @@ internal class WorkoutSession(
             cycles = snapshot.totalRepetitions,
             confirmingStop = snapshot.isStopDialogVisible,
             historyError = historyError,
+            phaseDurationMs = snapshot.phaseDurationMs,
+            phaseRemainingMs = remaining,
+            snapshotTimeMs = snapshot.snapshotElapsedRealtimeMs,
             remainingSeconds = (snapshot.remainingActiveMs + 999) / 1_000
         )
         onStateChanged?.invoke()

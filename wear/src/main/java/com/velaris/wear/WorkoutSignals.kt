@@ -17,8 +17,8 @@ internal enum class WorkoutCue(
     val audio: CueAudio?,
     val amplitude: Int = 255
 ) {
-    CONTRACTION("Сжатие", listOf(0, 400), listOf(0, 520), CueAudio.CONTRACTION),
-    RELAXATION("Отдых", listOf(0, 170, 105, 170), listOf(0, 220, 105, 220), CueAudio.RELAXATION),
+    CONTRACTION("Сжатие", listOf(0, 205, 115, 205), listOf(0, 260, 120, 260), CueAudio.CONTRACTION),
+    RELAXATION("Отдых", listOf(0, 400), listOf(0, 520), CueAudio.RELAXATION),
     COMPLETED("Завершение", listOf(0, 120, 100, 120, 100, 220), listOf(0, 150, 100, 150, 100, 250), CueAudio.COMPLETED),
     INTERRUPTED("Прерывание", listOf(0, 290, 120, 100), listOf(0, 380, 125, 125), null),
     CONTRACTION_RHYTHM("Ритм сжатия", listOf(0, 100, 55, 110), listOf(0, 125, 55, 135), null, 190),

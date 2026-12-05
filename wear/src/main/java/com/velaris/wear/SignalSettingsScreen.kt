@@ -47,14 +47,29 @@ internal fun SignalSettingsScreen(
 ) {
     val options by settings.options.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableStateOf<WorkoutCue?>(null) }
+    var guide by rememberSaveable { mutableStateOf(false) }
     val cue = selected
     val back = {
-        if (selected == null) onBack() else selected = null
+        if (guide) guide = false else if (selected == null) onBack() else selected = null
     }
     BackHandler(onBack = back)
-    if (cue == null) {
+    if (guide) {
+        SignalList("Схема сигналов") {
+            listOf(
+                Triple("Сжатие · две метки", WorkoutCue.CONTRACTION, WorkoutCue.CONTRACTION_RHYTHM),
+                Triple("Отдых · одна метка", WorkoutCue.RELAXATION, WorkoutCue.RELAXATION_RHYTHM)
+            ).forEach { (title, start, rhythm) ->
+                item { Text(title) }
+                item { Text(if (start == WorkoutCue.CONTRACTION) "Жёлтый → розовый" else "Бирюза → фиолетовый") }
+                item { SignalChip("Начало фазы", enabled = options.vibration) { signals.play(start, options.copy(sound = false)) } }
+                item { SignalChip("Каждые 5 секунд", enabled = options.vibration) { signals.play(rhythm, options.copy(sound = false)) } }
+            }
+            item { SignalChip("Назад", onClick = back) }
+        }
+    } else if (cue == null) {
         val view = LocalView.current
         SignalList("Настройки") {
+            item { SignalChip("Схема сигналов") { guide = true } }
             item {
                 SignalChip("Тихий", "Вибрация и ритм") {
                     signals.cancel()
