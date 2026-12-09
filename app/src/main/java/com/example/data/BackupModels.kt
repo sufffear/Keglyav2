@@ -214,6 +214,8 @@ data class BackupDatabaseSnapshot(
                 put("restBetweenSetsMs", r.restBetweenSetsMs)
                 put("currentSet", r.currentSet)
                 put("isInterSetRest", r.isInterSetRest)
+                put("customBlocksJson", r.customBlocksJson)
+                put("customStepIndex", r.customStepIndex)
             })
         }
         root.put("runs", runsArr)
@@ -445,7 +447,9 @@ data class BackupDatabaseSnapshot(
                         setsCount = obj.optInt("setsCount", 1).coerceIn(1, 20),
                         restBetweenSetsMs = obj.optLong("restBetweenSetsMs", 15_000L).coerceIn(0L, 180_000L),
                         currentSet = obj.optInt("currentSet", 1).coerceIn(1, 20),
-                        isInterSetRest = obj.optBoolean("isInterSetRest", false)
+                        isInterSetRest = obj.optBoolean("isInterSetRest", false),
+                        customBlocksJson = obj.optString("customBlocksJson").takeUnless { obj.isNull("customBlocksJson") },
+                        customStepIndex = obj.optInt("customStepIndex").takeUnless { obj.isNull("customStepIndex") }
                     )
                 )
             }

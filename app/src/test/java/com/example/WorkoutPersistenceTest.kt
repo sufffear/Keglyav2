@@ -67,6 +67,40 @@ class WorkoutPersistenceTest {
         assertEquals(1000L, restored.confirmedActiveMs)
         assertEquals(0, repo.countRealCompletions())
     }
+    @Test fun constructorRecoversAtSameStepInSecondBlock() = runBlocking {
+        var now = 0L
+        val clock = MonotonicClock { now }
+        val original = PhaseEngine(clock)
+        val program = CustomWorkoutProgram(title = "Test", blocks = listOf(
+            WorkoutBlock(name = "First", contractionSec = 1, relaxationSec = 1, repetitions = 1),
+            WorkoutBlock(name = "Second", contractionSec = 4, relaxationSec = 2, repetitions = 1)
+        ))
+        original.startCustomProgram(program)
+        repeat(110) { now += 50; original.tick() }
+        val before = original.currentSnapshot()
+        repo.saveRunCheckpoint(before)
+        val saved = requireNotNull(repo.recoverInterruptedRunAfterProcessDeath())
+        val restarted = PhaseEngine(clock)
+        val restored = restarted.restoreInterruptedFromCheckpoint(
+            runId = saved.id, slotId = saved.slotId, startDate = saved.startDate, zoneId = saved.zoneId,
+            protocol = before.protocol, soundPackSnapshot = before.soundPackSnapshot,
+            metronomeStyleSnapshot = before.metronomeStyleSnapshot, confirmedActiveMs = saved.confirmedActiveMs,
+            currentRepetition = saved.currentRepetition, currentPhase = PhaseType.valueOf(saved.currentPhase),
+            phaseRemainingMs = saved.phaseRemainingMs, interruptionReason = "test",
+            customBlocks = CustomProgramJsonParser.deserializeBlocks(requireNotNull(saved.customBlocksJson)),
+            customStepIndex = requireNotNull(saved.customStepIndex)
+        )
+        assertEquals("Second", restored.currentBlockName)
+        assertEquals(3500L, restored.phaseRemainingMs)
+        assertEquals(before.confirmedHoldMs, restored.confirmedHoldMs)
+        assertTrue(restarted.resume())
+        repeat(130) { now += 50; restarted.tick() }
+        assertEquals(PhaseType.RELAXATION, restarted.currentSnapshot().currentPhase)
+        assertEquals(2000L, restarted.currentSnapshot().phaseRemainingMs)
+        repeat(40) { now += 50; restarted.tick() }
+        assertEquals(RunStatus.COMPLETED, restarted.currentSnapshot().status)
+    }
+
     @Test fun legacyConstructorCheckpointCannotResumeAsRegularWorkout() = runBlocking {
         repo.saveRunCheckpoint(snapshot().copy(slotId = "prog_custom_run"))
         assertNull(repo.recoverInterruptedRunAfterProcessDeath())

@@ -132,9 +132,14 @@ fun ActiveWorkoutTimerRing(
     palette: com.example.ui.theme.VelarisPalette,
     modifier: Modifier = Modifier
 ) {
-    val frameNowMs = snapshot.snapshotElapsedRealtimeMs
-    val ringProgress = snapshot.computeVisualRingProgress(frameNowMs)
-    val displayWholeSeconds = snapshot.computeDisplayWholeSeconds(frameNowMs)
+    var frameTime by remember { mutableLongStateOf(0L) }
+    val running = snapshot.status == RunStatus.PREPARING || snapshot.status == RunStatus.RUNNING
+    LaunchedEffect(running) {
+        if (running) {
+            while (true) withFrameMillis { frameTime = SystemClock.elapsedRealtime() }
+        }
+    }
+    val displayWholeSeconds = snapshot.computeDisplayWholeSeconds(snapshot.snapshotElapsedRealtimeMs)
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
 
     Column(
@@ -156,7 +161,7 @@ fun ActiveWorkoutTimerRing(
                 val diameter = size.minDimension - glowStrokePx
                 val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
                 val arcSize = Size(diameter, diameter)
-                val sweep = 360f * ringProgress.coerceIn(0f, 1f)
+                val sweep = 360f * snapshot.computeVisualRingProgress(frameTime)
 
                 drawArc(
                     color = trackColor,
