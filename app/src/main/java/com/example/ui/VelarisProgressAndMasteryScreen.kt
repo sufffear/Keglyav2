@@ -304,14 +304,15 @@ fun VelarisProgressAndMasteryScreen(
             .testTag("progress_mastery_screen"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 0. Раздел «100 Плиток Внутренней Опоры» (Психология уверенности и позиции Равного)
-        PsychologyInnerPillarSection(
-            settings = settings,
-            onUnlockNextTileNow = onUnlockNextPsychologyTileNow,
-            onPinTile = onPinPsychologyTile,
-            onToggleFavoriteTile = onToggleFavoritePsychologyTile,
-            onMarkTileRead = onMarkPsychologyTileRead
-        )
+        OporaSection(settings, onPinPsychologyTile, onToggleFavoritePsychologyTile, onMarkPsychologyTileRead) {
+            PsychologyInnerPillarSection(
+                settings = settings,
+                onUnlockNextTileNow = onUnlockNextPsychologyTileNow,
+                onPinTile = onPinPsychologyTile,
+                onToggleFavoriteTile = onToggleFavoritePsychologyTile,
+                onMarkTileRead = onMarkPsychologyTileRead
+            )
+        }
 
         // 1. Карточка Ступени Мастерства Контроля (1..10)
         MasteryRankHeroCard(
