@@ -24,7 +24,9 @@ class PhaseEngine(
     val preparationDurationMs: Long = 3_000L,
     val expectedTickIntervalMs: Long = 50L,
     val schedulerDelayThresholdMs: Long = 2_500L,
-    val periodicCheckpointIntervalMs: Long = 5_000L
+    val periodicCheckpointIntervalMs: Long = 5_000L,
+    private val resumeWithPreparation: Boolean = true,
+    private val maxPhaseLatenessMs: Long? = null
 ) {
     private var snapshot = PhaseEngineSnapshot()
     private var lastTickRealtimeMs: Long = 0L
@@ -331,8 +333,20 @@ class PhaseEngine(
 
         // Защита от существенной задержки планировщика ОС (ТЗ п. 7):
         // не проигрываем пропущенные сигналы пачкой и не засчитываем время молча.
-        if (deltaMs > schedulerDelayThresholdMs) {
-            val reason = "Задержка планировщика ОС: ${deltaMs} мс (порог ${schedulerDelayThresholdMs} мс)"
+        val untilBoundaryMs = if (status == RunStatus.PREPARING) {
+            snapshot.prepRemainingMs
+        } else {
+            snapshot.phaseRemainingMs
+        }
+        val startsAnotherPhase = status == RunStatus.PREPARING || snapshot.remainingActiveMs > untilBoundaryMs
+        val latePhase = startsAnotherPhase &&
+            maxPhaseLatenessMs?.let { deltaMs - untilBoundaryMs > it } == true
+        if (deltaMs > schedulerDelayThresholdMs || latePhase) {
+            val reason = if (latePhase) {
+                "Пропущена граница фазы: задержка ${deltaMs - untilBoundaryMs} мс"
+            } else {
+                "Задержка планировщика ОС: ${deltaMs} мс (порог ${schedulerDelayThresholdMs} мс)"
+            }
             snapshot = snapshot.copy(
                 status = RunStatus.INTERRUPTED,
                 prepRemainingMs = 0L,
@@ -669,7 +683,7 @@ class PhaseEngine(
 
         snapshot = snapshot.copy(
             status = RunStatus.PAUSED,
-            prepRemainingMs = 0L,
+            prepRemainingMs = if (resumeWithPreparation) 0L else snapshot.prepRemainingMs,
             snapshotElapsedRealtimeMs = now,
             interruptionReason = reason
         )
@@ -683,8 +697,8 @@ class PhaseEngine(
     /**
      * Внешнее прерывание (потеря аудиофокуса, звонок, отключение наушников, смерть процесса).
      */
-    fun interrupt(reason: String): PhaseEngineSnapshot {
-        if (snapshot.status != RunStatus.PREPARING && snapshot.status != RunStatus.RUNNING) {
+    fun interrupt(reason: String, includePaused: Boolean = false): PhaseEngineSnapshot {
+        if (!snapshot.isRunningOrPreparing && !(includePaused && snapshot.status == RunStatus.PAUSED)) {
             return snapshot
         }
         val now = clock.elapsedRealtimeMs()
@@ -692,6 +706,7 @@ class PhaseEngine(
         snapshot = snapshot.copy(
             status = RunStatus.INTERRUPTED,
             prepRemainingMs = 0L,
+            isStopDialogVisible = if (includePaused) false else snapshot.isStopDialogVisible,
             snapshotElapsedRealtimeMs = now,
             interruptionReason = reason
         )
@@ -712,6 +727,16 @@ class PhaseEngine(
         }
         val now = clock.elapsedRealtimeMs()
         lastTickRealtimeMs = now
+        if (!resumeWithPreparation && snapshot.status == RunStatus.PAUSED) {
+            snapshot = snapshot.copy(
+                status = if (snapshot.prepRemainingMs > 0) RunStatus.PREPARING else RunStatus.RUNNING,
+                snapshotElapsedRealtimeMs = now,
+                isStopDialogVisible = false,
+                interruptionReason = null
+            )
+            onCheckpoint(snapshot, CheckpointTrigger.RESUME)
+            return true
+        }
         lastPrepSecondEmitted = 3
         snapshot = snapshot.copy(
             status = RunStatus.PREPARING,

@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "Velaris"
 
 include(":app")
+include(":workout-engine", ":wear")
