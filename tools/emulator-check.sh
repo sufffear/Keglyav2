@@ -7,24 +7,35 @@ case "${1:?app or wear}" in
 esac
 mkdir -p evidence
 trap 'adb logcat -d -b crash > evidence/crash.log || true' EXIT
-adb shell input keyevent KEYCODE_WAKEUP
-adb shell wm dismiss-keyguard
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 600000
+adb shell settings put secure user_setup_complete 1
+adb shell settings put global device_provisioned 1
 adb install -r "apk/$1-debug.apk"
-adb shell am start -W -S -n "$package/$activity" | tee evidence/start.txt
-grep -q 'Status: ok' evidence/start.txt
-for attempt in {1..15}; do
-    adb shell uiautomator dump /sdcard/window.xml >/dev/null || true
-    if adb exec-out cat /sdcard/window.xml > evidence/window.xml &&
-        grep -Fq "package=\"$package\"" evidence/window.xml; then
-        break
-    fi
-    sleep 1
-done
-adb exec-out screencap -p > evidence/home.png
-grep -Fq "package=\"$package\"" evidence/window.xml
+
+capture() {
+    local name=$1
+    adb shell input keyevent KEYCODE_WAKEUP
+    adb shell wm dismiss-keyguard
+    adb shell am start -W -n "$package/$activity" | tee "evidence/$name.txt"
+    grep -q 'Status: ok' "evidence/$name.txt"
+    for attempt in {1..10}; do
+        sleep 1
+        adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' || true
+        if adb shell uiautomator dump /sdcard/window.xml &&
+           adb exec-out cat /sdcard/window.xml > "evidence/$name.xml" &&
+           grep -Fq "package=\"$package\"" "evidence/$name.xml"; then
+            adb exec-out screencap -p > "evidence/$name.png"
+            test -s "evidence/$name.png"
+            return
+        fi
+        grep -o 'package="[^"]*"' "evidence/$name.xml" | sort -u || true
+    done
+    adb exec-out screencap -p > evidence/failure.png
+    return 1
+}
+capture home
 adb shell input keyevent KEYCODE_HOME
-adb shell am start -W -n "$package/$activity"
-sleep 2
-adb exec-out screencap -p > evidence/resumed.png
+sleep 1
+capture resumed
 adb shell pidof "$package"
-test -s evidence/home.png && test -s evidence/resumed.png
