@@ -44,7 +44,7 @@ class OporaScreenTest {
         tap("Хочу вернуться")
         compose.onNodeWithText("Закрыть").performClick()
         tap("Сохранённое")
-        compose.onNodeWithText(week.first().title, substring = true).assertExists()
+        compose.onNodeWithText("День 1 · ${week.first().title}").assertExists()
         tap(PsychologyTilesCatalog.getTileByNumber(42).titleRu)
         compose.onNodeWithTag("psychology_book_reader_dialog").assertExists()
         compose.onNodeWithTag("btn_psych_reader_favorite").performClick()
