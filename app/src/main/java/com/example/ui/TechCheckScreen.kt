@@ -104,6 +104,7 @@ private val MAIN_NAV_DESTINATIONS = listOf(
     VelarisNavDestination.HOME,
     VelarisNavDestination.PLAN,
     VelarisNavDestination.PROGRESS,
+    VelarisNavDestination.OPORA,
     VelarisNavDestination.SETTINGS
 )
 
@@ -500,7 +501,7 @@ fun TechCheckScreen(
                                         VelarisNavDestination.HOME -> Icons.Default.Home
                                         VelarisNavDestination.PLAN -> Icons.Default.CalendarMonth
                                         VelarisNavDestination.PROGRESS -> Icons.Default.Timeline
-                                        VelarisNavDestination.READER -> Icons.AutoMirrored.Filled.MenuBook
+                                        VelarisNavDestination.READER, VelarisNavDestination.OPORA -> Icons.AutoMirrored.Filled.MenuBook
                                         VelarisNavDestination.SETTINGS -> Icons.Default.Settings
                                         else -> Icons.Default.Home
                                     },
@@ -694,17 +695,21 @@ fun TechCheckScreen(
                             VelarisNavDestination.PROGRESS -> {
                                 VelarisProgressAndMasteryScreen(
                                     state = muscleBalanceState,
-                                    settings = settings,
                                     isSessionLocked = snapshot.isActiveOrPaused,
                                     currentStreakDays = weeklyOverview.currentStreakDays,
                                     onStartRecommendedPreset = { slotIdx -> viewModel.startExtraPresetBySlotIndex(slotIdx) },
                                     onOpenWorkoutPlan = { viewModel.navigateTo(VelarisNavDestination.PLAN) },
-                                    onPlaySampleTone = { sig -> viewModel.playSample(sig) },
-                                    onUnlockNextPsychologyTileNow = { viewModel.unlockNextPsychologyTileNow() },
-                                    onPinPsychologyTile = { num -> viewModel.pinPsychologyTile(num) },
-                                    onToggleFavoritePsychologyTile = { num -> viewModel.toggleFavoritePsychologyTile(num) },
-                                    onMarkPsychologyTileRead = { num -> viewModel.markPsychologyTileRead(num) }
+                                    onPlaySampleTone = { sig -> viewModel.playSample(sig) }
                                 )
+                            }
+
+                            VelarisNavDestination.OPORA -> {
+                                OporaSection(settings, viewModel::pinPsychologyTile,
+                                    viewModel::toggleFavoritePsychologyTile, viewModel::markPsychologyTileRead) {
+                                    PsychologyInnerPillarSection(settings, viewModel::unlockNextPsychologyTileNow,
+                                        viewModel::pinPsychologyTile, viewModel::toggleFavoritePsychologyTile,
+                                        viewModel::markPsychologyTileRead)
+                                }
                             }
 
                             VelarisNavDestination.WORKOUT -> {
