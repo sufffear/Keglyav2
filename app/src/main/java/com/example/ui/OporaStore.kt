@@ -3,8 +3,8 @@ package com.example.ui
 import android.content.SharedPreferences
 import androidx.compose.runtime.*
 
-internal class OporaStore(private val prefs: SharedPreferences) {
-    private val valid = week.map { it.id }.toSet()
+internal class OporaStore(private val prefs: SharedPreferences, lessons: List<Lesson>) {
+    private val valid = lessons.map { it.id }.toSet()
     var currentId by mutableStateOf(prefs.getString("current", null)?.takeIf { it in valid } ?: "opora-1")
         private set
     var favorites by mutableStateOf<Set<String>>(
@@ -16,7 +16,7 @@ internal class OporaStore(private val prefs: SharedPreferences) {
     )
         private set
     var notes by mutableStateOf<Map<String, String>>(
-        week.mapNotNull { lesson ->
+        lessons.mapNotNull { lesson ->
             prefs.getString("note_${lesson.id}", null)?.let { lesson.id to it }
         }.toMap()
     )

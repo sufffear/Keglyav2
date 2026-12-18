@@ -75,3 +75,22 @@ internal val week = listOf(
         support = "«Помнишь, как ты решился спросить? Что тебе тогда помогло?»",
     ),
 )
+
+internal val oporaWeekTitles = listOf(
+    "Как я говорю с собой", "Когда я собой недоволен", "Рядом с другими",
+    "Чего я хочу", "Разговор на равных", "Ошибки и критика",
+    "Как быть рядом", "Мои ориентиры"
+)
+
+internal const val OPORA_WEEK_LENGTH = 7
+
+internal fun readOporaCourse(lines: Sequence<String>): List<Lesson> {
+    val laterLessons = lines.filter(String::isNotBlank).mapIndexed { index, line ->
+        val fields = line.split('\t')
+        require(fields.size == 7 && fields.none(String::isBlank))
+        require(fields[0] == "opora-${index + OPORA_WEEK_LENGTH + 1}")
+        Lesson(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6])
+    }.toList()
+    require(laterLessons.size + week.size == oporaWeekTitles.size * OPORA_WEEK_LENGTH)
+    return week + laterLessons
+}

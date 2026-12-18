@@ -50,5 +50,14 @@ class OporaScreenTest {
         compose.onNodeWithTag("btn_psych_reader_favorite").performClick()
         assertEquals(42, legacyFavorite)
         assertEquals(100, PsychologyTilesCatalog.allTiles.map { it.number }.distinct().size)
+        repeat(PsychologyTilesCatalog.getTileByNumber(42).pages.size - 1) {
+            compose.onNodeWithTag("btn_psych_reader_next_page").performClick()
+        }
+        compose.onNodeWithTag("btn_psych_reader_finish").performClick()
+        compose.onNodeWithText("Закрыть").performClick()
+        tap("Все недели")
+        tap("8. Мои ориентиры")
+        tap("День 56 · Продолжить в своём темпе")
+        compose.onNodeWithTag("opora_next").performScrollTo().assertIsDisplayed()
     }
 }

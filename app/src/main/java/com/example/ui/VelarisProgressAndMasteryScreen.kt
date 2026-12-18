@@ -63,7 +63,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.BenchSignalSettings
 import com.example.domain.AdaptationStatus
 import com.example.domain.KegelAchievement
 import com.example.domain.LoadAdaptationRecommendation
@@ -282,16 +281,11 @@ private fun MiniBalanceAxisChip(
 @Composable
 fun VelarisProgressAndMasteryScreen(
     state: MuscleBalanceAndMasteryState,
-    settings: BenchSignalSettings = BenchSignalSettings(),
     isSessionLocked: Boolean,
     currentStreakDays: Int,
     onStartRecommendedPreset: (Int) -> Unit,
     onOpenWorkoutPlan: () -> Unit,
     onPlaySampleTone: (SignalType) -> Unit,
-    onUnlockNextPsychologyTileNow: () -> Unit = {},
-    onPinPsychologyTile: (Int) -> Unit = {},
-    onToggleFavoritePsychologyTile: (Int) -> Unit = {},
-    onMarkPsychologyTileRead: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVelarisPalette.current
@@ -304,16 +298,6 @@ fun VelarisProgressAndMasteryScreen(
             .testTag("progress_mastery_screen"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        OporaSection(settings, onPinPsychologyTile, onToggleFavoritePsychologyTile, onMarkPsychologyTileRead) {
-            PsychologyInnerPillarSection(
-                settings = settings,
-                onUnlockNextTileNow = onUnlockNextPsychologyTileNow,
-                onPinTile = onPinPsychologyTile,
-                onToggleFavoriteTile = onToggleFavoritePsychologyTile,
-                onMarkTileRead = onMarkPsychologyTileRead
-            )
-        }
-
         // 1. Карточка Ступени Мастерства Контроля (1..10)
         MasteryRankHeroCard(
             mastery = state.mastery,

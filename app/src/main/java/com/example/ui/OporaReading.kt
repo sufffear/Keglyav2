@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -11,6 +12,7 @@ internal fun OporaReading(
     lesson: Lesson,
     store: OporaStore,
     eveningOnly: Boolean,
+    nextLabel: String?,
     onNext: () -> Unit,
 ) {
     var expanded by remember(lesson.id) { mutableStateOf(false) }
@@ -25,10 +27,12 @@ internal fun OporaReading(
             }
             if (expanded) {
                 Text(lesson.insight, style = MaterialTheme.typography.bodyLarge)
-                val source = when (lesson.id) {
-                    "opora-1", "opora-5" -> "CCI · Improving Self-Esteem, модуль 4"
-                    "opora-6" -> "ВОЗ · Первая психологическая помощь, раздел 3.1"
-                    else -> "CCI · From Self-Criticism to Self-Kindness, модули 5–6"
+                val day = lesson.id.substringAfterLast('-').toInt()
+                val source = when (day) {
+                    1, 5, in 15..21, in 50..56 -> "CCI · Improving Self-Esteem"
+                    6, in 43..49 -> "ВОЗ · Первая психологическая помощь, раздел «Слушать»"
+                    in 22..42 -> "CCI · Assert Yourself!"
+                    else -> "CCI · From Self-Criticism to Self-Kindness"
                 }
                 Text("Для чтения: $source", style = MaterialTheme.typography.bodyMedium)
             }
@@ -75,7 +79,7 @@ internal fun OporaReading(
                 Text("Попробовал")
             }
         }
-        Button(onClick = onNext, modifier = Modifier.fillMaxWidth()) { Text(if (lesson == week.last()) "Обзор недели" else "Следующий день") }
+        if (nextLabel != null) Button(onClick = onNext, modifier = Modifier.fillMaxWidth().testTag("opora_next")) { Text(nextLabel) }
     }
 }
 

@@ -34,7 +34,6 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Навигационные разделы приложения Velaris.
- * Нижняя навигация содержит ровно 4 раздела: Главная, Тренировка, Баланс, Настройки.
  * Экран активной тренировки (`WORKOUT`) и вложенный экран диагностики (`DIAGNOSTICS`) открываются отдельно.
  */
 enum class VelarisNavDestination(
@@ -46,6 +45,7 @@ enum class VelarisNavDestination(
     PROGRESS("progress", "Баланс"),
     WORKOUT("workout", "Текущая тренировка"),
     READER("reader", "Книга"),
+    OPORA("opora", "Опора"),
     SETTINGS("settings", "Настройки"),
     DIAGNOSTICS("diagnostics", "Диагностика")
 }

@@ -13,15 +13,17 @@ import org.robolectric.annotation.Config
 class OporaStoreTest {
     @Test fun progressSurvivesReopenBreakRevisitAndEdits() {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("opora-test", Context.MODE_PRIVATE)
-        val ids = week.map { it.id }
-        assertEquals(7, ids.distinct().size)
-        var store = OporaStore(prefs)
+        val course = RuntimeEnvironment.getApplication().assets.open("opora-course.tsv")
+            .bufferedReader().useLines(::readOporaCourse)
+        val ids = course.map { it.id }
+        assertEquals(56, ids.distinct().size)
+        var store = OporaStore(prefs, course)
         store.open(ids[0])
         store.markTried(ids[0])
         store.toggleFavorite(ids[1])
         store.saveNote(ids[1], "repeat")
         store.open(ids[2])
-        store = OporaStore(prefs) // reopen break mid-week
+        store = OporaStore(prefs, course) // reopen break mid-week
         assertEquals(ids[2], store.currentId)
         assertEquals(setOf(ids[0]), store.tried)
         assertEquals(setOf(ids[1]), store.favorites)
@@ -45,7 +47,7 @@ class OporaStoreTest {
         assertEquals(setOf(ids[0]), store.tried)
         assertEquals(setOf(ids[1]), store.favorites)
         assertTrue(store.notes.isEmpty())
-        store = OporaStore(prefs)
+        store = OporaStore(prefs, course)
         assertEquals(ids[0], store.currentId)
         assertEquals(setOf(ids[0]), store.tried)
         assertEquals(setOf(ids[1]), store.favorites)
@@ -53,7 +55,7 @@ class OporaStoreTest {
         for (id in ids) {
             store.open(id)
             store.markTried(id)
-            store = OporaStore(prefs)
+            store = OporaStore(prefs, course)
             assertEquals(id, store.currentId)
         }
         assertEquals(ids.toSet(), store.tried)
