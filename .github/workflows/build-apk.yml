@@ -1,8 +1,6 @@
-name: Build Velaris Debug APK
+name: Signed Velaris phone update
 
 on:
-  push:
-    branches: [ "**" ]
   workflow_dispatch:
 
 jobs:
@@ -23,6 +21,8 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - run: sdkmanager "platforms;android-36.1" "build-tools;36.0.0"
+
       - name: Restore persistent signing key
         env:
           SIGNING_KEY_BASE64: ${{ secrets.VELARIS_DEBUG_KEYSTORE_BASE64 }}
@@ -39,7 +39,7 @@ jobs:
         run: gradle :app:assembleDebug
 
       - name: Test progress persistence and backup restore
-        run: gradle :app:testDebugUnitTest --tests 'com.example.Chantal*PersistenceTest' --tests 'com.example.BackupRestoreTest' --tests 'com.example.Workout*Test'
+        run: gradle :app:testDebugUnitTest
 
       - name: Verify APK signing certificate
         run: |
@@ -48,7 +48,7 @@ jobs:
           "$apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk > signing-report.txt
           actual=$(sed -n 's/^.* certificate SHA-256 digest: //p' signing-report.txt | tr '[:upper:]' '[:lower:]')
           cat signing-report.txt
-          grep -q '^Number of signers: 1$' signing-report.txt
+          grep -q "^Number of signers: 1$" signing-report.txt
           test "$actual" = "$expected" || { echo '::error::Unexpected APK signing certificate'; exit 1; }
           cat signing-report.txt
 
