@@ -7,7 +7,13 @@ case "${1:?app or wear}" in
 esac
 mkdir -p evidence
 trap 'adb logcat -d -b crash > evidence/crash.log || true' EXIT
-adb shell svc power stayon true
+if [[ $1 == wear ]]; then
+    # The Wear charging screen takes focus over the activity on AC power.
+    adb shell dumpsys battery unplug
+    adb shell dumpsys battery set level 90
+else
+    adb shell svc power stayon true
+fi
 adb shell settings put system screen_off_timeout 600000
 adb shell settings put secure user_setup_complete 1
 adb shell settings put global device_provisioned 1
@@ -33,7 +39,6 @@ capture() {
         if [[ $1 == home && $package == com.velaris.wear && $attempt == 2 ]]; then
             # A fresh watch image can put the system tutorial above the activity.
             adb shell input keyevent KEYCODE_BACK
-            adb shell input swipe 190 320 190 65 300
             adb shell input keyevent KEYCODE_HOME
             sleep 2
             adb shell am start -W -n "$package/$activity"
