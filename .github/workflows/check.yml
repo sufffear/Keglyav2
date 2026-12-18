@@ -42,7 +42,7 @@ jobs:
             target: default
             profile: pixel_6
           - module: wear
-            api: 33
+            api: 35
             target: android-wear
             profile: wearos_small_round
     steps:

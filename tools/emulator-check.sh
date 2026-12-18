@@ -21,7 +21,7 @@ capture() {
     grep -q 'Status: ok' "evidence/$name.txt"
     for attempt in {1..10}; do
         sleep 1
-        adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' || true
+        adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
         if adb shell uiautomator dump /sdcard/window.xml &&
            adb exec-out cat /sdcard/window.xml > "evidence/$name.xml" &&
            grep -Fq "package=\"$package\"" "evidence/$name.xml"; then
@@ -30,6 +30,14 @@ capture() {
             return
         fi
         grep -o 'package="[^"]*"' "evidence/$name.xml" | sort -u || true
+        if [[ $1 == home && $package == com.velaris.wear && $attempt == 2 ]]; then
+            # A fresh watch image can put the system tutorial above the activity.
+            adb shell input keyevent KEYCODE_BACK
+            adb shell input swipe 190 320 190 65 300
+            adb shell input keyevent KEYCODE_HOME
+            sleep 2
+            adb shell am start -W -n "$package/$activity"
+        fi
     done
     adb exec-out screencap -p > evidence/failure.png
     return 1
