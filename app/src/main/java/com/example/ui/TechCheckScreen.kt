@@ -68,7 +68,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,7 +123,7 @@ private fun resolveRingColor(status: RunStatus, currentPhase: PhaseType, palette
 
 /**
  * Изолированное кольцо таймера active workout.
- * Обновление frameNowMs через withFrameMillis происходит только внутри этого компонента,
+ * Обновление frameNowMs через withInfiniteAnimationFrameMillis происходит только внутри этого компонента,
  * предотвращая рекомпозицию верхнеуровневых экранов и карточек каждый кадр (60/120 FPS).
  */
 @Composable
@@ -136,7 +136,7 @@ fun ActiveWorkoutTimerRing(
     val running = snapshot.status == RunStatus.PREPARING || snapshot.status == RunStatus.RUNNING
     LaunchedEffect(running) {
         if (running) {
-            while (true) withFrameMillis { frameTime = SystemClock.elapsedRealtime() }
+            while (true) withInfiniteAnimationFrameMillis { frameTime = SystemClock.elapsedRealtime() }
         }
     }
     val displayWholeSeconds = snapshot.computeDisplayWholeSeconds(snapshot.snapshotElapsedRealtimeMs)

@@ -1011,44 +1011,48 @@ class ExampleRobolectricTest {
 
     @Test
     fun `verify compact active workout bar appears on other screens and returns to workout without duplicate timer`() {
-        composeTestRule.waitForIdle()
+        try {
+            composeTestRule.waitForIdle()
 
-        // Запускаем свободный подход из «Тренировки → Мои интервалы»
-        composeTestRule.onNodeWithTag("nav_plan").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("plan_tab_free").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("btn_start_free_0")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
+            // Запускаем свободный подход из «Тренировки → Мои интервалы»
+            composeTestRule.onNodeWithTag("nav_plan").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("plan_tab_free").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("btn_start_free_0")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
 
-        // Открылся экран активной тренировки
-        composeTestRule.onNodeWithTag("active_workout_screen").assertExists()
-        composeTestRule.onNodeWithTag("smooth_timer_ring").assertExists()
-        val initialRunId = com.example.service.BenchSessionCoordinator.engineSnapshot.value.runId
-        assertNotNull(initialRunId)
+            // Открылся экран активной тренировки
+            composeTestRule.onNodeWithTag("active_workout_screen").assertExists()
+            composeTestRule.onNodeWithTag("smooth_timer_ring").assertExists()
+            val initialRunId = com.example.service.BenchSessionCoordinator.engineSnapshot.value.runId
+            assertNotNull(initialRunId)
 
-        // Переходим на экран Настроек -> должна появиться компактная плашка текущей тренировки над нижней навигацией
-        composeTestRule.onNodeWithTag("nav_settings").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("active_session_return_banner").assertExists()
-        composeTestRule.onNodeWithTag("btn_return_to_workout").assertExists()
+            // Переходим на экран Настроек -> должна появиться компактная плашка текущей тренировки над нижней навигацией
+            composeTestRule.onNodeWithTag("nav_settings").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("active_session_return_banner").assertExists()
+            composeTestRule.onNodeWithTag("btn_return_to_workout").assertExists()
 
-        // Переходим на Главную -> плашка тоже видна, а runId не изменился (второй таймер не создан)
-        composeTestRule.onNodeWithTag("nav_home").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("active_session_return_banner").assertExists()
-        assertEquals(initialRunId, com.example.service.BenchSessionCoordinator.engineSnapshot.value.runId)
+            // Переходим на Главную -> плашка тоже видна, а runId не изменился (второй таймер не создан)
+            composeTestRule.onNodeWithTag("nav_home").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("active_session_return_banner").assertExists()
+            assertEquals(initialRunId, com.example.service.BenchSessionCoordinator.engineSnapshot.value.runId)
 
-        // Возвращаемся к тренировке по нажатию на кнопку в компактной плашке
-        composeTestRule.onNodeWithTag("btn_return_to_workout").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("active_workout_screen").assertExists()
+            // Возвращаемся к тренировке по нажатию на кнопку в компактной плашке
+            composeTestRule.onNodeWithTag("btn_return_to_workout").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("active_workout_screen").assertExists()
+            assertEquals(initialRunId, com.example.service.BenchSessionCoordinator.engineSnapshot.value.runId)
 
-        // Останавливаем и сбрасываем тренировку, чтобы очистить состояние
-        com.example.service.BenchSessionCoordinator.resetToIdle()
-        composeTestRule.waitForIdle()
+        } finally {
+            // Останавливаем и сбрасываем тренировку, чтобы очистить состояние
+            com.example.service.BenchSessionCoordinator.resetToIdle()
+            composeTestRule.waitForIdle()
+        }
     }
 
     @Test
@@ -1304,6 +1308,10 @@ class ExampleRobolectricTest {
             // карточка завершения сразу показывает кнопку перехода к следующему упражнению периода («Силовой контроль»)
             com.example.service.BenchSessionCoordinator.completeSessionEarly()
             composeTestRule.waitForIdle()
+            composeTestRule.waitUntil(timeoutMillis = 5_000) {
+                com.example.service.BenchSessionCoordinator.periodAutoAdvanceState.value
+                    .nextSlot?.slot?.assignmentId == "real_v2_morning_slow"
+            }
             assertEquals(RunStatus.COMPLETED, com.example.service.BenchSessionCoordinator.engineSnapshot.value.status)
 
             val autoState = com.example.service.BenchSessionCoordinator.periodAutoAdvanceState.value
