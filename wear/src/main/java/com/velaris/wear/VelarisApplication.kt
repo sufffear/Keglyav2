@@ -1,6 +1,11 @@
 package com.velaris.wear
 
 import android.app.Application
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 import androidx.wear.tiles.TileService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +69,29 @@ class VelarisApplication : Application() {
         it.copy(cueVolume = it.cueVolume * gain.value / peak, metronomeVolume = it.metronomeVolume * gain.value / peak)
     }
 
+    private val writes = Executors.newSingleThreadExecutor()
+    private val storage = writes.asCoroutineDispatcher()
+    private val main = Handler(Looper.getMainLooper())
+    private var restored = false
+
+    internal suspend fun restoreSession() {
+        if (restored) return
+        val pending = withContext(storage) { history.pending() }
+        if (restored) return
+        pending?.let { session.restore(it) }
+        restored = true
+    }
+
+    private fun enqueue(action: () -> Unit) {
+        writes.execute {
+            try {
+                action()
+            } catch (error: SQLiteException) {
+                Log.e("VelarisWear", "Could not update checkpoint", error)
+            }
+        }
+    }
+
     internal val history by lazy { WorkoutHistory(this) }
 
     internal val signalSettings by lazy { SignalSettings(this) }
@@ -80,6 +108,14 @@ class VelarisApplication : Application() {
                 } catch (error: SQLiteException) {
                     Log.e("VelarisWear", "Could not save workout", error)
                     false
+                }
+            },
+            checkpoint = { snapshot -> enqueue { history.checkpoint(snapshot) } },
+            discard = { id -> enqueue { history.discard(id) } },
+            saveAsync = { write, done ->
+                writes.execute {
+                    val success = write()
+                    main.post { done(success) }
                 }
             },
             cue = { signals.play(it, playbackOptions(), inWorkout = true) },

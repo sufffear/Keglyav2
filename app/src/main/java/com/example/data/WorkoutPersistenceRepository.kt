@@ -974,7 +974,10 @@ class WorkoutPersistenceRepository(
             setsCount = snapshot.protocol.setsCount,
             restBetweenSetsMs = snapshot.protocol.restBetweenSetsMs,
             currentSet = snapshot.currentSet,
-            isInterSetRest = snapshot.isInterSetRest
+            isInterSetRest = snapshot.isInterSetRest,
+            customBlocksJson = if (snapshot.isCustomProgram) existing?.customBlocksJson
+                ?: CustomProgramJsonParser.serializeBlocks(snapshot.customBlocks) else null,
+            customStepIndex = snapshot.customStepIndex.takeIf { snapshot.isCustomProgram }
         )
     }
 
@@ -1005,7 +1008,10 @@ class WorkoutPersistenceRepository(
             )
         }
 
-        if (primary.slotId.startsWith("prog_")) {
+        val savedSteps = primary.customBlocksJson?.let { json ->
+            CustomProgramJsonParser.deserializeBlocks(json).sumOf { it.expandToExecutionSteps().size }
+        } ?: 0
+        if (primary.slotId.startsWith("prog_") && (primary.customStepIndex ?: -1) !in 0 until savedSteps) {
             dao.updateRun(primary.copy(status = RunStatus.STOPPED.name,
                 interruptionReason = "Программа конструктора прервана. Запустите её заново: последовательность шагов не сохранена."))
             return null

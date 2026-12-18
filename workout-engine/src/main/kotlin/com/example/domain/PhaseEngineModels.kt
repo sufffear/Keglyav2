@@ -465,6 +465,8 @@ data class PhaseEngineSnapshot(
     val isFreeMode: Boolean = false,
     val isCustomProgram: Boolean = false,
     val currentBlockName: String = "",
+    val customBlocks: List<WorkoutBlock> = emptyList(),
+    val customStepIndex: Int = 0,
     val currentBlockIndex: Int = 1,
     val totalBlocks: Int = 1,
     val currentSet: Int = 1,

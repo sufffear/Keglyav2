@@ -149,7 +149,9 @@ data class WorkoutRunEntity(
     val setsCount: Int = 1,
     val restBetweenSetsMs: Long = 15_000L,
     val currentSet: Int = 1,
-    val isInterSetRest: Boolean = false
+    val isInterSetRest: Boolean = false,
+    val customBlocksJson: String? = null,
+    val customStepIndex: Int? = null
 )
 
 /**
