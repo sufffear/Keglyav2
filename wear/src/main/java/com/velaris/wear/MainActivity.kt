@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Button
@@ -58,6 +60,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         app.signals.preloadAudio()
         setContent {
+            var ready by remember { mutableStateOf(false) }
+            var failed by remember { mutableStateOf(false) }
+            var attempt by remember { mutableStateOf(0) }
+            LaunchedEffect(attempt) {
+                try {
+                    app.restoreSession()
+                    ready = true
+                } catch (_: SQLiteException) {
+                    failed = true
+                }
+            }
             val state by app.session.state.collectAsStateWithLifecycle()
             val lastProgram by app.lastProgram.collectAsStateWithLifecycle()
             var showingHistory by rememberSaveable { mutableStateOf(false) }
@@ -65,7 +78,13 @@ class MainActivity : ComponentActivity() {
             var editing by rememberSaveable { mutableStateOf<String?>(null) }
             MaterialTheme(colors = VelarisColors) {
                 when {
-                    state.status != RunStatus.IDLE -> WorkoutScreen(state, app.session)
+                    failed -> ActionChip("Повторить загрузку", { failed = false; attempt++ })
+                    !ready -> CenterText("Загрузка…")
+                    state.status != RunStatus.IDLE -> WorkoutScreen(state, app.session) {
+                        ContextCompat.startForegroundService(
+                            this, Intent(this, WorkoutService::class.java).setAction(WorkoutService.ACTION_CONTINUE)
+                        )
+                    }
                     editing != null -> ProgramEditor(app.programs().first { it.id == editing }, { editing = null }) { p, launch ->
                         app.saveProgram(p)
                         editing = null
@@ -108,8 +127,17 @@ class MainActivity : ComponentActivity() {
         val token = intent.getStringExtra(WorkoutTileService.EXTRA_TILE_TOKEN)
         clearTileExtras()
         if (programId == null || token == null || token != app.tileToken || programId != app.lastProgram.value) return
-        app.session.dismissResult()
-        if (app.session.state.value.status == RunStatus.IDLE) startProgram(programId)
+        lifecycleScope.launch {
+            try {
+                app.restoreSession()
+            } catch (_: SQLiteException) {
+                return@launch
+            }
+            val state = app.session.state.value
+            if (state.status == RunStatus.INTERRUPTED || state.saving || state.historyError) return@launch
+            app.session.dismissResult()
+            if (app.session.state.value.status == RunStatus.IDLE) startProgram(programId)
+        }
     }
 
     private fun clearTileExtras() {
@@ -246,11 +274,16 @@ private fun HistoryScreen(history: WorkoutHistory, onBack: () -> Unit) {
 }
 
 @Composable
-internal fun WorkoutScreen(state: WorkoutScreenState, session: WorkoutSession) {
+internal fun WorkoutScreen(
+    state: WorkoutScreenState,
+    session: WorkoutSession,
+    onContinue: () -> Unit = {}
+) {
     val terminal = state.status == RunStatus.COMPLETED || state.status == RunStatus.STOPPED ||
         state.status == RunStatus.INTERRUPTED
     BackHandler(enabled = terminal || state.confirmingStop) {
-        if (state.confirmingStop) session.cancelStop() else session.dismissResult()
+        if (state.confirmingStop) session.cancelStop()
+        else if (!state.historyError && state.status != RunStatus.INTERRUPTED) session.dismissResult()
     }
 
     if (!terminal && !state.confirmingStop) {
@@ -269,6 +302,17 @@ internal fun WorkoutScreen(state: WorkoutScreenState, session: WorkoutSession) {
                 ActionChip("Завершить", session::confirmStop, primary = true)
                 ActionChip("Остаться", session::cancelStop)
             }
+            state.saving -> CenterText("Сохраняем…")
+            state.historyError -> {
+                CenterText("Не удалось сохранить")
+                ActionChip("Повторить", session::retrySave, primary = true)
+                ActionChip("Без записи", session::dismissResult)
+            }
+            state.status == RunStatus.INTERRUPTED -> {
+                CenterText("Пауза · ${state.cycle}/${state.cycles}")
+                ActionChip("Продолжить", onContinue, primary = true)
+                ActionChip("Завершить", session::requestStop)
+            }
             terminal -> {
                 val title = when (state.status) {
                     RunStatus.COMPLETED -> "Тренировка завершена"
@@ -276,7 +320,6 @@ internal fun WorkoutScreen(state: WorkoutScreenState, session: WorkoutSession) {
                     else -> "Тренировка прервана"
                 }
                 CenterText(title)
-                if (state.historyError) CenterText("Запись не сохранилась")
                 ActionChip("К программам", session::dismissResult, primary = true)
             }
 

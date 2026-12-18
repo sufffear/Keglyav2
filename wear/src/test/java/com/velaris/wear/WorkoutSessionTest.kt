@@ -244,4 +244,26 @@ class WorkoutSessionTest {
         now += ms
         session.tick()
     }
+
+    @Test
+    fun retryAfterWriteFailureKeepsOriginalIdAndBlocksEarlyDismiss() {
+        val attempts = mutableListOf<CompletedWorkout>()
+        lateinit var complete: () -> Unit
+        val run = WorkoutSession({ now }, { now }, { attempts.add(it); attempts.size > 1 }, {}, {},
+            saveAsync = { write, done -> complete = { done(write()) } })
+        run.start(watchPrograms.first().copy(repetitions = 1))
+        for (ms in listOf(3000L, 1000L, 1000L)) {
+            now += ms
+            run.tick()
+        }
+        run.dismissResult()
+        assertTrue(run.state.value.saving)
+        complete()
+        assertTrue(run.state.value.historyError)
+        run.retrySave()
+        complete()
+        assertFalse(run.state.value.historyError)
+        assertEquals(2, attempts.size)
+        assertEquals(attempts.first(), attempts.last())
+    }
 }

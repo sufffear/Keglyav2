@@ -151,7 +151,7 @@ class BackupRestoreManager(
                 formatVersion = BackupManifest.CURRENT_FORMAT_VERSION,
                 appVersion = appVersion,
                 appVersionCode = appVersionCode,
-                schemaVersion = 6,
+                schemaVersion = 7,
                 createdAtEpochMs = nowEpochMs,
                 createdAtRu = dateRu,
                 workoutCount = completions.size,

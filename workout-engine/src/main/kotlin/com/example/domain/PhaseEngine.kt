@@ -216,6 +216,7 @@ class PhaseEngine(
             isDemo = isDemo,
             isFreeMode = false,
             isCustomProgram = true,
+            customBlocks = program.blocks,
             currentBlockName = firstStep.blockName,
             currentBlockIndex = 1,
             totalBlocks = program.blocks.size
@@ -250,22 +251,30 @@ class PhaseEngine(
         isDemo: Boolean = true,
         isFreeMode: Boolean = false,
         currentSet: Int = 1,
-        isInterSetRest: Boolean = false
+        isInterSetRest: Boolean = false,
+        customBlocks: List<WorkoutBlock> = emptyList(),
+        customStepIndex: Int = 0
     ): PhaseEngineSnapshot {
         val now = clock.elapsedRealtimeMs()
         lastTickRealtimeMs = now
-        customExecutionSteps = emptyList()
-        currentCustomStepIndex = 0
-        val clampedConfirmed = confirmedActiveMs.coerceIn(0L, protocol.totalActiveDurationMs)
+        customExecutionSteps = customBlocks.flatMap { it.expandToExecutionSteps() }
+        currentCustomStepIndex = customStepIndex
+        val step = customExecutionSteps.getOrNull(customStepIndex)
+        require(customBlocks.isEmpty() || step != null)
+        val totalActive = if (step == null) protocol.totalActiveDurationMs else customExecutionSteps.sumOf { it.durationMs }
+        val clampedConfirmed = confirmedActiveMs.coerceIn(0L, totalActive)
         lastCheckpointActiveMs = clampedConfirmed
-        val phaseDur = when {
+        val phaseDur = step?.durationMs ?: when {
             isInterSetRest -> protocol.restBetweenSetsMs.coerceAtLeast(1_000L)
             currentPhase == PhaseType.CONTRACTION -> protocol.contractionMs
             else -> protocol.relaxationMs
         }
         val clampedPhaseRem = phaseRemainingMs.coerceIn(1L, phaseDur)
 
-        val restoredHoldMs = computePureHoldMs(
+        val restoredHoldMs = if (step != null) {
+            customExecutionSteps.take(customStepIndex).filter { it.phaseType == PhaseType.CONTRACTION }.sumOf { it.durationMs } +
+                (if (step.phaseType == PhaseType.CONTRACTION) phaseDur - clampedPhaseRem else 0L)
+        } else computePureHoldMs(
             confirmedActiveMs = clampedConfirmed,
             contractionMs = protocol.contractionMs,
             relaxationMs = protocol.relaxationMs,
@@ -283,8 +292,14 @@ class PhaseEngine(
             protocol = protocol,
             soundPackSnapshot = soundPackSnapshot,
             metronomeStyleSnapshot = metronomeStyleSnapshot,
-            currentRepetition = currentRepetition.coerceIn(1, protocol.repetitions),
-            totalRepetitions = protocol.repetitions,
+            customBlocks = customBlocks,
+            customStepIndex = customStepIndex,
+            isCustomProgram = step != null,
+            currentBlockName = step?.blockName.orEmpty(),
+            currentBlockIndex = if (step == null) 1 else customBlocks.indexOfFirst { it.id == step.blockId } + 1,
+            totalBlocks = customBlocks.size.coerceAtLeast(1),
+            currentRepetition = step?.cycleIndex ?: currentRepetition.coerceIn(1, protocol.repetitions),
+            totalRepetitions = step?.totalCyclesInBlock ?: protocol.repetitions,
             currentSet = currentSet.coerceIn(1, protocol.setsCount),
             totalSets = protocol.setsCount,
             isInterSetRest = isInterSetRest,
@@ -294,9 +309,9 @@ class PhaseEngine(
             prepRemainingMs = 0L,
             confirmedActiveMs = clampedConfirmed,
             confirmedHoldMs = restoredHoldMs,
-            totalHoldDurationMs = protocol.totalHoldDurationMs,
-            totalActiveDurationMs = protocol.totalActiveDurationMs,
-            remainingActiveMs = (protocol.totalActiveDurationMs - clampedConfirmed).coerceAtLeast(0L),
+            totalHoldDurationMs = if (step == null) protocol.totalHoldDurationMs else customExecutionSteps.filter { it.phaseType == PhaseType.CONTRACTION }.sumOf { it.durationMs }.coerceAtLeast(1L),
+            totalActiveDurationMs = totalActive,
+            remainingActiveMs = (totalActive - clampedConfirmed).coerceAtLeast(0L),
             snapshotElapsedRealtimeMs = now,
             isStopDialogVisible = false,
             interruptionReason = interruptionReason,
@@ -468,6 +483,8 @@ class PhaseEngine(
                             phaseDurationMs = nextStep.durationMs,
                             currentRepetition = nextStep.cycleIndex,
                             totalRepetitions = nextStep.totalCyclesInBlock,
+                            customStepIndex = currentCustomStepIndex,
+                            currentBlockIndex = snapshot.customBlocks.indexOfFirst { it.id == nextStep.blockId } + 1,
                             currentBlockName = nextStep.blockName,
                             confirmedActiveMs = newConfirmedActive,
                             confirmedHoldMs = newConfirmedHold,

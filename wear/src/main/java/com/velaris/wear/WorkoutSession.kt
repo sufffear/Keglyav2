@@ -4,6 +4,9 @@ import com.example.domain.CheckpointTrigger
 import com.example.domain.DemoProtocolConfig
 import com.example.domain.MonotonicClock
 import com.example.domain.PhaseEngine
+import com.example.domain.PhaseEngineSnapshot
+import com.example.domain.SoundPack
+import com.example.domain.MetronomeTickStyle
 import com.example.domain.PhaseType
 import com.example.domain.RunStatus
 import com.example.domain.SignalType
@@ -32,6 +35,7 @@ internal data class WorkoutScreenState(
     val cycles: Int = 0,
     val confirmingStop: Boolean = false,
     val historyError: Boolean = false,
+    val saving: Boolean = false,
     val phaseDurationMs: Long = 0,
     val phaseRemainingMs: Long = 0,
     val snapshotTimeMs: Long = 0,
@@ -47,12 +51,17 @@ internal class WorkoutSession(
     private val cancelCue: () -> Unit,
     private val metronomeTick: () -> Unit = {},
     private val metronomeEnabled: () -> Boolean = { false },
-    private val tactileRhythm: (WorkoutCue) -> Unit = {}
+    private val tactileRhythm: (WorkoutCue) -> Unit = {},
+    private val checkpoint: (PhaseEngineSnapshot) -> Unit = {},
+    private val discard: (String) -> Unit = {},
+    private val saveAsync: ((() -> Boolean, (Boolean) -> Unit) -> Unit)? = null
 ) {
     private val mutableState = MutableStateFlow(WorkoutScreenState())
     val state = mutableState.asStateFlow()
     var onStateChanged: (() -> Unit)? = null
     private var historyError = false
+    private var saving = false
+    private var unsaved: CompletedWorkout? = null
 
     private val engine = PhaseEngine(
         clock = clock,
@@ -70,19 +79,61 @@ internal class WorkoutSession(
         },
         onCheckpoint = { snapshot, trigger ->
             if (trigger == CheckpointTrigger.COMPLETE) {
-                historyError = !save(
-                    CompletedWorkout(
-                        id = checkNotNull(snapshot.runId),
-                        completedAtMs = wallTimeMs(),
-                        title = snapshot.protocol.titleRu,
-                        durationMs = snapshot.totalActiveDurationMs
-                    )
-                )
+                persist(CompletedWorkout(
+                    id = checkNotNull(snapshot.runId),
+                    completedAtMs = wallTimeMs(),
+                    title = snapshot.protocol.titleRu,
+                    durationMs = snapshot.totalActiveDurationMs
+                ))
+            } else if (trigger == CheckpointTrigger.STOP) {
+                discard(requireNotNull(snapshot.runId))
+            } else {
+                checkpoint(snapshot)
             }
         }
     )
 
+    private fun persist(workout: CompletedWorkout) {
+        if (saveAsync == null) {
+            historyError = !save(workout)
+            return
+        }
+        saving = true
+        historyError = false
+        unsaved = workout
+        saveAsync.invoke({ save(workout) }) { success ->
+            saving = false
+            historyError = !success
+            if (success) unsaved = null
+            publish(playTerminalCue = false)
+        }
+    }
+
+    fun retrySave() {
+        if (saving) return
+        unsaved?.let { persist(it) }
+        publish(playTerminalCue = false)
+    }
+
+    fun restore(saved: WatchCheckpoint) {
+        if (state.value.status != RunStatus.IDLE) return
+        engine.restoreInterruptedFromCheckpoint(
+            saved.id, saved.program.id, "", "UTC", saved.program,
+            SoundPack.SOFT, MetronomeTickStyle.SOFT, saved.elapsed,
+            saved.repetition, saved.phase, saved.remaining, "Прервано системой"
+        )
+        publish(playTerminalCue = false)
+    }
+
+    fun continueInterrupted() {
+        if (state.value.status != RunStatus.INTERRUPTED) return
+        engine.isMetronomeEnabled = metronomeEnabled()
+        engine.resume()
+        publish()
+    }
+
     fun start(program: DemoProtocolConfig): Boolean {
+        if (saving || unsaved != null) return false
         engine.isMetronomeEnabled = metronomeEnabled()
         if (!engine.start(program, runId = UUID.randomUUID().toString())) return false
         historyError = false
@@ -125,7 +176,7 @@ internal class WorkoutSession(
 
     fun requestStop() {
         engine.tick()
-        if (engine.currentSnapshot().status != RunStatus.INTERRUPTED) engine.requestStop()
+        engine.requestStop()
         publish()
     }
 
@@ -145,6 +196,11 @@ internal class WorkoutSession(
     }
 
     fun dismissResult() {
+        if (saving) return
+        if (state.value.status == RunStatus.INTERRUPTED || unsaved != null) {
+            discard(requireNotNull(engine.currentSnapshot().runId))
+            unsaved = null
+        }
         when (engine.currentSnapshot().status) {
             RunStatus.COMPLETED, RunStatus.STOPPED, RunStatus.INTERRUPTED -> {
                 engine.resetToIdle()
@@ -188,6 +244,7 @@ internal class WorkoutSession(
             cycles = snapshot.totalRepetitions,
             confirmingStop = snapshot.isStopDialogVisible,
             historyError = historyError,
+            saving = saving,
             phaseDurationMs = snapshot.phaseDurationMs,
             phaseRemainingMs = remaining,
             snapshotTimeMs = snapshot.snapshotElapsedRealtimeMs,

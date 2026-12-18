@@ -344,7 +344,9 @@ object BenchSessionCoordinator {
                         interruptionReason = recovered.interruptionReason
                             ?: "Восстановлена прерванная попытка без начисления времени простоя",
                         currentSet = recovered.currentSet,
-                        isInterSetRest = recovered.isInterSetRest
+                        isInterSetRest = recovered.isInterSetRest,
+                        customBlocks = recovered.customBlocksJson?.let(com.example.data.CustomProgramJsonParser::deserializeBlocks).orEmpty(),
+                        customStepIndex = recovered.customStepIndex ?: 0
                     )
                     _engineSnapshot.value = snap
                 }
@@ -818,33 +820,6 @@ object BenchSessionCoordinator {
         val repo = persistenceRepository ?: return
         if (trigger == CheckpointTrigger.COMPLETE) {
             _lastCompletedSlotDifficulty.value = null
-            // Синхронное оптимистичное обновление дневных слотов и перехода к следующему упражнению периода,
-            // чтобы UI сразу (без ожидания IO-транзакции) отобразил следующее упражнение как в карманном, так и в обычном режиме.
-            val currentSlots = _dailySlots.value
-            val completedSlotId = snapshot.slotId
-            if (!completedSlotId.isNullOrBlank() && currentSlots.any { it.slot.id == completedSlotId }) {
-                val optimisticCompletion = com.example.data.WorkoutCompletionEntity(
-                    runId = snapshot.runId ?: "run_${completedSlotId}",
-                    slotId = completedSlotId,
-                    localDate = snapshot.startDate ?: activeDateKey(),
-                    completedAtEpochMs = timeProvider.currentWallTimeMs(),
-                    optionalDifficulty = null,
-                    isDemo = snapshot.isDemo,
-                    isFreeMode = snapshot.isFreeMode
-                )
-                val optimisticSlots = currentSlots.map { item ->
-                    if (item.slot.id == completedSlotId && item.completion == null) {
-                        item.copy(completion = optimisticCompletion)
-                    } else {
-                        item
-                    }
-                }
-                _dailySlots.value = optimisticSlots
-                val completedDailySlot = optimisticSlots.firstOrNull { it.slot.id == completedSlotId }
-                updatePeriodTransitionForCompletedSlot(completedDailySlot, optimisticSlots)
-            } else {
-                clearPeriodAutoAdvanceState()
-            }
         }
         val previous = checkpointJob
         checkpointJob = coordinatorScope.launch {
@@ -852,7 +827,13 @@ object BenchSessionCoordinator {
             try {
                 if (trigger == CheckpointTrigger.COMPLETE) {
                     val prevStreak = _weeklyOverview.value.currentStreakDays
-                    val inserted = repo.completeRunAtomically(snapshot)
+                    val inserted = try {
+                        repo.completeRunAtomically(snapshot)
+                    } catch (failure: android.database.sqlite.SQLiteException) {
+                        appendLog("DB_RETRY", "Повтор сохранения результата: ${failure.javaClass.simpleName}")
+                        delay(500L)
+                        repo.completeRunAtomically(snapshot)
+                    }
                     if (inserted) {
                         appendLog(
                             "DB_COMMIT",
@@ -914,45 +895,10 @@ object BenchSessionCoordinator {
                         }
                     }
 
-                    if (!phaseEngine.currentSnapshot().isActiveOrPaused) {
-                        val completedDailySlot = slots.firstOrNull { it.slot.id == snapshot.slotId }
-                        // Обновляем ссылку на следующий слот из БД, не перезапуская уже идущий таймер автоперехода
-                        if (completedDailySlot != null) {
-                            val periodGroup = PlanGroup.fromCode(completedDailySlot.slot.groupCode)
-                            val periodSlots = slots.filter { PlanGroup.fromCode(it.slot.groupCode) == periodGroup }
-                            val nextIncompleteInPeriod = periodSlots.firstOrNull { !it.isCompleted }
-                            if (nextIncompleteInPeriod != null) {
-                                val currentAuto = _periodAutoAdvanceState.value
-                                if (_settings.value.autoAdvancePeriodWorkouts) {
-                                    if (!currentAuto.isActive || currentAuto.nextSlot?.slot?.id != nextIncompleteInPeriod.slot.id) {
-                                        startPeriodAutoAdvanceCountdown(
-                                            periodGroup = periodGroup,
-                                            nextSlot = nextIncompleteInPeriod,
-                                            completedInPeriod = periodSlots.count { it.isCompleted },
-                                            totalInPeriod = periodSlots.size
-                                        )
-                                    } else {
-                                        _periodAutoAdvanceState.value = currentAuto.copy(
-                                            nextSlot = nextIncompleteInPeriod,
-                                            completedInPeriod = periodSlots.count { it.isCompleted },
-                                            totalInPeriod = periodSlots.size
-                                        )
-                                    }
-                                } else {
-                                    val totalDelaySec = _settings.value.autoAdvanceDelaySeconds.coerceIn(5, 30)
-                                    _periodAutoAdvanceState.value = PeriodAutoAdvanceState(
-                                        isActive = false,
-                                        periodGroup = periodGroup,
-                                        nextSlot = nextIncompleteInPeriod,
-                                        remainingSeconds = totalDelaySec,
-                                        totalSeconds = totalDelaySec,
-                                        completedInPeriod = periodSlots.count { it.isCompleted },
-                                        totalInPeriod = periodSlots.size
-                                    )
-                                }
-                            } else {
-                                clearPeriodAutoAdvanceState()
-                            }
+                    synchronized(this@BenchSessionCoordinator) {
+                        val current = phaseEngine.currentSnapshot()
+                        if (current.runId == snapshot.runId && current.status == RunStatus.COMPLETED) {
+                            updatePeriodTransitionForCompletedSlot(slots.firstOrNull { it.slot.id == snapshot.slotId }, slots)
                         }
                     }
                 } else {

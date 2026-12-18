@@ -137,4 +137,29 @@ class BackupRestoreTest {
         val bytes = archive()
         assertTrue(manager().restoreBackup(bytes.inputStream(), true).isFailure)
     }
+
+    @Test fun previousSchemaZipRestoresPlan() = runBlocking {
+        val plan = TrainingPlanEntity("legacy", 1, "План", "Личный", "2026-11-07", false)
+        db.velarisDao().insertTrainingPlans(listOf(plan))
+        val legacy = rewrite(archive()) { files ->
+            val manifest = JSONObject(files.getValue("manifest.json").decodeToString())
+            files["manifest.json"] = manifest.put("schemaVersion", 6).toString().toByteArray()
+        }
+        db.velarisDao().deleteRealTrainingPlans()
+        manager().restoreBackup(legacy.inputStream(), false).getOrThrow()
+        assertEquals(listOf(plan), db.velarisDao().getRealTrainingPlans())
+    }
+
+    @Test fun migrationAddsNullableRecoveryFieldsWithoutChangingExistingRows() {
+        val sqlite = db.openHelper.writableDatabase
+        sqlite.execSQL("CREATE TEMP TABLE workout_runs (id TEXT PRIMARY KEY)")
+        sqlite.execSQL("INSERT INTO temp.workout_runs VALUES ('old')")
+        VelarisDatabase.MIGRATION_6_7.migrate(sqlite)
+        sqlite.query("SELECT id, customBlocksJson, customStepIndex FROM temp.workout_runs").use {
+            assertTrue(it.moveToFirst())
+            assertEquals("old", it.getString(0))
+            assertTrue(it.isNull(1))
+            assertTrue(it.isNull(2))
+        }
+    }
 }
