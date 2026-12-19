@@ -273,7 +273,7 @@ fun VelarisHomeScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -332,15 +332,14 @@ fun VelarisHomeScreen(
                                     else -> palette.textSecondary
                                 }
 
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(pillBg)
                                         .border(1.dp, pillBorder, RoundedCornerShape(10.dp))
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
                                         text = group.titleRu,
@@ -379,7 +378,7 @@ fun VelarisHomeScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         color = palette.textPrimary,
                                         fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
+                                        maxLines = 3,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Row(
@@ -522,18 +521,18 @@ fun VelarisHomeScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "Этап: ${currentHomeGroup.titleRu} ($currentGroupDoneCount из ${currentGroupItems.size})",
+                                                text = "${currentHomeGroup.titleRu} ($currentGroupDoneCount из ${currentGroupItems.size})",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = palette.textPrimary,
                                                 fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
+                                                maxLines = 3,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             val totalSec = (nextAvailableSlot.slot.totalActiveDurationMs / 1000L).toInt()
                                             Text(
-                                                text = "След.: ${formatSecondsMinSec(totalSec)}",
+                                                text = "${formatSecondsMinSec(totalSec)}",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = palette.secondaryAccent,
                                                 fontWeight = FontWeight.Bold,
@@ -582,7 +581,7 @@ fun VelarisHomeScreen(
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                         modifier = Modifier.weight(1f)
                                                     ) {
-                                                        Box(
+                                                        if (!compactWorkoutLayout()) Box(
                                                             modifier = Modifier
                                                                 .size(28.dp)
                                                                 .clip(CircleShape)
@@ -613,7 +612,7 @@ fun VelarisHomeScreen(
                                                                 style = MaterialTheme.typography.bodyMedium,
                                                                 fontWeight = FontWeight.Bold,
                                                                 color = if (isLockedUntilTriadDone) palette.textSecondary else palette.textPrimary,
-                                                                maxLines = 1,
+                                                                maxLines = 3,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
                                                             val setsPrefix = if (slot.setsCount > 1) "${slot.setsCount} подх. × " else ""
@@ -626,7 +625,7 @@ fun VelarisHomeScreen(
                                                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                                                 color = if (isLockedUntilTriadDone) palette.successAccent else palette.secondaryAccent,
                                                                 fontWeight = FontWeight.SemiBold,
-                                                                maxLines = 1,
+                                                                maxLines = 3,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
                                                         }
@@ -1018,7 +1017,7 @@ fun VelarisPlanScreen(
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -1416,11 +1415,13 @@ private fun PeriodHorizontalTab(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = periodIconText,
-                fontSize = 18.sp,
-                color = iconColor
-            )
+            if (!compactWorkoutLayout()) {
+                Text(
+                    text = periodIconText,
+                    fontSize = 18.sp,
+                    color = iconColor
+                )
+            }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1520,8 +1521,7 @@ private fun PeriodWorkoutCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Левый круглый бейдж
-            Box(
+            if (!compactWorkoutLayout()) Box(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(CircleShape)
@@ -1548,7 +1548,7 @@ private fun PeriodWorkoutCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.ExtraBold,
                     color = palette.textPrimary,
-                    maxLines = 1,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
@@ -1560,8 +1560,7 @@ private fun PeriodWorkoutCard(
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
                     color = if (isLockedByTriad) palette.successAccent else palette.secondaryAccent,
-                    maxLines = 1,
-                    softWrap = false,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1665,3 +1664,8 @@ internal fun seriesDurationSeconds(slots: List<DailySlotWithCompletion>, delaySe
     return ((activeMs + 999L) / 1000L).toInt() + preparationSeconds +
         (slots.size - 1).coerceAtLeast(0) * delaySeconds
 }
+
+@Composable
+private fun compactWorkoutLayout(): Boolean =
+    androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f ||
+        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 350
