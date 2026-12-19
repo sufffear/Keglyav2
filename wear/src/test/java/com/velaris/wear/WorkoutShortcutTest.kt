@@ -2,6 +2,7 @@ package com.velaris.wear
 
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -29,9 +30,10 @@ class WorkoutShortcutTest {
         setLastProgram()
         val launcher = tileIntent(app.tileToken)
         val activity = Robolectric.buildActivity(MainActivity::class.java, launcher).setup().get()
-        val start = shadowOf(activity).nextStartedService
-        assertEquals(WorkoutService::class.java.name, start.component?.className)
-        assertEquals("sustained", start.getStringExtra(WorkoutService.EXTRA_PROGRAM))
+        // Запуск после восстановления сессии в фоне: дожидаемся результата, не ослабляя проверки.
+        val start = awaitNextStartedService(activity)
+        assertEquals(WorkoutService::class.java.name, start?.component?.className)
+        assertEquals("sustained", start?.getStringExtra(WorkoutService.EXTRA_PROGRAM))
         assertNull(activity.intent.getStringExtra(WorkoutTileService.EXTRA_TILE_TOKEN))
         assertNull(shadowOf(activity).nextStartedService)
     }
@@ -42,6 +44,19 @@ class WorkoutShortcutTest {
         val launcher = tileIntent("untrusted")
         val activity = Robolectric.buildActivity(MainActivity::class.java, launcher).setup().get()
         assertNull(shadowOf(activity).nextStartedService)
+    }
+
+    private fun awaitNextStartedService(activity: MainActivity): Intent? {
+        val shadow = shadowOf(activity)
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            val started = shadow.nextStartedService
+            if (started != null) return started
+            Thread.sleep(10)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        return shadow.nextStartedService
     }
 
     private fun setLastProgram() {
