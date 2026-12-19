@@ -1,14 +1,17 @@
 package com.example.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.example.domain.MarkdownNovelParser
-import com.example.domain.MetronomeTickStyle
-import com.example.domain.ReaderFontSize
-import com.example.domain.ReaderLineSpacing
-import com.example.domain.ReaderMode
-import com.example.domain.SoundPack
 import com.example.domain.TimeProvider
-import com.example.ui.theme.VelarisThemeId
+import com.example.reminders.ALL_DAYS_MASK
+import com.example.reminders.QuietHours
+import com.example.reminders.ReminderConfig
+import com.example.reminders.ReminderKind
+import com.example.reminders.ReminderScheduler
+import com.example.reminders.ReminderState
+import com.example.reminders.ReminderStore
+import com.example.ui.readOporaCourse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +19,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -25,101 +31,117 @@ import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+data class BackupCreationOptions(
+    val password: CharArray? = null,
+    val includeOporaNotes: Boolean = false,
+) {
+    val isEncrypted: Boolean get() = password != null && password.isNotEmpty()
+}
+
 /**
- * Менеджер резервного копирования и атомарного восстановления Velaris (Архитектура v1.2 п. 1–3).
+ * Менеджер резервного копирования и атомарного восстановления Velaris.
  *
- * Принципы:
- * - 100% локальное исполнение без сети, серверов и сторонних API;
- * - экспорт только реальных тренировок (`isDemo = false`), настроек и неизменного оригинала романа;
- * - полное исключение демонстрационных записей, временных файлов и журналов диагностики;
- * - строгая валидация манифеста, контрольных сумм SHA-256 и структуры архива;
- * - защита от Zip Slip (path traversal) и атак распаковки (zip bomb);
- * - транзакция Room и компенсирующий откат настроек, Шанталь и книги при ошибках записи;
- *   аварийное завершение процесса между разными хранилищами требует отдельного журнала восстановления;
- * - запрет выполнения резервного копирования и восстановления во время активного подхода.
+ * Гарантии:
+ * - формат архива версионируется (текущая версия 3), старые ZIP-архивы версий 1–2 открываются;
+ * - отсутствующая в старом архиве категория сохраняет текущие данные устройства;
+ * - защищённые копии используют стандартные PBKDF2-HMAC-SHA256 и AES-GCM, пароль не сохраняется;
+ * - перед изменением данных выполняется полная проверка формата, версии, целостности и структуры;
+ * - журнал отката восстанавливает согласованное состояние при ошибке или завершении процесса.
  */
 class BackupRestoreManager(
     private val context: Context,
     private val dao: VelarisDao,
     private val preferencesRepository: PreferencesRepository,
     private val storyRepository: StoryRepository,
-    private val timeProvider: TimeProvider
+    private val timeProvider: TimeProvider,
 ) {
+    private val appContext = context.applicationContext
+    private val targetBooksDir = File(appContext.filesDir, "imported_books")
+    private val targetBookFile = File(targetBooksDir, StoryRepository.ACTIVE_SOURCE_FILE_NAME)
+    private val journalDir = File(appContext.filesDir, "restore_journal")
+    private val cacheDir = appContext.cacheDir
+    @Volatile
+    internal var beforeApplyHookForTests: (() -> Unit)? = null
 
-    private val targetBooksDir = File(context.applicationContext.filesDir, "imported_books")
-    private val stagingDir = File(context.applicationContext.cacheDir, "restore_staging")
+    @Volatile
+    internal var afterExternalWritesHookForTests: (() -> Unit)? = null
 
-    /**
-     * Создаёт резервную копию и записывает её в переданный [outputStream].
-     * Не включает демонстрационные данные (`isDemo = true`), технические журналы и временные файлы.
-     */
+    private val validOporaIds: Set<String> by lazy {
+        appContext.assets.open("opora-course.tsv").bufferedReader().useLines { lines ->
+            readOporaCourse(lines).map { it.id }.toSet()
+        }
+    }
+
     suspend fun createBackup(
         outputStream: OutputStream,
         appVersion: String = APP_VERSION,
-        appVersionCode: Int = APP_VERSION_CODE
+        appVersionCode: Int = APP_VERSION_CODE,
+        options: BackupCreationOptions = BackupCreationOptions(),
     ): Result<BackupManifest> = serialized {
         runCatching {
+            if (options.isEncrypted && (options.password == null || options.password.isEmpty())) {
+                throw IllegalArgumentException("Пароль защищённой копии не может быть пустым.")
+            }
             val nowEpochMs = timeProvider.currentWallTimeMs()
             val dateRu = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(nowEpochMs))
 
-            // 1. Получаем реальные данные из Room
+            // 1. Реальные данные Room (демо-записи не экспортируются).
             val plans = dao.getRealTrainingPlans()
             val assignments = dao.getRealPlanAssignments()
             val dailyPlans = dao.getRealDailyPlans()
             val slots = dao.getRealDailySlots()
             val runs = dao.getRealWorkoutRuns()
             val completions = dao.getRealWorkoutCompletions()
-
             val activeNovel = dao.getActiveNovel()
             val chapters = if (activeNovel != null) dao.getNovelChapters(activeNovel.bookId) else emptyList()
             val blocks = if (activeNovel != null) dao.getNovelBlocksForBook(activeNovel.bookId) else emptyList()
             val progress = if (activeNovel != null) dao.getNovelReadingProgress(activeNovel.bookId) else null
             val freeTemplates = dao.getAllFreeTemplates()
-
+            val customPrograms = dao.getAllCustomPrograms()
             val novelSourceBytes = if (activeNovel != null) {
-                storyRepository.readStoredOriginalBytes()
-            } else {
-                null
-            }
+                requireNotNull(storyRepository.readStoredOriginalBytes()) {
+                    "Файл импортированной книги недоступен для резервного копирования."
+                }
+            } else null
 
-            // 2. Получаем настройки из DataStore
+            // 2. Пользовательские настройки DataStore.
             val currentSettings = preferencesRepository.signalSettingsFlow.first()
-            val prefsSnapshot = BackupPreferencesSnapshot(
-                soundEnabled = currentSettings.soundEnabled,
-                vibrationEnabled = currentSettings.vibrationEnabled,
-                metronomeEnabled = currentSettings.metronomeEnabled,
-                signalVolume = currentSettings.signalVolume,
-                metronomeVolume = currentSettings.metronomeVolume,
-                soundPackId = currentSettings.soundPack.id,
-                metronomeTickStyleId = currentSettings.metronomeTickStyle.id,
-                themeId = currentSettings.themeId.id,
-                readerModeId = currentSettings.readerMode.id,
-                readerFontSizeId = currentSettings.readerFontSize.id,
-                readerLineSpacingId = currentSettings.readerLineSpacing.id,
-                isRealProgramEnabled = currentSettings.isRealProgramEnabled,
-                realProgramSource = currentSettings.realProgramSource,
-                duckOtherApps = currentSettings.duckOtherApps,
-                frozenDates = currentSettings.frozenDates,
-                unlockedPsychologyTilesCount = currentSettings.unlockedPsychologyTilesCount,
-                lastPsychologyUnlockDate = currentSettings.lastPsychologyUnlockDate,
-                pinnedPsychologyTileNumber = currentSettings.pinnedPsychologyTileNumber,
-                favoritePsychologyTiles = currentSettings.favoritePsychologyTiles,
-                readPsychologyTiles = currentSettings.readPsychologyTiles,
-                customExtraPresetCyclesCsv = currentSettings.customExtraPresetCycles.entries
-                    .sortedBy { it.key }
-                    .joinToString(",") { "${it.key}:${it.value}" },
-                customExtraPresetConfigsCsv = currentSettings.customExtraPresetConfigs.entries
-                    .sortedBy { it.key }
-                    .joinToString(",") { (_, cfg) ->
-                        "${cfg.slotIndex}:${cfg.contractionSec}:${cfg.relaxationSec}:${cfg.repetitions}:${cfg.setsCount}:${cfg.restBetweenSetsSec}"
-                    }
+            val prefsSnapshot = prefsSnapshotFrom(currentSettings)
+
+            // 3. Прогресс и (по согласию/в защищённой копии) личные заметки «Опоры».
+            val oporaPrefs = appContext.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
+            val oporaProgress = readOporaProgress(oporaPrefs)
+            val includeNotes = options.isEncrypted || options.includeOporaNotes
+            val oporaNotes = if (includeNotes) BackupOporaNotesSnapshot(readOporaNotes(oporaPrefs)) else null
+
+            // 4. Настройки и расписания напоминаний без активных будильников и истории событий.
+            val reminderState = ReminderStore.preferencesSnapshot(appContext)
+            val remindersSnapshot = BackupRemindersSnapshot(
+                configs = ReminderKind.entries.map { kind ->
+                    val cfg = reminderState.config(kind)
+                    BackupReminderConfig(
+                        kindId = kind.id,
+                        enabled = cfg.enabled,
+                        hour = cfg.hour,
+                        minute = cfg.minute,
+                        daysMask = cfg.daysMask and ALL_DAYS_MASK,
+                        repeatMinutes = cfg.repeatMinutes,
+                    )
+                },
+                quiet = BackupQuietHours(
+                    enabled = reminderState.quiet.enabled,
+                    startHour = reminderState.quiet.startHour,
+                    startMinute = reminderState.quiet.startMinute,
+                    endHour = reminderState.quiet.endHour,
+                    endMinute = reminderState.quiet.endMinute,
+                ),
             )
 
-            // 3. Формируем снимок базы данных
             val dbSnapshot = BackupDatabaseSnapshot(
                 plans = plans,
                 assignments = assignments,
@@ -132,21 +154,36 @@ class BackupRestoreManager(
                 novelBlocks = blocks,
                 novelReadingProgress = progress,
                 freeTemplates = freeTemplates,
-                customPrograms = dao.getAllCustomPrograms()
+                customPrograms = customPrograms,
             )
 
+            val entries = linkedMapOf<String, ByteArray>()
             val dbBytes = dbSnapshot.toJson().toByteArray(Charsets.UTF_8)
             val prefsBytes = prefsSnapshot.toJson().toByteArray(Charsets.UTF_8)
-
-            val filesMap = mutableMapOf<String, String>()
-            filesMap[BackupManifest.DATABASE_EXPORT_FILE_NAME] = MarkdownNovelParser.computeSha256Hex(dbBytes)
-            filesMap[BackupManifest.PREFERENCES_FILE_NAME] = MarkdownNovelParser.computeSha256Hex(prefsBytes)
-
+            val oporaProgressBytes = oporaProgress.toJson().toByteArray(Charsets.UTF_8)
+            val remindersBytes = remindersSnapshot.toJson().toByteArray(Charsets.UTF_8)
+            entries[BackupManifest.DATABASE_EXPORT_FILE_NAME] = dbBytes
+            entries[BackupManifest.PREFERENCES_FILE_NAME] = prefsBytes
+            entries[BackupManifest.OPORA_PROGRESS_FILE_NAME] = oporaProgressBytes
+            entries[BackupManifest.REMINDERS_FILE_NAME] = remindersBytes
+            if (oporaNotes != null) {
+                entries[BackupManifest.OPORA_NOTES_FILE_NAME] = oporaNotes.toJson().toByteArray(Charsets.UTF_8)
+            }
             if (novelSourceBytes != null && activeNovel != null) {
-                filesMap[BackupManifest.BOOK_SOURCE_FILE_NAME] = MarkdownNovelParser.computeSha256Hex(novelSourceBytes)
+                entries[BackupManifest.BOOK_SOURCE_FILE_NAME] = novelSourceBytes
             }
 
-            // 4. Формируем манифест
+            val filesMap = entries.mapValues { (_, bytes) ->
+                MarkdownNovelParser.computeSha256Hex(bytes)
+            }
+            val categories = buildList {
+                add(BackupManifest.CATEGORY_TRAINING)
+                add(BackupManifest.CATEGORY_PREFERENCES)
+                if (activeNovel != null) add(BackupManifest.CATEGORY_BOOK)
+                add(BackupManifest.CATEGORY_OPORA_PROGRESS)
+                if (oporaNotes != null) add(BackupManifest.CATEGORY_OPORA_NOTES)
+                add(BackupManifest.CATEGORY_REMINDERS)
+            }
             val manifest = BackupManifest(
                 formatVersion = BackupManifest.CURRENT_FORMAT_VERSION,
                 appVersion = appVersion,
@@ -160,406 +197,756 @@ class BackupRestoreManager(
                 bookFileName = activeNovel?.fileName,
                 chapterCount = chapters.size,
                 actCount = activeNovel?.actCount ?: 0,
-                files = filesMap
+                files = filesMap,
+                customProgramCount = customPrograms.size,
+                hasOporaProgress = true,
+                hasOporaNotes = oporaNotes != null,
+                hasReminderSettings = true,
+                categories = categories,
             )
             val manifestBytes = manifest.toJson().toByteArray(Charsets.UTF_8)
 
-            // 5. Упаковываем в ZIP-архив
-            ZipOutputStream(outputStream).use { zip ->
-                // manifest.json
+            fun writeZipEntries(zip: ZipOutputStream) {
                 zip.putNextEntry(ZipEntry(BackupManifest.MANIFEST_FILE_NAME))
                 zip.write(manifestBytes)
                 zip.closeEntry()
-
-                // database_export.json
-                zip.putNextEntry(ZipEntry(BackupManifest.DATABASE_EXPORT_FILE_NAME))
-                zip.write(dbBytes)
-                zip.closeEntry()
-
-                // preferences.json
-                zip.putNextEntry(ZipEntry(BackupManifest.PREFERENCES_FILE_NAME))
-                zip.write(prefsBytes)
-                zip.closeEntry()
-
-                // book_source.md (если есть)
-                if (novelSourceBytes != null) {
-                    zip.putNextEntry(ZipEntry(BackupManifest.BOOK_SOURCE_FILE_NAME))
-                    zip.write(novelSourceBytes)
+                for ((name, bytes) in entries) {
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(bytes)
                     zip.closeEntry()
                 }
-
-                zip.finish()
-                zip.flush()
             }
 
+            val password = options.password
+            if (options.isEncrypted && password != null) {
+                // Шифруем поток напрямую: временный незашифрованный ZIP не создаётся.
+                BackupCrypto.encryptStreamToStream(
+                    password = password,
+                    manifestFormatVersion = manifest.formatVersion,
+                    output = outputStream,
+                    writePlaintext = { zip -> writeZipEntries(zip) },
+                )
+            } else {
+                ZipOutputStream(outputStream).use { zip ->
+                    writeZipEntries(zip)
+                    zip.finish()
+                    zip.flush()
+                }
+            }
             manifest
         }
     }
 
-    /**
-     * Быстрая предварительная проверка архива резервной копии перед показом диалога восстановления (v1.2 п. 2).
-     * Проверяет формат, читает манифест и возвращает сводку (дата, количество тренировок, название книги).
-     */
     suspend fun inspectBackup(
         inputStream: InputStream,
-        archiveSizeBytes: Long = 0L
-    ): Result<BackupPreviewInfo> = withContext(Dispatchers.IO) {
+        archiveSizeBytes: Long = 0L,
+        password: CharArray? = null,
+    ): Result<BackupPreviewInfo> = serialized {
         runCatching {
-            var manifestBytes: ByteArray? = null
-            var totalUncompressedSize = 0L
-
-            ZipInputStream(inputStream).use { zip ->
-                var entry: ZipEntry? = zip.nextEntry
-                while (entry != null) {
-                    val entryName = entry.name
-                    // Защита от Zip Slip
-                    if (entryName.contains("..") || entryName.startsWith("/") || entryName.startsWith("\\")) {
-                        throw SecurityException("Обнаружена недопустимая относительная ссылка в архиве: $entryName")
-                    }
-
-                    if (entryName == BackupManifest.MANIFEST_FILE_NAME) {
-                        manifestBytes = readEntryBytes(zip, MAX_MANIFEST_SIZE_BYTES)
-                        totalUncompressedSize += manifestBytes.size
-                    } else {
-                        // Быстро считываем/пропускаем с проверкой лимита
-                        val buffer = ByteArray(8192)
-                        var read: Int
-                        while (zip.read(buffer).also { read = it } != -1) {
-                            totalUncompressedSize += read
-                            if (totalUncompressedSize > MAX_TOTAL_UNCOMPRESSED_SIZE_BYTES) {
-                                throw IllegalStateException("Размер содержимого архива превышает допустимый лимит безопасности (60 МБ).")
-                            }
-                        }
-                    }
-                    zip.closeEntry()
-                    entry = zip.nextEntry
-                }
+            val validated = validateContainer(inputStream, password)
+            try {
+                validated.preview.copy(archiveSizeBytes = archiveSizeBytes)
+            } finally {
+                cleanupWorkDir(validated.workDir)
             }
-
-            val rawManifest = manifestBytes ?: throw IllegalArgumentException("Архив не содержит обязательного файла манифеста (manifest.json).")
-            val manifest = BackupManifest.fromJson(String(rawManifest, Charsets.UTF_8))
-
-            if (manifest.formatVersion !in 1..BackupManifest.CURRENT_FORMAT_VERSION) {
-                throw IllegalArgumentException("Неподдерживаемая версия формата резервной копии: ${manifest.formatVersion} (ожидается ${BackupManifest.CURRENT_FORMAT_VERSION}).")
-            }
-
-            BackupPreviewInfo(
-                formatVersion = manifest.formatVersion,
-                appVersion = manifest.appVersion,
-                createdAtEpochMs = manifest.createdAtEpochMs,
-                createdAtRu = manifest.createdAtRu.ifBlank {
-                    SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(manifest.createdAtEpochMs))
-                },
-                workoutCount = manifest.workoutCount,
-                hasBook = manifest.hasBook,
-                bookTitle = manifest.bookTitle,
-                bookFileName = manifest.bookFileName,
-                chapterCount = manifest.chapterCount,
-                archiveSizeBytes = archiveSizeBytes
-            )
         }
     }
 
-    /**
-     * Восстановление с транзакцией Room и компенсирующим откатом внешних хранилищ.
-     *
-     * Гарантии:
-     * 1. Полная проверка архива: контрольные суммы SHA-256 каждого распакованного файла, схема Room, целостность связей;
-     * 2. Защита от Zip Slip (canonicalPath check) и zip bomb (лимит 60 МБ);
-     * 3. Если любой этап (распаковка, сверка контрольных сумм, транзакция Room, обновление настроек) прерывается ошибкой:
-     *    Room откатывается, для внешних хранилищ выполняется откат. Ошибки отката сохраняются в исключении;
-     * 4. После восстановления приложение не запускает таймер самостоятельно.
-     */
     suspend fun restoreBackup(
         inputStream: InputStream,
-        isWorkoutActiveOrPaused: Boolean
+        isWorkoutActiveOrPaused: Boolean,
+        password: CharArray? = null,
     ): Result<BackupManifest> = serialized {
         if (isWorkoutActiveOrPaused) {
-            return@serialized Result.failure(
+            @Suppress("UNUSED_VARIABLE")
+            val result = Result.failure<BackupManifest>(
                 IllegalStateException("Нельзя восстанавливать данные во время активной тренировки. Завершите или остановите подход.")
             )
+            return@serialized result
         }
-
-        // Подготавливаем каталог временной распаковки
-        clearDirectory(stagingDir)
-        if (!stagingDir.exists()) {
-            stagingDir.mkdirs()
-        }
-
-        // Сохраняем исходное состояние для отката
-        var backupNovelFile: File? = null
-        val originalTargetFile = File(targetBooksDir, StoryRepository.ACTIVE_SOURCE_FILE_NAME)
-        var initialSettings: BenchSignalSettings? = null
-        var initialChantal: String? = null
-        var externalWriteStarted = false
-        var bookWriteStarted = false
-        val originalBookExisted = originalTargetFile.exists()
-
+        var validated: ValidatedArchive? = null
+        var journalWritten = false
         try {
-            // 1. Распаковываем файлы в stagingDir с проверкой Zip Slip
-            val extractedFiles = mutableMapOf<String, File>()
-            var totalUncompressedBytes = 0L
+            val archive = validateContainer(inputStream, password)
+            validated = archive
+            val categories = archive.effectiveCategories
+            val replaceOporaProgress = BackupManifest.CATEGORY_OPORA_PROGRESS in categories
+            val replaceOporaNotes = BackupManifest.CATEGORY_OPORA_NOTES in categories
+            val replaceReminders = BackupManifest.CATEGORY_REMINDERS in categories
+            val initialSettings = preferencesRepository.signalSettingsFlow.first()
 
-            ZipInputStream(inputStream).use { zip ->
-                var entry: ZipEntry? = zip.nextEntry
-                while (entry != null) {
-                    val entryName = entry.name
-                    if (entryName.contains("..") || entryName.startsWith("/") || entryName.startsWith("\\")) {
-                        throw SecurityException("Попытка выхода за пределы каталога при распаковке (Zip Slip): $entryName")
-                    }
-
-                    // Разрешены только целевые файлы резервной копии
-                    if (entryName !in ALLOWED_BACKUP_ENTRY_NAMES) {
-                        throw IllegalArgumentException("Архив содержит неизвестный файл: $entryName")
-                    }
-
-                    require(!extractedFiles.containsKey(entryName)) { "Повторяющийся файл в архиве: $entryName" }
-                    val destFile = File(stagingDir, entryName)
-                    // Каноническая проверка пути
-                    if (!destFile.canonicalPath.startsWith(stagingDir.canonicalPath)) {
-                        throw SecurityException("Недопустимый путь распаковки файла: $entryName")
-                    }
-
-                    FileOutputStream(destFile).use { fos ->
-                        val buffer = ByteArray(8192)
-                        var read: Int
-                        while (zip.read(buffer).also { read = it } != -1) {
-                            totalUncompressedBytes += read
-                            if (totalUncompressedBytes > MAX_TOTAL_UNCOMPRESSED_SIZE_BYTES) {
-                                throw IllegalStateException("Размер содержимого архива превышает лимит безопасности (60 МБ).")
-                            }
-                            fos.write(buffer, 0, read)
-                        }
-                        fos.flush()
-                    }
-
-                    extractedFiles[entryName] = destFile
-                    zip.closeEntry()
-                    entry = zip.nextEntry
-                }
+            if (appContext.filesDir.usableSpace < MIN_FREE_SPACE_BYTES) {
+                throw IllegalStateException("Недостаточно свободного места для безопасного восстановления данных.")
             }
+            // Журнал отката создаётся до первого изменения пользовательских данных.
+            writeJournal()
+            journalWritten = true
+            beforeApplyHookForTests?.invoke()
 
-            // 2. Проверяем наличие и формат manifest.json
-            val manifestFile = extractedFiles[BackupManifest.MANIFEST_FILE_NAME]
-                ?: throw IllegalArgumentException("Архив не содержит обязательного файла манифеста (manifest.json).")
-
-            val manifest = BackupManifest.fromJson(manifestFile.readText(Charsets.UTF_8))
-            if (manifest.formatVersion !in 1..BackupManifest.CURRENT_FORMAT_VERSION) {
-                throw IllegalArgumentException("Неподдерживаемая версия формата резервной копии: ${manifest.formatVersion}.")
-            }
-
-            val requiredFiles = mutableSetOf(BackupManifest.DATABASE_EXPORT_FILE_NAME, BackupManifest.PREFERENCES_FILE_NAME)
-            if (manifest.hasBook) requiredFiles += BackupManifest.BOOK_SOURCE_FILE_NAME
-            require(manifest.files.keys.containsAll(requiredFiles)) { "В манифесте отсутствуют обязательные контрольные суммы" }
-            val nonManifestExtracted = extractedFiles.keys - BackupManifest.MANIFEST_FILE_NAME
-            require(nonManifestExtracted == manifest.files.keys) {
-                "Список файлов архива не совпадает с манифестом"
-            }
-
-            // 3. Проверяем контрольные суммы SHA-256 для каждого файла из манифеста
-            for ((relPath, expectedSha) in manifest.files) {
-                val file = extractedFiles[relPath]
-                    ?: throw IllegalArgumentException("В архиве отсутствует файл, указанный в манифесте: $relPath")
-                val actualSha = MarkdownNovelParser.computeSha256Hex(file.readBytes())
-                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                    throw IllegalStateException("Нарушена целостность файла «$relPath»: контрольная сумма SHA-256 не совпадает.")
-                }
-            }
-
-            // 4. Считываем и валидируем снимок настроек
-            val prefsFile = extractedFiles[BackupManifest.PREFERENCES_FILE_NAME]
-                ?: throw IllegalArgumentException("Архив не содержит настроек пользователя (preferences.json).")
-            val prefsSnapshot = BackupPreferencesSnapshot.fromJson(prefsFile.readText(Charsets.UTF_8))
-
-            // 5. Считываем и валидируем снимок базы данных
-            val dbFile = extractedFiles[BackupManifest.DATABASE_EXPORT_FILE_NAME]
-                ?: throw IllegalArgumentException("Архив не содержит данных базы (database_export.json).")
-            val dbSnapshot = BackupDatabaseSnapshot.fromJson(dbFile.readText(Charsets.UTF_8))
-
-            require(manifest.hasBook == (dbSnapshot.novel != null)) { "Метаданные книги не согласованы" }
-
-            // Проверяем структуру романа и исходный файл книги (если книга есть в копии)
-            var preparedNovelEntity: ImportedNovelEntity? = null
-            var stagedBookFile: File? = null
-
-            if (manifest.hasBook && dbSnapshot.novel != null) {
-                val bookFile = extractedFiles[BackupManifest.BOOK_SOURCE_FILE_NAME]
-                    ?: throw IllegalArgumentException("В резервной копии заявлена книга, но файл book_source.md отсутствует.")
-                val bookBytes = bookFile.readBytes()
-                val bookSha = MarkdownNovelParser.computeSha256Hex(bookBytes)
-                if (!bookSha.equals(dbSnapshot.novel.sha256Hex, ignoreCase = true)) {
-                    throw IllegalStateException("Контрольная сумма текста книги book_source.md не совпадает с метаданными романа.")
-                }
-                stagedBookFile = bookFile
-
-                // Подготавливаем обновлённый путь к файлу книги для текущего устройства
-                val destBookFile = File(targetBooksDir, StoryRepository.ACTIVE_SOURCE_FILE_NAME)
-                preparedNovelEntity = dbSnapshot.novel.copy(
-                    internalFilePath = destBookFile.absolutePath,
-                    byteSize = bookBytes.size
+            val preparedNovel = archive.dbSnapshot.novel?.let { novel ->
+                novel.copy(
+                    internalFilePath = targetBookFile.absolutePath,
+                    byteSize = archive.bookBytes?.size ?: novel.byteSize,
                 )
             }
+            val updatedSettings = archive.prefsSnapshot.applyTo(initialSettings)
 
-            initialSettings = preferencesRepository.signalSettingsFlow.first()
-
-            // 6. Подготавливаем откат для дискового файла книги
-            if (originalTargetFile.exists()) {
-                val tempBackup = File(context.applicationContext.cacheDir, "original_book_backup_${System.currentTimeMillis()}.tmp")
-                originalTargetFile.copyTo(tempBackup, overwrite = true)
-                backupNovelFile = tempBackup
-            }
-
-            // 7. Выполняем атомарное обновление Room-базы
             dao.restoreUserDataAtomically(
-                plans = dbSnapshot.plans,
-                assignments = dbSnapshot.assignments,
-                dailyPlans = dbSnapshot.dailyPlans,
-                slots = dbSnapshot.slots,
-                runs = dbSnapshot.runs,
-                completions = dbSnapshot.completions,
-                novel = preparedNovelEntity,
-                chapters = dbSnapshot.novelChapters,
-                blocks = dbSnapshot.novelBlocks,
-                progress = dbSnapshot.novelReadingProgress,
-                freeTemplates = dbSnapshot.freeTemplates,
-                customPrograms = dbSnapshot.customPrograms,
+                plans = archive.dbSnapshot.plans,
+                assignments = archive.dbSnapshot.assignments,
+                dailyPlans = archive.dbSnapshot.dailyPlans,
+                slots = archive.dbSnapshot.slots,
+                runs = archive.dbSnapshot.runs,
+                completions = archive.dbSnapshot.completions,
+                novel = preparedNovel,
+                chapters = archive.dbSnapshot.novelChapters,
+                blocks = archive.dbSnapshot.novelBlocks,
+                progress = archive.dbSnapshot.novelReadingProgress,
+                freeTemplates = archive.dbSnapshot.freeTemplates,
+                customPrograms = archive.dbSnapshot.customPrograms,
                 beforeCommit = {
-                    externalWriteStarted = true
-
-                    // 8. Обновляем настройки в DataStore
-                    preferencesRepository.updateSettings(
-                        BenchSignalSettings(
-                            soundEnabled = prefsSnapshot.soundEnabled,
-                            vibrationEnabled = prefsSnapshot.vibrationEnabled,
-                            metronomeEnabled = prefsSnapshot.metronomeEnabled,
-                            signalVolume = prefsSnapshot.signalVolume,
-                            metronomeVolume = prefsSnapshot.metronomeVolume,
-                            soundPack = SoundPack.fromId(prefsSnapshot.soundPackId),
-                            metronomeTickStyle = MetronomeTickStyle.fromId(prefsSnapshot.metronomeTickStyleId),
-                            themeId = VelarisThemeId.fromId(prefsSnapshot.themeId),
-                            readerMode = ReaderMode.fromId(prefsSnapshot.readerModeId),
-                            readerFontSize = ReaderFontSize.fromId(prefsSnapshot.readerFontSizeId),
-                            readerLineSpacing = ReaderLineSpacing.fromId(prefsSnapshot.readerLineSpacingId),
-                            isRealProgramEnabled = prefsSnapshot.isRealProgramEnabled,
-                            realProgramSource = prefsSnapshot.realProgramSource,
-                            duckOtherApps = prefsSnapshot.duckOtherApps,
-                            frozenDates = prefsSnapshot.frozenDates,
-                            unlockedPsychologyTilesCount = maxOf(
-                                (initialSettings?.unlockedPsychologyTilesCount ?: 3),
-                                prefsSnapshot.unlockedPsychologyTilesCount
-                            ).coerceIn(1, 100),
-                            lastPsychologyUnlockDate = prefsSnapshot.lastPsychologyUnlockDate.ifEmpty {
-                                initialSettings?.lastPsychologyUnlockDate.orEmpty()
-                            },
-                            pinnedPsychologyTileNumber = prefsSnapshot.pinnedPsychologyTileNumber.coerceIn(1, 100),
-                            favoritePsychologyTiles = (initialSettings?.favoritePsychologyTiles ?: setOf(1)) + prefsSnapshot.favoritePsychologyTiles,
-                            readPsychologyTiles = (initialSettings?.readPsychologyTiles ?: emptySet()) + prefsSnapshot.readPsychologyTiles,
-                            customExtraPresetCycles = prefsSnapshot.customExtraPresetCyclesCsv
-                                .split(',')
-                                .mapNotNull { entry ->
-                                    val p = entry.split(':')
-                                    if (p.size == 2) {
-                                        val s = p[0].trim().toIntOrNull()
-                                        val r = p[1].trim().toIntOrNull()
-                                        if (s != null && s in 101..103 && r != null && r in 1..300) s to r else null
-                                    } else null
-                                }.toMap(),
-                            customExtraPresetConfigs = prefsSnapshot.customExtraPresetConfigsCsv
-                                .split(',')
-                                .mapNotNull { entry ->
-                                    val p = entry.split(':')
-                                    if (p.size == 6) {
-                                        val s = p[0].trim().toIntOrNull()
-                                        val c = p[1].trim().toIntOrNull()
-                                        val r = p[2].trim().toIntOrNull()
-                                        val reps = p[3].trim().toIntOrNull()
-                                        val sets = p[4].trim().toIntOrNull()
-                                        val rest = p[5].trim().toIntOrNull()
-                                        if (s != null && s in 101..103 && c != null && r != null && reps != null && sets != null && rest != null) {
-                                            val cClamped = c.coerceIn(1, 120)
-                                            val rClamped = r.coerceIn(1, 120)
-                                            s to ExtraPresetConfig(
-                                                slotIndex = s,
-                                                contractionSec = cClamped,
-                                                relaxationSec = rClamped,
-                                                repetitions = reps.coerceIn(1, ExtraWorkoutPresets.maxCyclesFor(cClamped, rClamped)),
-                                                setsCount = sets.coerceIn(1, 20),
-                                                restBetweenSetsSec = rest.coerceIn(0, 180)
-                                            )
-                                        } else null
-                                    } else null
-                                }.toMap(),
-                            autoAdvancePeriodWorkouts = initialSettings?.autoAdvancePeriodWorkouts ?: true,
-                            autoAdvanceDelaySeconds = initialSettings?.autoAdvanceDelaySeconds ?: 12,
-                            transitionVibrationEnabled = initialSettings?.transitionVibrationEnabled ?: true,
-                            preparationDurationSeconds = initialSettings?.preparationDurationSeconds ?: 3,
-                            showCountdown = initialSettings?.showCountdown ?: true,
-                            keepScreenOn = initialSettings?.keepScreenOn ?: false,
-                            showBreathHints = initialSettings?.showBreathHints ?: true,
-                            showNextPhase = initialSettings?.showNextPhase ?: true,
-                            pocketModeEnabled = initialSettings?.pocketModeEnabled ?: false,
-                            soundPreparationEnabled = initialSettings?.soundPreparationEnabled ?: true,
-                            soundContractionEnabled = initialSettings?.soundContractionEnabled ?: true,
-                            soundRelaxationEnabled = initialSettings?.soundRelaxationEnabled ?: true,
-                            soundMidpointEnabled = initialSettings?.soundMidpointEnabled ?: true,
-                            soundLastRepetitionEnabled = initialSettings?.soundLastRepetitionEnabled ?: true,
-                            soundCompletionEnabled = initialSettings?.soundCompletionEnabled ?: true,
-                            vibrationMasterEnabled = initialSettings?.vibrationMasterEnabled ?: true,
-                            vibrationPreparationEnabled = initialSettings?.vibrationPreparationEnabled ?: true,
-                            vibrationContractionEnabled = initialSettings?.vibrationContractionEnabled ?: true,
-                            vibrationRelaxationEnabled = initialSettings?.vibrationRelaxationEnabled ?: true,
-                            vibrationTransitionEnabled = initialSettings?.vibrationTransitionEnabled ?: true,
-                            vibrationCompletionEnabled = initialSettings?.vibrationCompletionEnabled ?: true,
-                            vibrationProfile = initialSettings?.vibrationProfile
-                                ?: com.example.domain.VibrationProfile.STANDARD,
-                            vibrationCustomPulses = initialSettings?.vibrationCustomPulses ?: 2,
-                            vibrationCustomPulseMs = initialSettings?.vibrationCustomPulseMs ?: 100,
-                            vibrationCustomGapMs = initialSettings?.vibrationCustomGapMs ?: 60,
-                            vibrationCustomAmplitudePercent = initialSettings?.vibrationCustomAmplitudePercent ?: 65
+                    preferencesRepository.updateSettings(updatedSettings)
+                    if (replaceOporaProgress || replaceOporaNotes) {
+                        applyOpora(
+                            replaceProgress = replaceOporaProgress,
+                            progress = archive.oporaProgress,
+                            replaceNotes = replaceOporaNotes,
+                            notes = archive.oporaNotes,
                         )
-                    )
-
-                    // 9. Replace the book while the Room transaction is still open.
-                    bookWriteStarted = true
-                    check(targetBooksDir.isDirectory || targetBooksDir.mkdirs()) { "Не удалось открыть каталог книги" }
-                    if (stagedBookFile != null) {
-                        stagedBookFile.copyTo(originalTargetFile, overwrite = true)
-                    } else {
-                        if (originalTargetFile.exists()) {
-                            check(originalTargetFile.delete()) { "Не удалось заменить файл книги" }
-                        }
                     }
-
-                }
+                    if (replaceReminders && archive.reminders != null) {
+                        applyRemindersSnapshot(archive.reminders)
+                    }
+                    check(targetBooksDir.isDirectory || targetBooksDir.mkdirs()) {
+                        "Не удалось открыть каталог книги"
+                    }
+                    if (archive.bookBytes != null) {
+                        targetBookFile.writeBytes(archive.bookBytes)
+                    } else if (targetBookFile.exists()) {
+                        check(targetBookFile.delete()) { "Не удалось заменить файл книги" }
+                    }
+                    afterExternalWritesHookForTests?.invoke()
+                },
             )
 
-            // Успешно: удаляем резервную копию отката и каталог staging
-            runCatching { backupNovelFile?.delete(); clearDirectory(stagingDir) }
-
-            Result.success(manifest)
+            if (replaceReminders) {
+                ReminderScheduler.cancelAllNotifications(appContext)
+                ReminderScheduler.rescheduleAll(appContext)
+            }
+            deleteJournal()
+            journalWritten = false
+            Result.success(archive.manifest)
         } catch (e: Exception) {
-            // Room rolls back automatically. Complete external rollback even on cancellation.
-            withContext(NonCancellable) {
-                suspend fun rollback(action: suspend () -> Unit) {
-                    try { action() } catch (failure: Exception) { e.addSuppressed(failure) }
+            var recoveryFailure: Throwable? = null
+            if (journalWritten) {
+                withContext(NonCancellable) {
+                    runCatching { recoverJournalLocked() }
+                        .onFailure { recoveryFailure = it }
                 }
-                if (externalWriteStarted) {
-                    rollback { preferencesRepository.updateSettings(requireNotNull(initialSettings)) }
-                }
-                if (bookWriteStarted) rollback {
-                    if (originalBookExisted) {
-                        requireNotNull(backupNovelFile).copyTo(originalTargetFile, overwrite = true)
-                    } else if (originalTargetFile.exists()) {
-                        check(originalTargetFile.delete()) { "Не удалось удалить новый файл книги при откате" }
-                    }
-                }
-                if (e.suppressed.isEmpty()) backupNovelFile?.delete()
-                clearDirectory(stagingDir)
             }
             if (e is CancellationException) throw e
-            Result.failure(if (e.suppressed.isEmpty()) e else IllegalStateException(
-                "Восстановление не завершено, откат также встретил ошибку. Сохраните исходный архив и повторите восстановление.", e
-            ))
+            val failure = when {
+                recoveryFailure != null -> IllegalStateException(
+                    "Восстановление не завершено, аварийный откат отложен до следующего запуска. Сохраните исходный архив.",
+                    e,
+                ).apply { addSuppressed(recoveryFailure!!) }
+                else -> e
+            }
+            Result.failure(failure)
+        } finally {
+            validated?.let { cleanupWorkDir(it.workDir) }
+        }
+    }
+
+    /** Восстанавливает согласованное состояние, если прошлый процесс был завершён во время восстановления. */
+    suspend fun recoverInterruptedRestore(): Boolean = serialized {
+        recoverJournalLocked()
+    }
+
+    fun cleanupTemporaryFiles() {
+        cacheDir.listFiles()?.forEach { file ->
+            if (file.name.startsWith("velaris_backup_plain_") ||
+                file.name.startsWith("velaris_decrypted_") ||
+                file.name.startsWith("velaris_restore_work_")
+            ) {
+                runCatching { cleanupWorkDir(file) }
+            }
+        }
+    }
+
+    private fun prefsSnapshotFrom(settings: BenchSignalSettings): BackupPreferencesSnapshot =
+        BackupPreferencesSnapshot(
+            soundEnabled = settings.soundEnabled,
+            vibrationEnabled = settings.vibrationEnabled,
+            metronomeEnabled = settings.metronomeEnabled,
+            signalVolume = settings.signalVolume,
+            metronomeVolume = settings.metronomeVolume,
+            soundPackId = settings.soundPack.id,
+            metronomeTickStyleId = settings.metronomeTickStyle.id,
+            themeId = settings.themeId.id,
+            readerModeId = settings.readerMode.id,
+            readerFontSizeId = settings.readerFontSize.id,
+            readerLineSpacingId = settings.readerLineSpacing.id,
+            isRealProgramEnabled = settings.isRealProgramEnabled,
+            realProgramSource = settings.realProgramSource,
+            duckOtherApps = settings.duckOtherApps,
+            frozenDates = settings.frozenDates,
+            unlockedPsychologyTilesCount = settings.unlockedPsychologyTilesCount,
+            lastPsychologyUnlockDate = settings.lastPsychologyUnlockDate,
+            pinnedPsychologyTileNumber = settings.pinnedPsychologyTileNumber,
+            favoritePsychologyTiles = settings.favoritePsychologyTiles,
+            readPsychologyTiles = settings.readPsychologyTiles,
+            customExtraPresetCyclesCsv = settings.customExtraPresetCycles.entries
+                .sortedBy { it.key }
+                .joinToString(",") { "${it.key}:${it.value}" },
+            customExtraPresetConfigsCsv = settings.customExtraPresetConfigs.entries
+                .sortedBy { it.key }
+                .joinToString(",") { (_, cfg) ->
+                    "${cfg.slotIndex}:${cfg.contractionSec}:${cfg.relaxationSec}:${cfg.repetitions}:${cfg.setsCount}:${cfg.restBetweenSetsSec}"
+                },
+            completedExtraPresetIdsCycle = settings.completedExtraPresetIdsCycle,
+            autoAdvancePeriodWorkouts = settings.autoAdvancePeriodWorkouts,
+            autoAdvanceDelaySeconds = settings.autoAdvanceDelaySeconds,
+            transitionVibrationEnabled = settings.transitionVibrationEnabled,
+            preparationDurationSeconds = settings.preparationDurationSeconds,
+            showCountdown = settings.showCountdown,
+            keepScreenOn = settings.keepScreenOn,
+            showBreathHints = settings.showBreathHints,
+            showNextPhase = settings.showNextPhase,
+            pocketModeEnabled = settings.pocketModeEnabled,
+            soundPreparationEnabled = settings.soundPreparationEnabled,
+            soundContractionEnabled = settings.soundContractionEnabled,
+            soundRelaxationEnabled = settings.soundRelaxationEnabled,
+            soundMidpointEnabled = settings.soundMidpointEnabled,
+            soundLastRepetitionEnabled = settings.soundLastRepetitionEnabled,
+            soundCompletionEnabled = settings.soundCompletionEnabled,
+            vibrationMasterEnabled = settings.vibrationMasterEnabled,
+            vibrationPreparationEnabled = settings.vibrationPreparationEnabled,
+            vibrationContractionEnabled = settings.vibrationContractionEnabled,
+            vibrationRelaxationEnabled = settings.vibrationRelaxationEnabled,
+            vibrationTransitionEnabled = settings.vibrationTransitionEnabled,
+            vibrationCompletionEnabled = settings.vibrationCompletionEnabled,
+            vibrationProfileId = settings.vibrationProfile.id,
+            vibrationCustomPulses = settings.vibrationCustomPulses,
+            vibrationCustomPulseMs = settings.vibrationCustomPulseMs,
+            vibrationCustomGapMs = settings.vibrationCustomGapMs,
+            vibrationCustomAmplitudePercent = settings.vibrationCustomAmplitudePercent,
+            presentKeys = ALL_PREF_KEYS,
+        )
+
+    private fun readOporaProgress(prefs: SharedPreferences): BackupOporaProgressSnapshot {
+        val current = prefs.getString(OPORA_KEY_CURRENT, null)?.takeIf { it in validOporaIds } ?: "opora-1"
+        val favorites = prefs.getStringSet(OPORA_KEY_FAVORITES, emptySet()).orEmpty()
+            .filterTo(sortedSetOf()) { it in validOporaIds }
+        val tried = prefs.getStringSet(OPORA_KEY_TRIED, emptySet()).orEmpty()
+            .filterTo(sortedSetOf()) { it in validOporaIds }
+        return BackupOporaProgressSnapshot(
+            currentId = current,
+            favorites = favorites.toList(),
+            tried = tried.toList(),
+        )
+    }
+
+    private fun readOporaNotes(prefs: SharedPreferences): Map<String, String> {
+        val notes = linkedMapOf<String, String>()
+        for ((key, value) in prefs.all) {
+            if (!key.startsWith(OPORA_NOTE_PREFIX)) continue
+            val id = key.removePrefix(OPORA_NOTE_PREFIX)
+            if (id !in validOporaIds) continue
+            val text = value as? String ?: continue
+            if (text.isNotBlank()) notes[id] = text
+        }
+        return notes
+    }
+
+    private fun applyOpora(
+        replaceProgress: Boolean,
+        progress: BackupOporaProgressSnapshot?,
+        replaceNotes: Boolean,
+        notes: BackupOporaNotesSnapshot?,
+    ) {
+        val prefs = appContext.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
+        val existingNoteKeys = prefs.all.keys.filter { it.startsWith(OPORA_NOTE_PREFIX) }
+        val editor = prefs.edit()
+        if (replaceProgress) {
+            editor.remove(OPORA_KEY_CURRENT)
+            editor.remove(OPORA_KEY_FAVORITES)
+            editor.remove(OPORA_KEY_TRIED)
+            if (progress != null) {
+                editor.putString(OPORA_KEY_CURRENT, progress.currentId)
+                editor.putStringSet(OPORA_KEY_FAVORITES, progress.favorites.toSet())
+                editor.putStringSet(OPORA_KEY_TRIED, progress.tried.toSet())
+            }
+        }
+        if (replaceNotes) {
+            existingNoteKeys.forEach { editor.remove(it) }
+            notes?.notes?.forEach { (id, text) -> editor.putString("$OPORA_NOTE_PREFIX$id", text) }
+        }
+        check(editor.commit()) { "Не удалось сохранить данные «Опоры»." }
+    }
+
+    private fun applyRemindersSnapshot(snapshot: BackupRemindersSnapshot) {
+        val configs = ReminderKind.entries.associateWith { kind ->
+            val c = snapshot.configs.firstOrNull { it.kindId == kind.id }
+                ?: throw IllegalArgumentException("В копии отсутствует расписание напоминания.")
+            ReminderConfig(
+                kind = kind,
+                enabled = c.enabled,
+                hour = c.hour,
+                minute = c.minute,
+                daysMask = c.daysMask and ALL_DAYS_MASK,
+                repeatMinutes = c.repeatMinutes,
+            )
+        }
+        val state = ReminderState(
+            configs = configs,
+            quiet = QuietHours(
+                enabled = snapshot.quiet.enabled,
+                startHour = snapshot.quiet.startHour,
+                startMinute = snapshot.quiet.startMinute,
+                endHour = snapshot.quiet.endHour,
+                endMinute = snapshot.quiet.endMinute,
+            ),
+            skippedDates = emptyMap(),
+            lastDelivered = emptyMap(),
+            events = emptyList(),
+        )
+        ReminderStore.save(appContext, state)
+    }
+
+    private data class ValidatedArchive(
+        val manifest: BackupManifest,
+        val preview: BackupPreviewInfo,
+        val effectiveCategories: Set<String>,
+        val dbSnapshot: BackupDatabaseSnapshot,
+        val prefsSnapshot: BackupPreferencesSnapshot,
+        val oporaProgress: BackupOporaProgressSnapshot?,
+        val oporaNotes: BackupOporaNotesSnapshot?,
+        val reminders: BackupRemindersSnapshot?,
+        val bookBytes: ByteArray?,
+        val workDir: File,
+    )
+
+    private suspend fun validateContainer(
+        inputStream: InputStream,
+        password: CharArray?,
+    ): ValidatedArchive {
+        val buffered = if (inputStream is BufferedInputStream) inputStream else BufferedInputStream(inputStream)
+        val format = BackupCrypto.detectFormat(buffered)
+        var encryptedTemp: File? = null
+        val workDir = File(cacheDir, "velaris_restore_work_${UUID.randomUUID()}")
+        try {
+            val zipInput: InputStream = when (format) {
+                BackupContainerFormat.ZIP -> buffered
+                BackupContainerFormat.ENCRYPTED -> {
+                    if (password == null || password.isEmpty()) throw BackupPasswordRequiredException()
+                    val temp = File(cacheDir, "velaris_decrypted_${UUID.randomUUID()}.zip")
+                    encryptedTemp = temp
+                    BackupCrypto.decryptToFile(buffered, temp, password)
+                    temp.inputStream()
+                }
+                BackupContainerFormat.UNKNOWN ->
+                    throw IllegalArgumentException("Файл не является резервной копией Velaris.")
+            }
+            val isEncrypted = format == BackupContainerFormat.ENCRYPTED
+            return zipInput.use { stream ->
+                extractAndValidateZip(stream, workDir, isEncrypted)
+            }
+        } catch (e: Exception) {
+            cleanupWorkDir(workDir)
+            throw e
+        } finally {
+            encryptedTemp?.delete()
+        }
+    }
+
+    private fun extractAndValidateZip(
+        zipStream: InputStream,
+        workDir: File,
+        isEncrypted: Boolean,
+    ): ValidatedArchive {
+        check(workDir.isDirectory || workDir.mkdirs()) { "Не удалось создать временный каталог проверки." }
+        if (workDir.usableSpace < MIN_FREE_SPACE_BYTES) {
+            throw IllegalStateException("Недостаточно свободного места для проверки резервной копии.")
+        }
+        val extractedFiles = mutableMapOf<String, File>()
+        var totalUncompressedBytes = 0L
+
+        ZipInputStream(zipStream).use { zip ->
+            var entry: ZipEntry? = zip.nextEntry
+            while (entry != null) {
+                val entryName = entry.name
+                if (entryName.contains("..") || entryName.startsWith("/") || entryName.startsWith("\\")) {
+                    throw SecurityException("Обнаружена недопустимая относительная ссылка в архиве: $entryName")
+                }
+                if (entry.isDirectory || entryName !in ALLOWED_BACKUP_ENTRY_NAMES) {
+                    throw IllegalArgumentException("Архив содержит неизвестный файл: $entryName")
+                }
+                require(!extractedFiles.containsKey(entryName)) { "Повторяющийся файл в архиве: $entryName" }
+                val destFile = File(workDir, entryName)
+                if (!destFile.canonicalPath.startsWith(workDir.canonicalPath + File.separator)) {
+                    throw SecurityException("Недопустимый путь распаковки файла: $entryName")
+                }
+                val isManifest = entryName == BackupManifest.MANIFEST_FILE_NAME
+                FileOutputStream(destFile).use { fos ->
+                    val buffer = ByteArray(8192)
+                    var read: Int
+                    var entryBytes = 0L
+                    while (zip.read(buffer).also { read = it } != -1) {
+                        entryBytes += read
+                        totalUncompressedBytes += read
+                        if (isManifest && entryBytes > MAX_MANIFEST_SIZE_BYTES) {
+                            throw IllegalStateException("Размер манифеста превышает допустимый лимит.")
+                        }
+                        if (totalUncompressedBytes > MAX_TOTAL_UNCOMPRESSED_SIZE_BYTES) {
+                            throw IllegalStateException("Размер содержимого архива превышает лимит безопасности (60 МБ).")
+                        }
+                        fos.write(buffer, 0, read)
+                    }
+                    fos.flush()
+                }
+                extractedFiles[entryName] = destFile
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+
+        val manifestFile = extractedFiles[BackupManifest.MANIFEST_FILE_NAME]
+            ?: throw IllegalArgumentException("Архив не содержит обязательного файла манифеста (manifest.json).")
+        val manifest = BackupManifest.fromJson(manifestFile.readText(Charsets.UTF_8))
+        if (manifest.formatVersion !in 1..BackupManifest.CURRENT_FORMAT_VERSION) {
+            throw IllegalArgumentException(
+                "Неподдерживаемая версия формата резервной копии: ${manifest.formatVersion} " +
+                    "(поддерживаются 1–${BackupManifest.CURRENT_FORMAT_VERSION})."
+            )
+        }
+        require(manifest.files.keys.contains(BackupManifest.DATABASE_EXPORT_FILE_NAME)) {
+            "В манифесте отсутствуют обязательные контрольные суммы"
+        }
+        require(manifest.files.keys.contains(BackupManifest.PREFERENCES_FILE_NAME)) {
+            "В манифесте отсутствуют обязательные контрольные суммы"
+        }
+        if (manifest.hasBook) {
+            require(manifest.files.keys.contains(BackupManifest.BOOK_SOURCE_FILE_NAME)) {
+                "В манифесте отсутствуют обязательные контрольные суммы"
+            }
+        }
+        val nonManifestExtracted = extractedFiles.keys - BackupManifest.MANIFEST_FILE_NAME
+        require(nonManifestExtracted == manifest.files.keys) {
+            "Список файлов архива не совпадает с манифестом"
+        }
+        for ((relPath, expectedSha) in manifest.files) {
+            val file = extractedFiles[relPath]
+                ?: throw IllegalArgumentException("В архиве отсутствует файл, указанный в манифесте: $relPath")
+            val actualSha = MarkdownNovelParser.computeSha256Hex(file.readBytes())
+            if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                throw IllegalStateException("Нарушена целостность файла «$relPath»: контрольная сумма SHA-256 не совпадает.")
+            }
+        }
+
+        val categories = manifest.categories
+        if (categories.isNotEmpty()) {
+            require(categories.size == categories.toSet().size) { "Повреждён список категорий резервной копии." }
+            require(categories.all { it in BackupManifest.KNOWN_CATEGORIES }) {
+                "Резервная копия содержит неизвестные категории данных."
+            }
+            require(BackupManifest.CATEGORY_TRAINING in categories &&
+                BackupManifest.CATEGORY_PREFERENCES in categories) {
+                "В копии отсутствуют обязательные категории данных."
+            }
+            require((BackupManifest.CATEGORY_BOOK in categories) == manifest.hasBook) {
+                "Метаданные книги не согласованы с категориями копии."
+            }
+            val oporaFilePresent = BackupManifest.OPORA_PROGRESS_FILE_NAME in manifest.files
+            require(oporaFilePresent == (BackupManifest.CATEGORY_OPORA_PROGRESS in categories)) {
+                "Категория прогресса «Опоры» не согласована с содержимым архива."
+            }
+            val notesFilePresent = BackupManifest.OPORA_NOTES_FILE_NAME in manifest.files
+            require(notesFilePresent == (BackupManifest.CATEGORY_OPORA_NOTES in categories)) {
+                "Категория заметок «Опоры» не согласована с содержимым архива."
+            }
+            val remindersFilePresent = BackupManifest.REMINDERS_FILE_NAME in manifest.files
+            require(remindersFilePresent == (BackupManifest.CATEGORY_REMINDERS in categories)) {
+                "Категория напоминаний не согласована с содержимым архива."
+            }
+            require(manifest.hasOporaProgress == (BackupManifest.CATEGORY_OPORA_PROGRESS in categories)) {
+                "Метаданные прогресса «Опоры» не согласованы."
+            }
+            require(manifest.hasOporaNotes == (BackupManifest.CATEGORY_OPORA_NOTES in categories)) {
+                "Метаданные заметок «Опоры» не согласованы."
+            }
+            require(manifest.hasReminderSettings == (BackupManifest.CATEGORY_REMINDERS in categories)) {
+                "Метаданные напоминаний не согласованы."
+            }
+        } else {
+            // Старый архив: новые категории отсутствуют и при восстановлении должны сохранить текущие данные.
+            require(manifest.files.keys.none {
+                it in setOf(
+                    BackupManifest.OPORA_PROGRESS_FILE_NAME,
+                    BackupManifest.OPORA_NOTES_FILE_NAME,
+                    BackupManifest.REMINDERS_FILE_NAME,
+                )
+            }) { "Старый формат копии не может содержать новые категории." }
+        }
+        val effectiveCategories: Set<String> = if (categories.isNotEmpty()) {
+            categories.toSet()
+        } else {
+            buildSet {
+                add(BackupManifest.CATEGORY_TRAINING)
+                add(BackupManifest.CATEGORY_PREFERENCES)
+                if (manifest.hasBook) add(BackupManifest.CATEGORY_BOOK)
+            }
+        }
+
+        val prefsFile = extractedFiles[BackupManifest.PREFERENCES_FILE_NAME]
+            ?: throw IllegalArgumentException("Архив не содержит настроек пользователя (preferences.json).")
+        val prefsSnapshot = BackupPreferencesSnapshot.fromJson(prefsFile.readText(Charsets.UTF_8))
+
+        val dbFile = extractedFiles[BackupManifest.DATABASE_EXPORT_FILE_NAME]
+            ?: throw IllegalArgumentException("Архив не содержит данных базы (database_export.json).")
+        val dbSnapshot = BackupDatabaseSnapshot.fromJson(dbFile.readText(Charsets.UTF_8))
+        validateDbStructure(dbSnapshot)
+        require(manifest.hasBook == (dbSnapshot.novel != null)) { "Метаданные книги не согласованы" }
+
+        var bookBytes: ByteArray? = null
+        if (manifest.hasBook && dbSnapshot.novel != null) {
+            val bookFile = extractedFiles[BackupManifest.BOOK_SOURCE_FILE_NAME]
+                ?: throw IllegalArgumentException("В резервной копии заявлена книга, но файл book_source.md отсутствует.")
+            val bytes = bookFile.readBytes()
+            val sha = MarkdownNovelParser.computeSha256Hex(bytes)
+            if (!sha.equals(dbSnapshot.novel.sha256Hex, ignoreCase = true)) {
+                throw IllegalStateException("Контрольная сумма текста книги book_source.md не совпадает с метаданными романа.")
+            }
+            bookBytes = bytes
+        }
+
+        val oporaProgress = if (BackupManifest.CATEGORY_OPORA_PROGRESS in effectiveCategories) {
+            val file = extractedFiles[BackupManifest.OPORA_PROGRESS_FILE_NAME]
+                ?: throw IllegalArgumentException("В архиве отсутствует файл прогресса «Опоры».")
+            BackupOporaProgressSnapshot.fromJson(file.readText(Charsets.UTF_8), validOporaIds)
+        } else null
+        val oporaNotes = if (BackupManifest.CATEGORY_OPORA_NOTES in effectiveCategories) {
+            val file = extractedFiles[BackupManifest.OPORA_NOTES_FILE_NAME]
+                ?: throw IllegalArgumentException("В архиве отсутствует файл заметок «Опоры».")
+            BackupOporaNotesSnapshot.fromJson(file.readText(Charsets.UTF_8), validOporaIds)
+        } else null
+        val reminders = if (BackupManifest.CATEGORY_REMINDERS in effectiveCategories) {
+            val file = extractedFiles[BackupManifest.REMINDERS_FILE_NAME]
+                ?: throw IllegalArgumentException("В архиве отсутствует файл настроек напоминаний.")
+            BackupRemindersSnapshot.fromJson(file.readText(Charsets.UTF_8))
+        } else null
+
+        val customProgramsCount = manifest.customProgramCount.takeIf { it > 0 }
+            ?: dbSnapshot.customPrograms?.size ?: 0
+        val preview = BackupPreviewInfo(
+            formatVersion = manifest.formatVersion,
+            appVersion = manifest.appVersion,
+            createdAtEpochMs = manifest.createdAtEpochMs,
+            createdAtRu = manifest.createdAtRu.ifBlank {
+                SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(manifest.createdAtEpochMs))
+            },
+            workoutCount = manifest.workoutCount,
+            hasBook = manifest.hasBook,
+            bookTitle = manifest.bookTitle,
+            bookFileName = manifest.bookFileName,
+            chapterCount = manifest.chapterCount,
+            archiveSizeBytes = 0L,
+            customProgramCount = customProgramsCount,
+            hasOporaProgress = BackupManifest.CATEGORY_OPORA_PROGRESS in effectiveCategories,
+            hasOporaNotes = BackupManifest.CATEGORY_OPORA_NOTES in effectiveCategories,
+            hasReminderSettings = BackupManifest.CATEGORY_REMINDERS in effectiveCategories,
+            categories = effectiveCategories.toList(),
+            isEncrypted = isEncrypted,
+        )
+        return ValidatedArchive(
+            manifest = manifest,
+            preview = preview,
+            effectiveCategories = effectiveCategories,
+            dbSnapshot = dbSnapshot,
+            prefsSnapshot = prefsSnapshot,
+            oporaProgress = oporaProgress,
+            oporaNotes = oporaNotes,
+            reminders = reminders,
+            bookBytes = bookBytes,
+            workDir = workDir,
+        )
+    }
+
+    private fun validateDbStructure(snapshot: BackupDatabaseSnapshot) {
+        fun <T> unique(items: List<T>, key: (T) -> Any, label: String) {
+            val seen = HashSet<Any>()
+            for (item in items) {
+                require(seen.add(key(item))) { "Повреждённая структура копии: дублирующиеся записи ($label)." }
+            }
+        }
+        unique(snapshot.plans, { it.id }, "планы")
+        unique(snapshot.assignments, { it.id }, "назначения")
+        unique(snapshot.dailyPlans, { it.id }, "дневные планы")
+        unique(snapshot.slots, { it.id }, "слоты")
+        unique(snapshot.runs, { it.id }, "попытки")
+        unique(snapshot.completions, { it.slotId }, "завершения")
+        unique(snapshot.freeTemplates, { it.slotIndex }, "шаблоны")
+        snapshot.customPrograms?.let { unique(it, { p -> p.id }, "программы") }
+        require(snapshot.plans.all { it.id.isNotBlank() } && snapshot.slots.all { it.id.isNotBlank() }) {
+            "Повреждённая структура копии: пустые идентификаторы."
+        }
+    }
+
+    private suspend fun writeJournal() {
+        cleanupWorkDir(journalDir)
+        check(journalDir.mkdirs()) { "Не удалось создать журнал восстановления." }
+
+        val settings = preferencesRepository.signalSettingsFlow.first()
+        val prefsJson = prefsSnapshotFrom(settings).toJson()
+        val activeNovel = dao.getActiveNovel()
+        val dbSnapshot = BackupDatabaseSnapshot(
+            plans = dao.getRealTrainingPlans(),
+            assignments = dao.getRealPlanAssignments(),
+            dailyPlans = dao.getRealDailyPlans(),
+            slots = dao.getRealDailySlots(),
+            runs = dao.getRealWorkoutRuns(),
+            completions = dao.getRealWorkoutCompletions(),
+            novel = activeNovel,
+            novelChapters = activeNovel?.let { dao.getNovelChapters(it.bookId) } ?: emptyList(),
+            novelBlocks = activeNovel?.let { dao.getNovelBlocksForBook(it.bookId) } ?: emptyList(),
+            novelReadingProgress = activeNovel?.let { dao.getNovelReadingProgress(it.bookId) },
+            freeTemplates = dao.getAllFreeTemplates(),
+            customPrograms = dao.getAllCustomPrograms(),
+        )
+        val oldBookExisted = targetBookFile.exists()
+        if (oldBookExisted) {
+            targetBookFile.copyTo(File(journalDir, JOURNAL_BOOK_FILE), overwrite = true)
+        }
+        val oporaPrefs = appContext.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
+        val root = JSONObject()
+            .put("dbSnapshot", dbSnapshot.toJson())
+            .put("prefsSnapshot", prefsJson)
+            .put("oporaPrefs", encodePreferences(oporaPrefs))
+            .put("remindersState", ReminderStore.snapshotState(appContext))
+            .put("oldBookExisted", oldBookExisted)
+        val text = root.toString()
+        val temp = File(journalDir, "journal.json.tmp")
+        FileOutputStream(temp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.flush()
+            out.fd.sync()
+        }
+        check(temp.renameTo(File(journalDir, JOURNAL_FILE_NAME))) {
+            "Не удалось зафиксировать журнал восстановления."
+        }
+    }
+
+    private suspend fun recoverJournalLocked(): Boolean {
+        val journalFile = File(journalDir, JOURNAL_FILE_NAME)
+        if (!journalFile.isFile) {
+            if (journalDir.exists()) cleanupWorkDir(journalDir)
+            return false
+        }
+        val root = JSONObject(journalFile.readText(Charsets.UTF_8))
+        val dbSnapshot = BackupDatabaseSnapshot.fromJson(root.getString("dbSnapshot"))
+        val oldPrefs = BackupPreferencesSnapshot.fromJson(root.getString("prefsSnapshot"))
+        val oldOporaRaw = root.getString("oporaPrefs")
+        val oldRemindersRaw = root.getString("remindersState")
+        val oldBookExisted = root.getBoolean("oldBookExisted")
+        val journalBookFile = File(journalDir, JOURNAL_BOOK_FILE)
+
+        val currentSettings = preferencesRepository.signalSettingsFlow.first()
+        val currentNovelBookPath = targetBookFile.absolutePath
+        val oldNovel = dbSnapshot.novel?.copy(
+            internalFilePath = currentNovelBookPath,
+            byteSize = if (oldBookExisted && journalBookFile.exists()) {
+                journalBookFile.length().toInt()
+            } else dbSnapshot.novel.byteSize,
+        )
+        val oldBookBytes = if (oldBookExisted && journalBookFile.exists()) journalBookFile.readBytes() else null
+        dao.restoreUserDataAtomically(
+            plans = dbSnapshot.plans,
+            assignments = dbSnapshot.assignments,
+            dailyPlans = dbSnapshot.dailyPlans,
+            slots = dbSnapshot.slots,
+            runs = dbSnapshot.runs,
+            completions = dbSnapshot.completions,
+            novel = oldNovel,
+            chapters = dbSnapshot.novelChapters,
+            blocks = dbSnapshot.novelBlocks,
+            progress = dbSnapshot.novelReadingProgress,
+            freeTemplates = dbSnapshot.freeTemplates,
+            customPrograms = dbSnapshot.customPrograms ?: emptyList(),
+            beforeCommit = {
+                preferencesRepository.updateSettings(oldPrefs.applyTo(currentSettings))
+                val oporaPrefs = appContext.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
+                restorePreferences(oporaPrefs, oldOporaRaw)
+                ReminderStore.restoreSnapshot(appContext, oldRemindersRaw)
+                if (oldBookBytes != null) {
+                    check(targetBooksDir.isDirectory || targetBooksDir.mkdirs()) {
+                        "Не удалось открыть каталог книги при откате"
+                    }
+                    targetBookFile.writeBytes(oldBookBytes)
+                } else if (targetBookFile.exists()) {
+                    check(targetBookFile.delete()) { "Не удалось восстановить файл книги при откате" }
+                }
+            },
+        )
+        runCatching { ReminderScheduler.rescheduleAll(appContext) }
+        cleanupWorkDir(journalDir)
+        return true
+    }
+
+    private fun deleteJournal() {
+        cleanupWorkDir(journalDir)
+    }
+
+    private fun encodePreferences(prefs: SharedPreferences): String {
+        val arr = JSONArray()
+        for ((key, value) in prefs.all) {
+            val obj = JSONObject().put("key", key)
+            when (value) {
+                is String -> obj.put("type", "string").put("value", value)
+                is Set<*> -> obj.put("type", "string_set").put(
+                    "value",
+                    JSONArray(value.map { it?.toString().orEmpty() }.sorted()),
+                )
+                is Boolean -> obj.put("type", "boolean").put("value", value)
+                is Int -> obj.put("type", "int").put("value", value)
+                is Long -> obj.put("type", "long").put("value", value)
+                is Float -> obj.put("type", "float").put("value", value.toDouble())
+                else -> obj.put("type", "string").put("value", value?.toString().orEmpty())
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    private fun restorePreferences(prefs: SharedPreferences, raw: String) {
+        val arr = JSONArray(raw)
+        val editor = prefs.edit().clear()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val key = obj.getString("key")
+            when (obj.getString("type")) {
+                "string" -> editor.putString(key, obj.getString("value"))
+                "string_set" -> {
+                    val set = JSONArray(obj.getString("value")).let { values ->
+                        (0 until values.length()).map { values.getString(it) }.toSet()
+                    }
+                    editor.putStringSet(key, set)
+                }
+                "boolean" -> editor.putBoolean(key, obj.getBoolean("value"))
+                "int" -> editor.putInt(key, obj.getInt("value"))
+                "long" -> editor.putLong(key, obj.getLong("value"))
+                "float" -> editor.putFloat(key, obj.getDouble("value").toFloat())
+            }
+        }
+        check(editor.commit()) { "Не удалось восстановить локальные настройки при откате." }
+    }
+
+    private fun cleanupWorkDir(dir: File) {
+        if (dir.exists()) {
+            dir.listFiles()?.forEach { file ->
+                if (file.isDirectory) cleanupWorkDir(file)
+                file.delete()
+            }
+            dir.delete()
         }
     }
 
@@ -567,44 +954,50 @@ class BackupRestoreManager(
         operationMutex.withLock { block() }
     }
 
-    private fun readEntryBytes(zip: ZipInputStream, maxBytes: Long): ByteArray {
-        val bos = ByteArrayOutputStream()
-        val buffer = ByteArray(4096)
-        var totalRead = 0L
-        var read: Int
-        while (zip.read(buffer).also { read = it } != -1) {
-            totalRead += read
-            if (totalRead > maxBytes) {
-                throw IllegalStateException("Размер записи превышает допустимый предел: $maxBytes байт")
-            }
-            bos.write(buffer, 0, read)
-        }
-        return bos.toByteArray()
-    }
-
-    private fun clearDirectory(dir: File) {
-        if (dir.exists()) {
-            dir.listFiles()?.forEach { file ->
-                if (file.isDirectory) clearDirectory(file)
-                file.delete()
-            }
-        }
-    }
-
     companion object {
         private val operationMutex = Mutex()
         const val APP_VERSION = "0.5.0-v1.2"
         const val APP_VERSION_CODE = 5
 
-        const val MAX_MANIFEST_SIZE_BYTES = 64 * 1024L // 64 КБ
+        const val MAX_MANIFEST_SIZE_BYTES = 64 * 1024L
         const val MAX_TOTAL_UNCOMPRESSED_SIZE_BYTES = 60 * 1024 * 1024L // 60 МБ
+        const val MIN_FREE_SPACE_BYTES = 2L * 1024L * 1024L // минимальный запас 2 МБ
+
+        private const val OPORA_PREFS_NAME = "opora_week"
+        private const val OPORA_NOTE_PREFIX = "note_"
+        private const val OPORA_KEY_CURRENT = "current"
+        private const val OPORA_KEY_FAVORITES = "favorites"
+        private const val OPORA_KEY_TRIED = "tried"
+
+        private const val JOURNAL_FILE_NAME = "journal.json"
+        private const val JOURNAL_BOOK_FILE = "book_source.bin"
 
         val ALLOWED_BACKUP_ENTRY_NAMES = setOf(
             BackupManifest.MANIFEST_FILE_NAME,
             BackupManifest.DATABASE_EXPORT_FILE_NAME,
             BackupManifest.PREFERENCES_FILE_NAME,
             BackupManifest.BOOK_SOURCE_FILE_NAME,
-            BackupManifest.CHANTAL_FILE_NAME
+            BackupManifest.CHANTAL_FILE_NAME,
+            BackupManifest.OPORA_PROGRESS_FILE_NAME,
+            BackupManifest.OPORA_NOTES_FILE_NAME,
+            BackupManifest.REMINDERS_FILE_NAME,
+        )
+
+        internal val ALL_PREF_KEYS = setOf(
+            "soundEnabled", "vibrationEnabled", "metronomeEnabled", "signalVolume", "metronomeVolume",
+            "soundPackId", "metronomeTickStyleId", "themeId", "readerModeId", "readerFontSizeId",
+            "readerLineSpacingId", "isRealProgramEnabled", "realProgramSource", "duckOtherApps",
+            "frozenDates", "unlockedPsychologyTilesCount", "lastPsychologyUnlockDate",
+            "pinnedPsychologyTileNumber", "favoritePsychologyTiles", "readPsychologyTiles",
+            "customExtraPresetCyclesCsv", "customExtraPresetConfigsCsv", "completedExtraPresetIdsCsv",
+            "autoAdvancePeriodWorkouts", "autoAdvanceDelaySeconds", "transitionVibrationEnabled",
+            "preparationDurationSeconds", "showCountdown", "keepScreenOn", "showBreathHints",
+            "showNextPhase", "pocketModeEnabled", "soundPreparationEnabled", "soundContractionEnabled",
+            "soundRelaxationEnabled", "soundMidpointEnabled", "soundLastRepetitionEnabled",
+            "soundCompletionEnabled", "vibrationMasterEnabled", "vibrationPreparationEnabled",
+            "vibrationContractionEnabled", "vibrationRelaxationEnabled", "vibrationTransitionEnabled",
+            "vibrationCompletionEnabled", "vibrationProfileId", "vibrationCustomPulses",
+            "vibrationCustomPulseMs", "vibrationCustomGapMs", "vibrationCustomAmplitudePercent",
         )
     }
 }

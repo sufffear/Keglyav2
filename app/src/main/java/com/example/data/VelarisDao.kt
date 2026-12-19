@@ -256,6 +256,50 @@ interface VelarisDao {
 
     // --- Резервное копирование и атомарное восстановление данных (v1.2 п. 1–2) ---
 
+
+    // --- Управление личными данными (этап 4.3) ---
+
+    @Query("DELETE FROM training_plans")
+    suspend fun deleteAllTrainingPlans()
+
+    @Query("DELETE FROM plan_assignments")
+    suspend fun deleteAllPlanAssignments()
+
+    @Query("DELETE FROM daily_plans")
+    suspend fun deleteAllDailyPlans()
+
+    @Query("DELETE FROM daily_slots")
+    suspend fun deleteAllDailySlots()
+
+    @Query("DELETE FROM workout_runs")
+    suspend fun deleteAllWorkoutRuns()
+
+    @Query("DELETE FROM workout_completions")
+    suspend fun deleteAllWorkoutCompletions()
+
+    /** Удаляет только историю тренировок, дневные снимки и отметки выполнения. Программы и планы сохраняются. */
+    @Transaction
+    suspend fun clearWorkoutHistoryAtomically() {
+        deleteRealWorkoutCompletions()
+        deleteRealWorkoutRuns()
+        deleteRealDailySlots()
+        deleteRealDailyPlans()
+    }
+
+    /** Полная очистка всех пользовательских таблиц приложения в одной транзакции. */
+    @Transaction
+    suspend fun clearAllDataAtomically() {
+        deleteAllWorkoutCompletions()
+        deleteAllWorkoutRuns()
+        deleteAllDailySlots()
+        deleteAllDailyPlans()
+        deleteAllPlanAssignments()
+        deleteAllTrainingPlans()
+        deleteAllCustomPrograms()
+        deleteAllFreeTemplates()
+        clearImportedNovelAtomically()
+    }
+
     @Query("SELECT * FROM training_plans WHERE isDemo = 0")
     suspend fun getRealTrainingPlans(): List<TrainingPlanEntity>
 

@@ -68,6 +68,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -399,7 +400,8 @@ fun ActiveWorkoutTimerRing(
 @Composable
 fun TechCheckScreen(
     viewModel: TechCheckViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRequestAuth: ((onSuccess: () -> Unit, onFailure: (String) -> Unit) -> Unit)? = null,
 ) {
     val buildInfo by viewModel.buildInfo.collectAsStateWithLifecycle()
     val currentDestination by viewModel.currentDestination.collectAsStateWithLifecycle()
@@ -426,6 +428,13 @@ fun TechCheckScreen(
     val celebratedMilestone by viewModel.celebratedMilestone.collectAsStateWithLifecycle()
     val databaseErrorMessage by viewModel.databaseErrorMessage.collectAsStateWithLifecycle()
     val periodAutoAdvanceState by viewModel.periodAutoAdvanceState.collectAsStateWithLifecycle()
+    val securitySettings by viewModel.securitySettings.collectAsStateWithLifecycle()
+    val backupOperationInProgress by viewModel.backupOperationInProgress.collectAsStateWithLifecycle()
+    val pendingBackupPasswordRequest by viewModel.pendingBackupPasswordRequest.collectAsStateWithLifecycle()
+    val dataOperationInProgress by viewModel.dataOperationInProgress.collectAsStateWithLifecycle()
+    val dataOperationMessage by viewModel.dataOperationMessage.collectAsStateWithLifecycle()
+    val dataOperationError by viewModel.dataOperationError.collectAsStateWithLifecycle()
+    val dataRevision by viewModel.dataRevision.collectAsStateWithLifecycle()
 
     var settingsStackNames by rememberSaveable { mutableStateOf(SettingsPage.MAIN.name) }
     var settingsOriginName by rememberSaveable { mutableStateOf(VelarisNavDestination.HOME.name) }
@@ -721,11 +730,13 @@ fun TechCheckScreen(
                             }
 
                             VelarisNavDestination.OPORA -> {
-                                OporaSection(settings, viewModel::pinPsychologyTile,
-                                    viewModel::toggleFavoritePsychologyTile, viewModel::markPsychologyTileRead) {
-                                    PsychologyInnerPillarSection(settings, viewModel::unlockNextPsychologyTileNow,
-                                        viewModel::pinPsychologyTile, viewModel::toggleFavoritePsychologyTile,
-                                        viewModel::markPsychologyTileRead)
+                                key(dataRevision) {
+                                    OporaSection(settings, viewModel::pinPsychologyTile,
+                                        viewModel::toggleFavoritePsychologyTile, viewModel::markPsychologyTileRead) {
+                                        PsychologyInnerPillarSection(settings, viewModel::unlockNextPsychologyTileNow,
+                                            viewModel::pinPsychologyTile, viewModel::toggleFavoritePsychologyTile,
+                                            viewModel::markPsychologyTileRead)
+                                    }
                                 }
                             }
 
@@ -808,6 +819,26 @@ fun TechCheckScreen(
                                     onConfirmRestore = { viewModel.confirmPendingRestore() },
                                     onCancelRestore = { viewModel.cancelPendingRestore() },
                                     onDismissBackupBanners = { viewModel.dismissBackupBanners() },
+                                    securitySettings = securitySettings,
+                                    onRequestAuth = onRequestAuth,
+                                    onAppLockEnabledChange = { viewModel.setAppLockEnabled(it) },
+                                    onAutoLockTimeoutChange = { viewModel.setAutoLockTimeout(it) },
+                                    onHideRecentAppsChange = { viewModel.setHideRecentApps(it) },
+                                    onBlockScreenshotsChange = { viewModel.setBlockScreenshots(it) },
+                                    dataOperationInProgress = dataOperationInProgress,
+                                    dataOperationMessage = dataOperationMessage,
+                                    dataOperationError = dataOperationError,
+                                    onDeleteData = { category, authorized -> viewModel.deleteUserData(category, authorized) },
+                                    onDismissDataBanners = { viewModel.dismissDataOperationBanners() },
+                                    backupOperationInProgress = backupOperationInProgress,
+                                    pendingBackupPasswordRequest = pendingBackupPasswordRequest,
+                                    onCreateBackupWithOptions = { uri, options ->
+                                        viewModel.createBackupToUri(uri, options)
+                                    },
+                                    onSubmitBackupPassword = { password ->
+                                        viewModel.submitBackupPassword(password)
+                                    },
+                                    onCancelBackupPassword = { viewModel.cancelBackupPasswordRequest() },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f)

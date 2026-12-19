@@ -1,5 +1,12 @@
 package com.example.data
 
+import com.example.domain.MetronomeTickStyle
+import com.example.domain.ReaderFontSize
+import com.example.domain.ReaderLineSpacing
+import com.example.domain.ReaderMode
+import com.example.domain.SoundPack
+import com.example.domain.VibrationProfile
+import com.example.ui.theme.VelarisThemeId
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -20,15 +27,38 @@ data class BackupManifest(
     val bookFileName: String?,
     val chapterCount: Int,
     val actCount: Int,
-    val files: Map<String, String> // relative path inside zip -> sha256 hex
+    val files: Map<String, String>, // relative path inside zip -> sha256 hex
+    val customProgramCount: Int = 0,
+    val hasOporaProgress: Boolean = false,
+    val hasOporaNotes: Boolean = false,
+    val hasReminderSettings: Boolean = false,
+    val categories: List<String> = emptyList(),
 ) {
     companion object {
-        const val CURRENT_FORMAT_VERSION = 2
+        const val CURRENT_FORMAT_VERSION = 3
         const val MANIFEST_FILE_NAME = "manifest.json"
         const val DATABASE_EXPORT_FILE_NAME = "database_export.json"
         const val PREFERENCES_FILE_NAME = "preferences.json"
         const val BOOK_SOURCE_FILE_NAME = "book_source.md"
         const val CHANTAL_FILE_NAME = "chantal_progress.json"
+        const val OPORA_PROGRESS_FILE_NAME = "opora_progress.json"
+        const val OPORA_NOTES_FILE_NAME = "opora_notes.json"
+        const val REMINDERS_FILE_NAME = "reminders.json"
+
+        const val CATEGORY_TRAINING = "training"
+        const val CATEGORY_PREFERENCES = "preferences"
+        const val CATEGORY_BOOK = "book"
+        const val CATEGORY_OPORA_PROGRESS = "opora_progress"
+        const val CATEGORY_OPORA_NOTES = "opora_notes"
+        const val CATEGORY_REMINDERS = "reminders"
+        val KNOWN_CATEGORIES = setOf(
+            CATEGORY_TRAINING,
+            CATEGORY_PREFERENCES,
+            CATEGORY_BOOK,
+            CATEGORY_OPORA_PROGRESS,
+            CATEGORY_OPORA_NOTES,
+            CATEGORY_REMINDERS,
+        )
 
         fun fromJson(jsonStr: String): BackupManifest {
             val root = JSONObject(jsonStr)
@@ -39,6 +69,9 @@ data class BackupManifest(
                 val key = keys.next()
                 filesMap[key] = filesObj.getString(key)
             }
+            val categories = root.optJSONArray("categories")?.let { array ->
+                (0 until array.length()).map { array.getString(it) }
+            } ?: emptyList()
             return BackupManifest(
                 formatVersion = root.getInt("formatVersion"),
                 appVersion = root.optString("appVersion", "0.5.0-v1.2"),
@@ -52,7 +85,12 @@ data class BackupManifest(
                 bookFileName = if (root.has("bookFileName") && !root.isNull("bookFileName")) root.getString("bookFileName") else null,
                 chapterCount = root.optInt("chapterCount", 0),
                 actCount = root.optInt("actCount", 0),
-                files = filesMap
+                files = filesMap,
+                customProgramCount = root.optInt("customProgramCount", 0),
+                hasOporaProgress = root.optBoolean("hasOporaProgress", false),
+                hasOporaNotes = root.optBoolean("hasOporaNotes", false),
+                hasReminderSettings = root.optBoolean("hasReminderSettings", false),
+                categories = categories,
             )
         }
     }
@@ -71,6 +109,11 @@ data class BackupManifest(
         if (bookFileName != null) root.put("bookFileName", bookFileName)
         root.put("chapterCount", chapterCount)
         root.put("actCount", actCount)
+        root.put("customProgramCount", customProgramCount)
+        root.put("hasOporaProgress", hasOporaProgress)
+        root.put("hasOporaNotes", hasOporaNotes)
+        root.put("hasReminderSettings", hasReminderSettings)
+        root.put("categories", JSONArray(categories))
 
         val filesObj = JSONObject()
         for ((k, v) in files) {
@@ -94,7 +137,13 @@ data class BackupPreviewInfo(
     val bookTitle: String?,
     val bookFileName: String?,
     val chapterCount: Int,
-    val archiveSizeBytes: Long
+    val archiveSizeBytes: Long,
+    val customProgramCount: Int = 0,
+    val hasOporaProgress: Boolean = false,
+    val hasOporaNotes: Boolean = false,
+    val hasReminderSettings: Boolean = false,
+    val categories: List<String> = emptyList(),
+    val isEncrypted: Boolean = false,
 )
 
 /**
@@ -621,7 +670,35 @@ data class BackupPreferencesSnapshot(
     val favoritePsychologyTiles: Set<Int> = setOf(1),
     val readPsychologyTiles: Set<Int> = emptySet(),
     val customExtraPresetCyclesCsv: String = "",
-    val customExtraPresetConfigsCsv: String = ""
+    val customExtraPresetConfigsCsv: String = "",
+    val completedExtraPresetIdsCycle: Set<Int> = emptySet(),
+    val autoAdvancePeriodWorkouts: Boolean = true,
+    val autoAdvanceDelaySeconds: Int = 12,
+    val transitionVibrationEnabled: Boolean = true,
+    val preparationDurationSeconds: Int = 3,
+    val showCountdown: Boolean = true,
+    val keepScreenOn: Boolean = false,
+    val showBreathHints: Boolean = true,
+    val showNextPhase: Boolean = true,
+    val pocketModeEnabled: Boolean = false,
+    val soundPreparationEnabled: Boolean = true,
+    val soundContractionEnabled: Boolean = true,
+    val soundRelaxationEnabled: Boolean = true,
+    val soundMidpointEnabled: Boolean = true,
+    val soundLastRepetitionEnabled: Boolean = true,
+    val soundCompletionEnabled: Boolean = true,
+    val vibrationMasterEnabled: Boolean = true,
+    val vibrationPreparationEnabled: Boolean = true,
+    val vibrationContractionEnabled: Boolean = true,
+    val vibrationRelaxationEnabled: Boolean = true,
+    val vibrationTransitionEnabled: Boolean = true,
+    val vibrationCompletionEnabled: Boolean = true,
+    val vibrationProfileId: String = "STANDARD",
+    val vibrationCustomPulses: Int = 2,
+    val vibrationCustomPulseMs: Int = 100,
+    val vibrationCustomGapMs: Int = 60,
+    val vibrationCustomAmplitudePercent: Int = 65,
+    val presentKeys: Set<String> = emptySet(),
 ) {
     fun toJson(): String {
         val root = JSONObject().apply {
@@ -645,19 +722,131 @@ data class BackupPreferencesSnapshot(
             put("pinnedPsychologyTileNumber", pinnedPsychologyTileNumber.coerceIn(1, 100))
             put("favoritePsychologyTiles", JSONArray(favoritePsychologyTiles.sorted()))
             put("readPsychologyTiles", JSONArray(readPsychologyTiles.sorted()))
-            if (customExtraPresetCyclesCsv.isNotEmpty()) {
-                put("customExtraPresetCyclesCsv", customExtraPresetCyclesCsv)
-            }
-            if (customExtraPresetConfigsCsv.isNotEmpty()) {
-                put("customExtraPresetConfigsCsv", customExtraPresetConfigsCsv)
-            }
+            put("customExtraPresetCyclesCsv", customExtraPresetCyclesCsv)
+            put("customExtraPresetConfigsCsv", customExtraPresetConfigsCsv)
+            put("completedExtraPresetIdsCsv", JSONArray(completedExtraPresetIdsCycle.sorted()))
+            put("autoAdvancePeriodWorkouts", autoAdvancePeriodWorkouts)
+            put("autoAdvanceDelaySeconds", autoAdvanceDelaySeconds)
+            put("transitionVibrationEnabled", transitionVibrationEnabled)
+            put("preparationDurationSeconds", preparationDurationSeconds)
+            put("showCountdown", showCountdown)
+            put("keepScreenOn", keepScreenOn)
+            put("showBreathHints", showBreathHints)
+            put("showNextPhase", showNextPhase)
+            put("pocketModeEnabled", pocketModeEnabled)
+            put("soundPreparationEnabled", soundPreparationEnabled)
+            put("soundContractionEnabled", soundContractionEnabled)
+            put("soundRelaxationEnabled", soundRelaxationEnabled)
+            put("soundMidpointEnabled", soundMidpointEnabled)
+            put("soundLastRepetitionEnabled", soundLastRepetitionEnabled)
+            put("soundCompletionEnabled", soundCompletionEnabled)
+            put("vibrationMasterEnabled", vibrationMasterEnabled)
+            put("vibrationPreparationEnabled", vibrationPreparationEnabled)
+            put("vibrationContractionEnabled", vibrationContractionEnabled)
+            put("vibrationRelaxationEnabled", vibrationRelaxationEnabled)
+            put("vibrationTransitionEnabled", vibrationTransitionEnabled)
+            put("vibrationCompletionEnabled", vibrationCompletionEnabled)
+            put("vibrationProfileId", vibrationProfileId)
+            put("vibrationCustomPulses", vibrationCustomPulses)
+            put("vibrationCustomPulseMs", vibrationCustomPulseMs)
+            put("vibrationCustomGapMs", vibrationCustomGapMs)
+            put("vibrationCustomAmplitudePercent", vibrationCustomAmplitudePercent)
         }
         return root.toString(2)
+    }
+
+    /** Применяет только реально присутствующие в архиве поля, сохраняя новые поля текущего устройства. */
+    fun applyTo(current: BenchSignalSettings): BenchSignalSettings {
+        fun has(key: String) = key in presentKeys
+        fun bool(key: String, value: Boolean, fallback: Boolean) =
+            if (has(key)) value else fallback
+        fun int(key: String, value: Int, fallback: Int) = if (has(key)) value else fallback
+        fun str(key: String, value: String, fallback: String) = if (has(key)) value else fallback
+
+        val mergedCycles = if (has("completedExtraPresetIdsCsv")) {
+            completedExtraPresetIdsCycle
+        } else {
+            current.completedExtraPresetIdsCycle
+        }
+        return current.copy(
+            soundEnabled = bool("soundEnabled", soundEnabled, current.soundEnabled),
+            vibrationEnabled = bool("vibrationEnabled", vibrationEnabled, current.vibrationEnabled),
+            metronomeEnabled = bool("metronomeEnabled", metronomeEnabled, current.metronomeEnabled),
+            signalVolume = if (has("signalVolume")) signalVolume.coerceIn(0f, 1f) else current.signalVolume,
+            metronomeVolume = if (has("metronomeVolume")) metronomeVolume.coerceIn(0f, 1f) else current.metronomeVolume,
+            soundPack = if (has("soundPackId")) SoundPack.fromId(soundPackId) else current.soundPack,
+            metronomeTickStyle = if (has("metronomeTickStyleId")) {
+                MetronomeTickStyle.fromId(metronomeTickStyleId)
+            } else current.metronomeTickStyle,
+            themeId = if (has("themeId")) VelarisThemeId.fromId(themeId) else current.themeId,
+            readerMode = if (has("readerModeId")) ReaderMode.fromId(readerModeId) else current.readerMode,
+            readerFontSize = if (has("readerFontSizeId")) {
+                ReaderFontSize.fromId(readerFontSizeId)
+            } else current.readerFontSize,
+            readerLineSpacing = if (has("readerLineSpacingId")) {
+                ReaderLineSpacing.fromId(readerLineSpacingId)
+            } else current.readerLineSpacing,
+            isRealProgramEnabled = bool("isRealProgramEnabled", isRealProgramEnabled, current.isRealProgramEnabled),
+            realProgramSource = str("realProgramSource", realProgramSource, current.realProgramSource),
+            duckOtherApps = bool("duckOtherApps", duckOtherApps, current.duckOtherApps),
+            frozenDates = if (has("frozenDates")) frozenDates else current.frozenDates,
+            unlockedPsychologyTilesCount = if (has("unlockedPsychologyTilesCount")) {
+                unlockedPsychologyTilesCount.coerceIn(1, 100)
+            } else current.unlockedPsychologyTilesCount,
+            lastPsychologyUnlockDate = str("lastPsychologyUnlockDate", lastPsychologyUnlockDate, current.lastPsychologyUnlockDate),
+            pinnedPsychologyTileNumber = if (has("pinnedPsychologyTileNumber")) {
+                pinnedPsychologyTileNumber.coerceIn(1, 100)
+            } else current.pinnedPsychologyTileNumber,
+            favoritePsychologyTiles = if (has("favoritePsychologyTiles")) {
+                favoritePsychologyTiles
+            } else current.favoritePsychologyTiles,
+            readPsychologyTiles = if (has("readPsychologyTiles")) readPsychologyTiles else current.readPsychologyTiles,
+            completedExtraPresetIdsCycle = mergedCycles,
+            customExtraPresetCycles = if (has("customExtraPresetCyclesCsv")) {
+                parseCustomExtraCycles(customExtraPresetCyclesCsv)
+            } else current.customExtraPresetCycles,
+            customExtraPresetConfigs = if (has("customExtraPresetConfigsCsv")) {
+                parseCustomExtraConfigs(customExtraPresetConfigsCsv)
+            } else current.customExtraPresetConfigs,
+            autoAdvancePeriodWorkouts = bool("autoAdvancePeriodWorkouts", autoAdvancePeriodWorkouts, current.autoAdvancePeriodWorkouts),
+            autoAdvanceDelaySeconds = int("autoAdvanceDelaySeconds", autoAdvanceDelaySeconds.coerceIn(5, 30), current.autoAdvanceDelaySeconds),
+            transitionVibrationEnabled = bool("transitionVibrationEnabled", transitionVibrationEnabled, current.transitionVibrationEnabled),
+            preparationDurationSeconds = if (has("preparationDurationSeconds")) {
+                listOf(3, 5, 10, 15).minByOrNull { kotlin.math.abs(it - preparationDurationSeconds) } ?: 3
+            } else current.preparationDurationSeconds,
+            showCountdown = bool("showCountdown", showCountdown, current.showCountdown),
+            keepScreenOn = bool("keepScreenOn", keepScreenOn, current.keepScreenOn),
+            showBreathHints = bool("showBreathHints", showBreathHints, current.showBreathHints),
+            showNextPhase = bool("showNextPhase", showNextPhase, current.showNextPhase),
+            pocketModeEnabled = bool("pocketModeEnabled", pocketModeEnabled, current.pocketModeEnabled),
+            soundPreparationEnabled = bool("soundPreparationEnabled", soundPreparationEnabled, current.soundPreparationEnabled),
+            soundContractionEnabled = bool("soundContractionEnabled", soundContractionEnabled, current.soundContractionEnabled),
+            soundRelaxationEnabled = bool("soundRelaxationEnabled", soundRelaxationEnabled, current.soundRelaxationEnabled),
+            soundMidpointEnabled = bool("soundMidpointEnabled", soundMidpointEnabled, current.soundMidpointEnabled),
+            soundLastRepetitionEnabled = bool("soundLastRepetitionEnabled", soundLastRepetitionEnabled, current.soundLastRepetitionEnabled),
+            soundCompletionEnabled = bool("soundCompletionEnabled", soundCompletionEnabled, current.soundCompletionEnabled),
+            vibrationMasterEnabled = bool("vibrationMasterEnabled", vibrationMasterEnabled, current.vibrationMasterEnabled),
+            vibrationPreparationEnabled = bool("vibrationPreparationEnabled", vibrationPreparationEnabled, current.vibrationPreparationEnabled),
+            vibrationContractionEnabled = bool("vibrationContractionEnabled", vibrationContractionEnabled, current.vibrationContractionEnabled),
+            vibrationRelaxationEnabled = bool("vibrationRelaxationEnabled", vibrationRelaxationEnabled, current.vibrationRelaxationEnabled),
+            vibrationTransitionEnabled = bool("vibrationTransitionEnabled", vibrationTransitionEnabled, current.vibrationTransitionEnabled),
+            vibrationCompletionEnabled = bool("vibrationCompletionEnabled", vibrationCompletionEnabled, current.vibrationCompletionEnabled),
+            vibrationProfile = if (has("vibrationProfileId")) {
+                com.example.domain.VibrationProfile.fromId(vibrationProfileId)
+            } else current.vibrationProfile,
+            vibrationCustomPulses = if (has("vibrationCustomPulses")) vibrationCustomPulses.coerceIn(1, 4) else current.vibrationCustomPulses,
+            vibrationCustomPulseMs = if (has("vibrationCustomPulseMs")) vibrationCustomPulseMs.coerceIn(40, 200) else current.vibrationCustomPulseMs,
+            vibrationCustomGapMs = if (has("vibrationCustomGapMs")) vibrationCustomGapMs.coerceIn(40, 100) else current.vibrationCustomGapMs,
+            vibrationCustomAmplitudePercent = if (has("vibrationCustomAmplitudePercent")) {
+                vibrationCustomAmplitudePercent.coerceIn(1, 100)
+            } else current.vibrationCustomAmplitudePercent,
+        )
     }
 
     companion object {
         fun fromJson(jsonStr: String): BackupPreferencesSnapshot {
             val root = JSONObject(jsonStr)
+            val present = root.keys().asSequence().toSet()
             return BackupPreferencesSnapshot(
                 soundEnabled = root.optBoolean("soundEnabled", true),
                 vibrationEnabled = root.optBoolean("vibrationEnabled", true),
@@ -686,9 +875,234 @@ data class BackupPreferencesSnapshot(
                     (0 until a.length()).map { a.optInt(it, 0) }.filter { it in 1..100 }.toSet()
                 } ?: emptySet(),
                 customExtraPresetCyclesCsv = root.optString("customExtraPresetCyclesCsv", ""),
-                customExtraPresetConfigsCsv = root.optString("customExtraPresetConfigsCsv", "")
+                customExtraPresetConfigsCsv = root.optString("customExtraPresetConfigsCsv", ""),
+                completedExtraPresetIdsCycle = root.optJSONArray("completedExtraPresetIdsCsv")?.let { a ->
+                    (0 until a.length()).map { a.optInt(it, 0) }.filter { it in 101..103 }.toSet()
+                } ?: emptySet(),
+                autoAdvancePeriodWorkouts = root.optBoolean("autoAdvancePeriodWorkouts", true),
+                autoAdvanceDelaySeconds = root.optInt("autoAdvanceDelaySeconds", 12).coerceIn(5, 30),
+                transitionVibrationEnabled = root.optBoolean("transitionVibrationEnabled", true),
+                preparationDurationSeconds = listOf(3, 5, 10, 15).let { allowed ->
+                    allowed.minByOrNull { kotlin.math.abs(it - root.optInt("preparationDurationSeconds", 3)) } ?: 3
+                },
+                showCountdown = root.optBoolean("showCountdown", true),
+                keepScreenOn = root.optBoolean("keepScreenOn", false),
+                showBreathHints = root.optBoolean("showBreathHints", true),
+                showNextPhase = root.optBoolean("showNextPhase", true),
+                pocketModeEnabled = root.optBoolean("pocketModeEnabled", false),
+                soundPreparationEnabled = root.optBoolean("soundPreparationEnabled", true),
+                soundContractionEnabled = root.optBoolean("soundContractionEnabled", true),
+                soundRelaxationEnabled = root.optBoolean("soundRelaxationEnabled", true),
+                soundMidpointEnabled = root.optBoolean("soundMidpointEnabled", true),
+                soundLastRepetitionEnabled = root.optBoolean("soundLastRepetitionEnabled", true),
+                soundCompletionEnabled = root.optBoolean("soundCompletionEnabled", true),
+                vibrationMasterEnabled = root.optBoolean("vibrationMasterEnabled", true),
+                vibrationPreparationEnabled = root.optBoolean("vibrationPreparationEnabled", true),
+                vibrationContractionEnabled = root.optBoolean("vibrationContractionEnabled", true),
+                vibrationRelaxationEnabled = root.optBoolean("vibrationRelaxationEnabled", true),
+                vibrationTransitionEnabled = root.optBoolean("vibrationTransitionEnabled", true),
+                vibrationCompletionEnabled = root.optBoolean("vibrationCompletionEnabled", true),
+                vibrationProfileId = root.optString("vibrationProfileId", "STANDARD"),
+                vibrationCustomPulses = root.optInt("vibrationCustomPulses", 2).coerceIn(1, 4),
+                vibrationCustomPulseMs = root.optInt("vibrationCustomPulseMs", 100).coerceIn(40, 200),
+                vibrationCustomGapMs = root.optInt("vibrationCustomGapMs", 60).coerceIn(40, 100),
+                vibrationCustomAmplitudePercent = root.optInt("vibrationCustomAmplitudePercent", 65).coerceIn(1, 100),
+                presentKeys = present,
+            )
+        }
+
+        internal fun parseCustomExtraCycles(csv: String): Map<Int, Int> =
+            csv.split(',').mapNotNull { entry ->
+                val p = entry.split(':')
+                if (p.size == 2) {
+                    val s = p[0].trim().toIntOrNull()
+                    val r = p[1].trim().toIntOrNull()
+                    if (s != null && s in 101..103 && r != null && r in 1..300) s to r else null
+                } else null
+            }.toMap()
+
+        internal fun parseCustomExtraConfigs(csv: String): Map<Int, ExtraPresetConfig> =
+            csv.split(',').mapNotNull { entry ->
+                val p = entry.split(':')
+                if (p.size == 6) {
+                    val s = p[0].trim().toIntOrNull()
+                    val c = p[1].trim().toIntOrNull()
+                    val r = p[2].trim().toIntOrNull()
+                    val reps = p[3].trim().toIntOrNull()
+                    val sets = p[4].trim().toIntOrNull()
+                    val rest = p[5].trim().toIntOrNull()
+                    if (s != null && s in 101..103 && c != null && r != null && reps != null && sets != null && rest != null) {
+                        val cClamped = c.coerceIn(1, 120)
+                        val rClamped = r.coerceIn(1, 120)
+                        s to ExtraPresetConfig(
+                            slotIndex = s,
+                            contractionSec = cClamped,
+                            relaxationSec = rClamped,
+                            repetitions = reps.coerceIn(1, ExtraWorkoutPresets.maxCyclesFor(cClamped, rClamped)),
+                            setsCount = sets.coerceIn(1, 20),
+                            restBetweenSetsSec = rest.coerceIn(0, 180),
+                        )
+                    } else null
+                } else null
+            }.toMap()
+    }
+}
+
+/** Переносимый прогресс «Опоры» без личных заметок. */
+data class BackupOporaProgressSnapshot(
+    val currentId: String = "opora-1",
+    val favorites: List<String> = emptyList(),
+    val tried: List<String> = emptyList(),
+) {
+    fun toJson(): String = JSONObject().apply {
+        put("currentId", currentId)
+        put("favorites", JSONArray(favorites.sorted()))
+        put("tried", JSONArray(tried.sorted()))
+    }.toString(2)
+
+    companion object {
+        fun fromJson(jsonStr: String, validIds: Set<String>): BackupOporaProgressSnapshot {
+            val root = JSONObject(jsonStr)
+            val current = root.getString("currentId")
+            require(current in validIds) { "Неизвестный урок «Опоры» в копии." }
+            fun readSet(name: String): List<String> {
+                val arr = root.getJSONArray(name)
+                val result = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.getString(i)
+                    require(id in validIds) { "Неизвестный идентификатор «Опоры» в копии." }
+                    if (id !in result) result += id
+                }
+                return result
+            }
+            return BackupOporaProgressSnapshot(
+                currentId = current,
+                favorites = readSet("favorites"),
+                tried = readSet("tried"),
             )
         }
     }
 }
 
+/** Личные заметки «Опоры». Содержимое никогда не пишется в журналы и не показывается в предпросмотре. */
+data class BackupOporaNotesSnapshot(
+    val notes: Map<String, String>,
+) {
+    fun toJson(): String = JSONObject().apply {
+        val obj = JSONObject()
+        notes.toSortedMap().forEach { (id, text) -> obj.put(id, text) }
+        put("notes", obj)
+    }.toString()
+
+    companion object {
+        const val MAX_NOTE_LENGTH = 20_000
+        fun fromJson(jsonStr: String, validIds: Set<String>): BackupOporaNotesSnapshot {
+            val root = JSONObject(jsonStr)
+            val obj = root.getJSONObject("notes")
+            val keys = obj.keys()
+            val notes = linkedMapOf<String, String>()
+            var total = 0
+            while (keys.hasNext()) {
+                val id = keys.next()
+                require(id in validIds) { "Неизвестный урок в заметках копии." }
+                val text = obj.getString(id)
+                require(text.length <= MAX_NOTE_LENGTH) { "Слишком длинная заметка в копии." }
+                total += text.length
+                require(total <= 500_000) { "Слишком большой объём заметок в копии." }
+                if (text.isNotBlank()) notes[id] = text
+            }
+            return BackupOporaNotesSnapshot(notes)
+        }
+    }
+}
+
+/** Настройки и расписания напоминаний без активных будильников, событий и истории доставки. */
+data class BackupReminderConfig(
+    val kindId: String,
+    val enabled: Boolean,
+    val hour: Int,
+    val minute: Int,
+    val daysMask: Int,
+    val repeatMinutes: Int,
+)
+
+data class BackupQuietHours(
+    val enabled: Boolean,
+    val startHour: Int,
+    val startMinute: Int,
+    val endHour: Int,
+    val endMinute: Int,
+)
+
+data class BackupRemindersSnapshot(
+    val configs: List<BackupReminderConfig>,
+    val quiet: BackupQuietHours,
+) {
+    fun toJson(): String = JSONObject().apply {
+        val arr = JSONArray()
+        configs.sortedBy { it.kindId }.forEach { c ->
+            arr.put(JSONObject().apply {
+                put("kind", c.kindId)
+                put("enabled", c.enabled)
+                put("hour", c.hour)
+                put("minute", c.minute)
+                put("daysMask", c.daysMask)
+                put("repeatMinutes", c.repeatMinutes)
+            })
+        }
+        put("configs", arr)
+        put("quiet", JSONObject().apply {
+            put("enabled", quiet.enabled)
+            put("startHour", quiet.startHour)
+            put("startMinute", quiet.startMinute)
+            put("endHour", quiet.endHour)
+            put("endMinute", quiet.endMinute)
+        })
+    }.toString(2)
+
+    companion object {
+        val ALLOWED_KINDS = setOf("morning", "noon", "evening", "opora")
+        val ALLOWED_REPEATS = setOf(0, 15, 30, 60)
+
+        fun fromJson(jsonStr: String): BackupRemindersSnapshot {
+            val root = JSONObject(jsonStr)
+            val arr = root.getJSONArray("configs")
+            val configs = mutableListOf<BackupReminderConfig>()
+            val seen = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val kind = obj.getString("kind")
+                require(kind in ALLOWED_KINDS && seen.add(kind)) { "Повреждённые настройки напоминаний." }
+                val hour = obj.getInt("hour")
+                val minute = obj.getInt("minute")
+                val daysMask = obj.getInt("daysMask")
+                val repeat = obj.getInt("repeatMinutes")
+                require(hour in 0..23 && minute in 0..59) { "Недопустимое время напоминания." }
+                require(daysMask in 0..127) { "Недопустимые дни напоминания." }
+                require(repeat in ALLOWED_REPEATS) { "Недопустимый интервал повтора." }
+                configs += BackupReminderConfig(
+                    kindId = kind,
+                    enabled = obj.getBoolean("enabled"),
+                    hour = hour,
+                    minute = minute,
+                    daysMask = daysMask,
+                    repeatMinutes = repeat,
+                )
+            }
+            require(seen == ALLOWED_KINDS) { "В копии отсутствуют настройки одного из напоминаний." }
+            val quietObj = root.getJSONObject("quiet")
+            val quiet = BackupQuietHours(
+                enabled = quietObj.getBoolean("enabled"),
+                startHour = quietObj.getInt("startHour"),
+                startMinute = quietObj.getInt("startMinute"),
+                endHour = quietObj.getInt("endHour"),
+                endMinute = quietObj.getInt("endMinute"),
+            )
+            require(quiet.startHour in 0..23 && quiet.endHour in 0..23 &&
+                quiet.startMinute in 0..59 && quiet.endMinute in 0..59) {
+                "Недопустимый интервал тишины."
+            }
+            return BackupRemindersSnapshot(configs, quiet)
+        }
+    }
+}

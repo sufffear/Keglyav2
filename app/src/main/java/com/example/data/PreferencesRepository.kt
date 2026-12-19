@@ -265,6 +265,10 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_REAL_PROGRAM_ENABLED] = enabled }
     }
 
+    suspend fun resetAllUserSettings() {
+        dataStore.edit { prefs -> prefs.clear() }
+    }
+
     suspend fun updateSettings(settings: BenchSignalSettings) {
         dataStore.edit { prefs ->
             prefs[KEY_SOUND_ENABLED] = settings.soundEnabled

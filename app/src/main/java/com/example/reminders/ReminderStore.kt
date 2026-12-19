@@ -11,6 +11,7 @@ internal object ReminderStore {
     internal const val PREFS_NAME = "velaris_reminders"
     internal const val KEY_STATE = "state_v1"
     private const val KEY_MIGRATED = "legacy_opora_migrated_v1"
+    internal const val STALE_TERMINAL_RETENTION_MS = 2L * 24L * 60L * 60L * 1000L
 
     private val lock = Any()
 
@@ -31,10 +32,74 @@ internal object ReminderStore {
     fun update(context: Context, transform: (ReminderState) -> ReminderState): ReminderState =
         synchronized(lock) {
             val current = loadUnlocked(context)
-            val updated = transform(current)
+            val transformed = transform(current)
+            val updated = pruneStaleEvents(transformed, System.currentTimeMillis())
             write(context, updated)
             updated
         }
+
+    /**
+     * Очищает только действительно устаревшие завершённые и отменённые события.
+     * Активные PENDING-события, их связи PRIMARY/AUTO_REPEAT/SNOOZE, последние доставленные
+     * и записи для обработки пропуска сохраняются. Срок хранения вдвое превышает окно
+     * допустимой задержки доставки (24 часа), чтобы не ослаблять защиту от повторной доставки.
+     */
+    internal fun pruneStaleEvents(state: ReminderState, nowMillis: Long): ReminderState {
+        if (state.events.isEmpty()) return state
+        val pendingSources = state.events.asSequence()
+            .filter { it.isPending }
+            .map { it.sourceEventId }
+            .toSet()
+        val latestCompletedIds = state.events.asSequence()
+            .filter { it.status == ReminderEventStatus.COMPLETED }
+            .groupBy { it.kind }
+            .values
+            .mapNotNull { list -> list.maxByOrNull { it.scheduledAtMillis }?.id }
+            .toSet()
+        val deliveredIds = state.lastDelivered.values.toSet()
+        val cutoff = nowMillis - STALE_TERMINAL_RETENTION_MS
+        val kept = state.events.filter { event ->
+            if (event.isPending) return@filter true
+            if (event.status != ReminderEventStatus.COMPLETED && event.status != ReminderEventStatus.CANCELLED) {
+                return@filter true
+            }
+            event.sourceEventId in pendingSources ||
+                event.id in latestCompletedIds ||
+                event.id in deliveredIds ||
+                event.scheduledAtMillis >= cutoff
+        }
+        return if (kept.size == state.events.size) state else state.copy(events = kept)
+    }
+
+    /** Снимок полного состояния для журнала отката восстановления. */
+    fun snapshotState(context: Context): String = synchronized(lock) {
+        encode(load(context))
+    }
+
+    fun restoreSnapshot(context: Context, raw: String) {
+        synchronized(lock) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val decoded = decode(raw)
+            writePrefs(prefs, decoded)
+        }
+    }
+
+    fun resetToDefaults(context: Context): ReminderState {
+        synchronized(lock) {
+            val defaults = ReminderState.defaults()
+            write(context, defaults)
+            return defaults
+        }
+    }
+
+    /** Снимок только пользовательских настроек и расписаний для резервной копии. */
+    fun preferencesSnapshot(context: Context): ReminderState = synchronized(lock) {
+        val loaded = load(context)
+        ReminderState(
+            configs = loaded.configs,
+            quiet = loaded.quiet,
+        )
+    }
 
     private fun loadUnlocked(context: Context): ReminderState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

@@ -15,6 +15,8 @@ import com.example.data.VelarisDao
 import com.example.data.VelarisDatabase
 import com.example.data.WorkoutPersistenceRepository
 import com.example.service.BenchSessionCoordinator
+import com.example.ui.KEY_EVENING_REMINDER
+import com.example.ui.OPORA_PREFS_NAME
 import com.example.ui.OPEN_OPORA
 import com.example.ui.OporaReminderReceiver
 import java.text.SimpleDateFormat
@@ -82,6 +84,26 @@ internal object ReminderScheduler {
     @Synchronized
     fun rescheduleAll(context: Context) {
         rescheduleAllLocked(context)
+    }
+
+    /** Полная очистка пользовательских расписаний, системных будильников и уведомлений напоминаний. */
+    @Synchronized
+    fun clearAll(context: Context) {
+        for (kind in ReminderKind.entries) {
+            for (slot in 0..2) cancelAlarm(context, kind, slot)
+            cancelNotification(context, kind)
+        }
+        cancelLegacyAlarm(context)
+        ReminderStore.resetToDefaults(context)
+        context.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_EVENING_REMINDER, false)
+            .commit()
+    }
+
+    fun cancelAllNotifications(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        for (kind in ReminderKind.entries) manager.cancel(kind.notificationId)
     }
 
     fun notificationsAllowed(context: Context): Boolean {

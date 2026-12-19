@@ -7,8 +7,10 @@ import androidx.lifecycle.ViewModelProvider
 import com.example.data.AppBuildInfoRepository
 import com.example.data.AudioDiagnosticEntry
 import com.example.data.AudioHardwareStatus
+import com.example.data.BackupCreationOptions
 import com.example.data.BackupPreviewInfo
 import com.example.data.BenchSignalSettings
+import com.example.data.DataCategory
 import com.example.data.DailySlotWithCompletion
 import com.example.data.StoryReaderUiState
 import com.example.data.WeeklyOverviewState
@@ -30,6 +32,9 @@ import com.example.domain.VibrationEvent
 import com.example.domain.VibrationProfile
 import com.example.domain.WorkoutDifficulty
 import com.example.service.BenchSessionCoordinator
+import com.example.security.AppLockSession
+import com.example.security.AppSecuritySettings
+import com.example.security.AppSecurityStore
 import com.example.service.BenchTimerService
 import com.example.service.PeriodAutoAdvanceState
 import com.example.ui.theme.VelarisThemeId
@@ -91,6 +96,13 @@ class TechCheckViewModel(
     val pendingRestorePreview: StateFlow<BackupPreviewInfo?> = BenchSessionCoordinator.pendingRestorePreview
     val backupOperationBanner: StateFlow<String?> = BenchSessionCoordinator.backupOperationBanner
     val backupErrorMessage: StateFlow<String?> = BenchSessionCoordinator.backupErrorMessage
+    val backupOperationInProgress: StateFlow<Boolean> = BenchSessionCoordinator.backupOperationInProgress
+    val pendingBackupPasswordRequest: StateFlow<Boolean> = BenchSessionCoordinator.pendingBackupPasswordRequest
+    val dataOperationInProgress: StateFlow<Boolean> = BenchSessionCoordinator.dataOperationInProgress
+    val dataOperationMessage: StateFlow<String?> = BenchSessionCoordinator.dataOperationMessage
+    val dataOperationError: StateFlow<String?> = BenchSessionCoordinator.dataOperationError
+    val dataRevision: StateFlow<Int> = BenchSessionCoordinator.dataRevision
+    val securitySettings: StateFlow<AppSecuritySettings> get() = AppSecurityStore.settings
     val lastCompletedSlotDifficulty: StateFlow<WorkoutDifficulty?> = BenchSessionCoordinator.lastCompletedSlotDifficulty
     val celebratedMilestone: StateFlow<com.example.data.StreakMilestoneInfo?> = BenchSessionCoordinator.celebratedMilestone
     val databaseErrorMessage: StateFlow<String?> = BenchSessionCoordinator.databaseErrorMessage
@@ -99,6 +111,7 @@ class TechCheckViewModel(
     val availableProtocols: List<DemoProtocolConfig> = BenchSessionCoordinator.availableProtocols
 
     init {
+        AppSecurityStore.init(appContext)
         BenchSessionCoordinator.ensureInitialized(appContext)
         BenchSessionCoordinator.refreshHardwareStatus()
     }
@@ -390,8 +403,51 @@ class TechCheckViewModel(
         BenchSessionCoordinator.createBackupToUri(appContext, uri)
     }
 
+    fun createBackupToUri(uri: Uri, options: BackupCreationOptions) {
+        BenchSessionCoordinator.createBackupToUri(appContext, uri, options)
+    }
+
     fun inspectBackupFromUri(uri: Uri) {
         BenchSessionCoordinator.inspectBackupFromUri(appContext, uri)
+    }
+
+    fun submitBackupPassword(password: CharArray) {
+        BenchSessionCoordinator.submitBackupPassword(password)
+    }
+
+    fun cancelBackupPasswordRequest() {
+        BenchSessionCoordinator.cancelBackupPasswordRequest()
+    }
+
+    // --- Защита доступа, конфиденциальность и управление данными (этап 4.3) ---
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        AppSecurityStore.init(appContext)
+        AppSecurityStore.setLockEnabled(enabled)
+        if (!enabled) AppLockSession.syncAfterDisable()
+    }
+
+    fun setAutoLockTimeout(seconds: Int) {
+        AppSecurityStore.init(appContext)
+        AppSecurityStore.setAutoLockTimeoutSeconds(seconds)
+    }
+
+    fun setHideRecentApps(enabled: Boolean) {
+        AppSecurityStore.init(appContext)
+        AppSecurityStore.setHideRecentApps(enabled)
+    }
+
+    fun setBlockScreenshots(enabled: Boolean) {
+        AppSecurityStore.init(appContext)
+        AppSecurityStore.setBlockScreenshots(enabled)
+    }
+
+    fun deleteUserData(category: DataCategory, authorized: Boolean) {
+        BenchSessionCoordinator.deleteUserData(category, authorized)
+    }
+
+    fun dismissDataOperationBanners() {
+        BenchSessionCoordinator.dismissDataOperationBanners()
     }
 
     fun confirmPendingRestore() {

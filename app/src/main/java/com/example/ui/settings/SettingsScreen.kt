@@ -35,8 +35,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.example.data.BackupCreationOptions
 import com.example.data.BackupPreviewInfo
 import com.example.data.BenchSignalSettings
+import com.example.data.DataCategory
 import com.example.data.anyVibrationEnabled
 import com.example.data.isSoundCueEnabled
 import com.example.data.isVibrationEventEnabled
@@ -50,6 +52,7 @@ import com.example.domain.VibrationEvent
 import com.example.domain.VibrationProfile
 import com.example.reminders.ReminderKind
 import com.example.reminders.ReminderStore
+import com.example.security.AppSecuritySettings
 import com.example.ui.OporaReminder
 import com.example.ui.theme.VelarisThemeId
 
@@ -65,6 +68,7 @@ enum class SettingsPage(val titleRu: String) {
     REMINDERS("Напоминания"),
     BACKUP("Резервное копирование"),
     PRIVACY("Конфиденциальность"),
+    DATA_MANAGEMENT("Управление данными"),
     WEAR("Часы Wear OS"),
     ABOUT("О приложении"),
 }
@@ -115,6 +119,22 @@ fun SettingsScreen(
     onCancelRestore: () -> Unit,
     onDismissBackupBanners: () -> Unit,
     modifier: Modifier = Modifier,
+    securitySettings: AppSecuritySettings = AppSecuritySettings(),
+    onRequestAuth: ((onSuccess: () -> Unit, onFailure: (String) -> Unit) -> Unit)? = null,
+    onAppLockEnabledChange: (Boolean) -> Unit = {},
+    onAutoLockTimeoutChange: (Int) -> Unit = {},
+    onHideRecentAppsChange: (Boolean) -> Unit = {},
+    onBlockScreenshotsChange: (Boolean) -> Unit = {},
+    dataOperationInProgress: Boolean = false,
+    dataOperationMessage: String? = null,
+    dataOperationError: String? = null,
+    onDeleteData: (DataCategory, Boolean) -> Unit = { _, _ -> },
+    onDismissDataBanners: () -> Unit = {},
+    backupOperationInProgress: Boolean = false,
+    pendingBackupPasswordRequest: Boolean = false,
+    onCreateBackupWithOptions: ((Uri, BackupCreationOptions) -> Unit)? = null,
+    onSubmitBackupPassword: (CharArray) -> Unit = {},
+    onCancelBackupPassword: () -> Unit = {},
 ) {
     val pageStates = rememberSaveableStateHolder()
     Crossfade(
@@ -258,8 +278,15 @@ fun SettingsScreen(
                 pendingRestorePreview = pendingRestorePreview,
                 backupOperationBanner = backupOperationBanner,
                 backupErrorMessage = backupErrorMessage,
-                onCreateBackupUri = onCreateBackupUri,
+                backupOperationInProgress = backupOperationInProgress,
+                pendingBackupPasswordRequest = pendingBackupPasswordRequest,
+                onCreateBackupUri = { uri, options ->
+                    val withOptions = onCreateBackupWithOptions
+                    if (withOptions != null) withOptions(uri, options) else onCreateBackupUri(uri)
+                },
                 onInspectBackupUri = onInspectBackupUri,
+                onSubmitBackupPassword = onSubmitBackupPassword,
+                onCancelBackupPassword = onCancelBackupPassword,
                 onConfirmRestore = onConfirmRestore,
                 onCancelRestore = onCancelRestore,
                 onDismissBackupBanners = onDismissBackupBanners,
@@ -267,6 +294,27 @@ fun SettingsScreen(
             )
 
             SettingsPage.PRIVACY -> PrivacySettingsScreen(
+                onBack = onBack,
+                security = securitySettings,
+                onRequestAuth = onRequestAuth,
+                onAppLockEnabledChange = onAppLockEnabledChange,
+                onAutoLockTimeoutChange = onAutoLockTimeoutChange,
+                onHideRecentAppsChange = onHideRecentAppsChange,
+                onBlockScreenshotsChange = onBlockScreenshotsChange,
+                onOpenDataManagement = { onNavigate(SettingsPage.DATA_MANAGEMENT) },
+            )
+
+            SettingsPage.DATA_MANAGEMENT -> DataManagementScreen(
+                lockEnabled = securitySettings.lockEnabled,
+                isWorkoutActiveOrPaused = snapshot.isActiveOrPaused,
+                isBackupOperationInProgress = backupOperationInProgress,
+                deletionInProgress = dataOperationInProgress,
+                message = dataOperationMessage,
+                errorMessage = dataOperationError,
+                onRequestAuth = onRequestAuth,
+                onDelete = onDeleteData,
+                onDismissBanners = onDismissDataBanners,
+                onOpenBackup = { onNavigate(SettingsPage.BACKUP) },
                 onBack = onBack,
             )
 

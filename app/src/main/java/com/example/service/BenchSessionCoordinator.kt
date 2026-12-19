@@ -7,9 +7,13 @@ import android.provider.OpenableColumns
 import com.example.data.AudioDiagnosticEntry
 import com.example.data.AudioHardwareStatus
 import com.example.data.AudioVibrationEngine
+import com.example.data.BackupCreationOptions
 import com.example.data.BackupManifest
+import com.example.data.BackupPasswordRequiredException
 import com.example.data.BackupPreviewInfo
 import com.example.data.BackupRestoreManager
+import com.example.data.DataCategory
+import com.example.data.DataManagementManager
 import com.example.data.BenchSignalSettings
 import com.example.data.DailySlotWithCompletion
 import com.example.data.FreeIntervalTemplateEntity
@@ -88,6 +92,7 @@ object BenchSessionCoordinator {
     private var persistenceRepository: WorkoutPersistenceRepository? = null
     private var storyRepository: StoryRepository? = null
     private var backupRestoreManager: BackupRestoreManager? = null
+    private var dataManagementManager: DataManagementManager? = null
 
     private val _settings = MutableStateFlow(BenchSignalSettings())
     val settings: StateFlow<BenchSignalSettings> = _settings.asStateFlow()
@@ -141,6 +146,27 @@ object BenchSessionCoordinator {
     val backupErrorMessage: StateFlow<String?> = _backupErrorMessage.asStateFlow()
 
     private var pendingRestoreUri: Uri? = null
+    private var pendingInspectUri: Uri? = null
+    private var pendingInspectSizeBytes: Long = 0L
+    private var pendingRestorePassword: CharArray? = null
+
+    private val _backupOperationInProgress = MutableStateFlow(false)
+    val backupOperationInProgress: StateFlow<Boolean> = _backupOperationInProgress.asStateFlow()
+
+    private val _pendingBackupPasswordRequest = MutableStateFlow(false)
+    val pendingBackupPasswordRequest: StateFlow<Boolean> = _pendingBackupPasswordRequest.asStateFlow()
+
+    private val _dataOperationInProgress = MutableStateFlow(false)
+    val dataOperationInProgress: StateFlow<Boolean> = _dataOperationInProgress.asStateFlow()
+
+    private val _dataOperationMessage = MutableStateFlow<String?>(null)
+    val dataOperationMessage: StateFlow<String?> = _dataOperationMessage.asStateFlow()
+
+    private val _dataOperationError = MutableStateFlow<String?>(null)
+    val dataOperationError: StateFlow<String?> = _dataOperationError.asStateFlow()
+
+    private val _dataRevision = MutableStateFlow(0)
+    val dataRevision: StateFlow<Int> = _dataRevision.asStateFlow()
 
     private val _lastCompletedSlotDifficulty = MutableStateFlow<WorkoutDifficulty?>(null)
     val lastCompletedSlotDifficulty: StateFlow<WorkoutDifficulty?> = _lastCompletedSlotDifficulty.asStateFlow()
@@ -261,6 +287,7 @@ object BenchSessionCoordinator {
                 timeProvider = timeProvider
             )
             backupRestoreManager = backupManager
+            dataManagementManager = DataManagementManager(appCtx, db.velarisDao(), prefs, storyRepo)
 
             coordinatorScope.launch {
                 audioEngine.audioDiagnostics.collect { list ->
@@ -317,6 +344,9 @@ object BenchSessionCoordinator {
         storyRepo: StoryRepository
     ) {
         try {
+            runCatching { backupRestoreManager?.recoverInterruptedRestore() }
+                .onFailure { appendLog("RESTORE_RECOVERY", "Автоматическое восстановление после прерванного восстановления не завершено") }
+            runCatching { backupRestoreManager?.cleanupTemporaryFiles() }
             val isDemo = isCurrentModeDemo()
             val slots = repo.getOrCreateDailySlots(
                 localDate = activeDateKey(),
@@ -682,85 +712,185 @@ object BenchSessionCoordinator {
         }
     }
 
-    // --- Резервное копирование и атомарное восстановление данных (v1.2 п. 1–3) ---
+    // --- Резервное копирование и атомарное восстановление данных (v1.2 + этап 4.3) ---
+
+    private fun backupOperationBlockedMessage(): String? = when {
+        phaseEngine.currentSnapshot().isActiveOrPaused ->
+            "Нельзя выполнять операции с копией во время активной или приостановленной тренировки. Завершите или остановите подход."
+        _dataOperationInProgress.value -> "Дождитесь завершения операции с личными данными."
+        _backupOperationInProgress.value -> "Дождитесь завершения текущей операции с резервной копией."
+        else -> null
+    }
 
     fun createBackupToUri(context: Context, uri: Uri) {
-        if (phaseEngine.currentSnapshot().isActiveOrPaused) {
-            _backupErrorMessage.value = "Нельзя сохранять резервную копию во время активной тренировки. Завершите или остановите подход."
+        createBackupToUri(context, uri, BackupCreationOptions())
+    }
+
+    fun createBackupToUri(context: Context, uri: Uri, options: BackupCreationOptions) {
+        backupOperationBlockedMessage()?.let {
+            if (!_backupOperationInProgress.value) _backupErrorMessage.value = it
             return
         }
         val manager = backupRestoreManager ?: return
+        val passwordCopy = options.password?.copyOf()
+        val effectiveOptions = options.copy(password = passwordCopy)
+        _backupOperationInProgress.value = true
+        _backupErrorMessage.value = null
         coordinatorScope.launch {
             try {
-                val out = context.contentResolver.openOutputStream(uri)
-                    ?: throw IllegalArgumentException("Не удалось открыть файл для записи резервной копии.")
-                val manifestResult = manager.createBackup(out)
+                val manifestResult: Result<BackupManifest> = context.contentResolver.openOutputStream(uri)?.use { out ->
+                    manager.createBackup(out, options = effectiveOptions)
+                } ?: Result.failure(IllegalArgumentException("Не удалось открыть файл для записи резервной копии."))
                 manifestResult.fold(
                     onSuccess = { manifest ->
-                        val bookInfo = if (manifest.hasBook) ", книга: «${manifest.bookTitle}»" else ""
+                        val bookInfo = if (manifest.hasBook) ", с книгой" else ""
                         _backupOperationBanner.value = "Резервная копия успешно сохранена (${manifest.workoutCount} тренировок$bookInfo)."
                         _backupErrorMessage.value = null
                         appendLog(
                             "BACKUP",
-                            "Резервная копия сохранена (тренировок=${manifest.workoutCount}, книга=${manifest.bookTitle ?: "нет"})"
+                            "Резервная копия сохранена (тренировок=${manifest.workoutCount}, книга=${if (manifest.hasBook) "да" else "нет"}, защищена=${options.isEncrypted})"
                         )
                     },
                     onFailure = { err ->
                         _backupErrorMessage.value = "Ошибка сохранения копии: ${err.message ?: "неизвестный сбой"}"
                         _backupOperationBanner.value = null
-                        appendLog("BACKUP_ERROR", "Ошибка создания копии: ${err.message}")
+                        appendLog("BACKUP_ERROR", "Ошибка создания копии: ${err.javaClass.simpleName}")
                     }
                 )
             } catch (e: Exception) {
-                _backupErrorMessage.value = "Ошибка записи файла копии: ${e.message}"
+                _backupErrorMessage.value = "Ошибка записи файла копии: ${e.message ?: "неизвестный сбой"}"
                 _backupOperationBanner.value = null
-                appendLog("BACKUP_ERROR", "Исключение при записи копии: ${e.message}")
+                appendLog("BACKUP_ERROR", "Исключение при записи копии: ${e.javaClass.simpleName}")
+            } finally {
+                passwordCopy?.fill('\u0000')
+                _backupOperationInProgress.value = false
             }
         }
     }
 
     fun inspectBackupFromUri(context: Context, uri: Uri) {
-        if (phaseEngine.currentSnapshot().isActiveOrPaused) {
-            _backupErrorMessage.value = "Нельзя восстанавливать данные во время активной тренировки. Завершите или остановите подход."
+        backupOperationBlockedMessage()?.let {
+            if (!_backupOperationInProgress.value) _backupErrorMessage.value = it
             return
         }
         val manager = backupRestoreManager ?: return
+        _backupOperationInProgress.value = true
+        _backupErrorMessage.value = null
         coordinatorScope.launch {
             try {
                 var sizeBytes = 0L
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
                     val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (sizeIndex >= 0 && cursor.moveToFirst()) {
-                        sizeBytes = cursor.getLong(sizeIndex)
-                    }
+                    if (sizeIndex >= 0 && cursor.moveToFirst()) sizeBytes = cursor.getLong(sizeIndex)
                 }
-                val inputStream = context.contentResolver.openInputStream(uri)
-                    ?: throw IllegalArgumentException("Не удалось открыть выбранный файл резервной копии.")
-                val previewResult = manager.inspectBackup(inputStream, sizeBytes)
-                previewResult.fold(
+                val previewResult: Result<BackupPreviewInfo> = context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                    manager.inspectBackup(inputStream, sizeBytes, password = null)
+                } ?: Result.failure(IllegalArgumentException("Не удалось открыть выбранный файл резервной копии."))
+                val failure = previewResult.exceptionOrNull()
+                if (failure is BackupPasswordRequiredException) {
+                    pendingInspectUri = uri
+                    pendingInspectSizeBytes = sizeBytes
+                    pendingRestoreUri = null
+                    pendingRestorePassword?.fill('\u0000')
+                    pendingRestorePassword = null
+                    _pendingRestorePreview.value = null
+                    _pendingBackupPasswordRequest.value = true
+                    _backupErrorMessage.value = null
+                } else {
+                    previewResult.fold(
+                        onSuccess = { preview ->
+                            pendingInspectUri = null
+                            pendingRestoreUri = uri
+                            pendingRestorePassword?.fill('\u0000')
+                            pendingRestorePassword = null
+                            _pendingBackupPasswordRequest.value = false
+                            _pendingRestorePreview.value = preview
+                            _backupErrorMessage.value = null
+                            appendLog(
+                                "BACKUP_INSPECT",
+                                "Проверен архив резервной копии (тренировок=${preview.workoutCount}, книга=${if (preview.hasBook) "да" else "нет"}, заметки=${if (preview.hasOporaNotes) "да" else "нет"})"
+                            )
+                        },
+                        onFailure = { err ->
+                            pendingInspectUri = null
+                            pendingRestoreUri = null
+                            _pendingRestorePreview.value = null
+                            _backupErrorMessage.value = "Файл не является корректной резервной копией Velaris: ${err.message ?: "некорректный формат"}"
+                            appendLog("BACKUP_ERROR", "Ошибка проверки архива копии: ${err.javaClass.simpleName}")
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                pendingInspectUri = null
+                pendingRestoreUri = null
+                _pendingRestorePreview.value = null
+                _backupErrorMessage.value = "Не удалось открыть архив: ${e.message ?: "неизвестный сбой"}"
+                appendLog("BACKUP_ERROR", "Исключение при открытии архива: ${e.javaClass.simpleName}")
+            } finally {
+                _backupOperationInProgress.value = false
+            }
+        }
+    }
+
+    fun submitBackupPassword(password: CharArray) {
+        val uri = pendingInspectUri ?: return
+        if (_backupOperationInProgress.value) return
+        val manager = backupRestoreManager ?: return
+        val ctx = appContext ?: return
+        if (password.isEmpty()) {
+            _backupErrorMessage.value = "Введите пароль защищённой резервной копии."
+            return
+        }
+        val passwordCopy = password.copyOf()
+        _pendingBackupPasswordRequest.value = false
+        _backupOperationInProgress.value = true
+        _backupErrorMessage.value = null
+        coordinatorScope.launch {
+            var kept = false
+            try {
+                val result: Result<BackupPreviewInfo> = ctx.contentResolver.openInputStream(uri)?.use { inputStream ->
+                    manager.inspectBackup(inputStream, pendingInspectSizeBytes, passwordCopy)
+                } ?: Result.failure(IllegalArgumentException("Не удалось открыть выбранный файл резервной копии."))
+                result.fold(
                     onSuccess = { preview ->
+                        pendingInspectUri = null
                         pendingRestoreUri = uri
+                        pendingRestorePassword?.fill('\u0000')
+                        pendingRestorePassword = passwordCopy
+                        kept = true
                         _pendingRestorePreview.value = preview
                         _backupErrorMessage.value = null
                         appendLog(
                             "BACKUP_INSPECT",
-                            "Прочитан архив резервной копии от ${preview.createdAtRu} (тренировок=${preview.workoutCount}, книга=${preview.bookTitle ?: "нет"})"
+                            "Проверен защищённый архив (тренировок=${preview.workoutCount}, заметки=${if (preview.hasOporaNotes) "да" else "нет"})"
                         )
                     },
                     onFailure = { err ->
+                        pendingInspectUri = null
                         pendingRestoreUri = null
                         _pendingRestorePreview.value = null
-                        _backupErrorMessage.value = "Файл не является корректной резервной копией Velaris: ${err.message ?: "некорректный формат"}"
-                        appendLog("BACKUP_ERROR", "Ошибка проверки архива копии: ${err.message}")
+                        _backupErrorMessage.value = when (err) {
+                            is com.example.data.BackupWrongPasswordException ->
+                                "Неверный пароль или повреждённая защищённая копия. Текущие данные не изменены."
+                            else -> "Не удалось открыть защищённую копию: ${err.message ?: "неизвестный сбой"}"
+                        }
+                        appendLog("BACKUP_ERROR", "Ошибка проверки защищённой копии: ${err.javaClass.simpleName}")
                     }
                 )
             } catch (e: Exception) {
-                pendingRestoreUri = null
-                _pendingRestorePreview.value = null
-                _backupErrorMessage.value = "Не удалось открыть архив: ${e.message}"
-                appendLog("BACKUP_ERROR", "Исключение при открытии архива: ${e.message}")
+                _backupErrorMessage.value = "Не удалось проверить защищённую копию: ${e.message ?: "неизвестный сбой"}"
+                appendLog("BACKUP_ERROR", "Исключение проверки защищённой копии: ${e.javaClass.simpleName}")
+            } finally {
+                if (!kept) passwordCopy.fill('\u0000')
+                _backupOperationInProgress.value = false
             }
         }
+    }
+
+    fun cancelBackupPasswordRequest() {
+        pendingInspectUri = null
+        pendingInspectSizeBytes = 0L
+        _pendingBackupPasswordRequest.value = false
     }
 
     fun confirmPendingRestore(context: Context) {
@@ -768,58 +898,70 @@ object BenchSessionCoordinator {
             _backupErrorMessage.value = "Нельзя восстанавливать данные во время активной тренировки."
             return
         }
+        if (_dataOperationInProgress.value || _backupOperationInProgress.value) {
+            _backupErrorMessage.value = "Дождитесь завершения текущей операции."
+            return
+        }
         val targetUri = pendingRestoreUri ?: return
         val manager = backupRestoreManager ?: return
+        val password = pendingRestorePassword?.copyOf()
+        _backupOperationInProgress.value = true
+        _backupErrorMessage.value = null
         coordinatorScope.launch {
+            var completed = false
             try {
-                val inputStream = context.contentResolver.openInputStream(targetUri)
-                    ?: throw IllegalArgumentException("Не удалось прочитать файл резервной копии.")
-                val restoreResult = manager.restoreBackup(inputStream, isWorkoutActiveOrPaused = false)
+                val restoreResult: Result<BackupManifest> = context.contentResolver.openInputStream(targetUri)?.use { inputStream ->
+                    manager.restoreBackup(inputStream, isWorkoutActiveOrPaused = false, password = password)
+                } ?: Result.failure(IllegalArgumentException("Не удалось прочитать файл резервной копии."))
                 restoreResult.fold(
                     onSuccess = { manifest ->
+                        completed = true
                         pendingRestoreUri = null
+                        pendingInspectUri = null
+                        pendingRestorePassword?.fill('\u0000')
+                        pendingRestorePassword = null
                         _pendingRestorePreview.value = null
                         _backupErrorMessage.value = null
-
-                        // Перезагружаем тренировочные данные и читатель
-                        val isDemo = isCurrentModeDemo()
-                        val repo = persistenceRepository
-                        if (repo != null) {
-                            _dailySlots.value = repo.getOrCreateDailySlots(activeDateKey(), activePlanId(), isDemo)
-                            _demoCompletionsCount.value = repo.countDemoCompletions()
-                            _realCompletionsCount.value = repo.countRealCompletions()
-                            _weeklyOverview.value = repo.loadWeeklyOverview(timeProvider.currentLocalDate())
-                            _freeTemplates.value = repo.getAllFreeTemplates()
-                            _customPrograms.value = repo.getAllCustomPrograms()
-                        }
-                        val storyRepo = storyRepository
-                        if (storyRepo != null) {
-                            _storyState.value = storyRepo.loadReaderState()
-                        }
-
-                        val bookInfo = if (manifest.hasBook) ", книга: «${manifest.bookTitle}»" else ""
-                        _backupOperationBanner.value = "Данные успешно восстановлены из копии от ${manifest.createdAtRu} (${manifest.workoutCount} тренировок$bookInfo)."
+                        refreshStateAfterExternalDataChange(reseedPlans = false, clearLog = false)
+                        val bookInfo = if (manifest.hasBook) ", с книгой" else ""
+                        _backupOperationBanner.value =
+                            "Данные успешно восстановлены из копии от ${manifest.createdAtRu} (${manifest.workoutCount} тренировок$bookInfo)."
                         appendLog(
                             "RESTORE",
-                            "Данные восстановлены из копии от ${manifest.createdAtRu}: тренировок=${manifest.workoutCount}, книга=${manifest.bookTitle ?: "нет"}"
+                            "Данные восстановлены из копии: тренировок=${manifest.workoutCount}, книга=${if (manifest.hasBook) "да" else "нет"}"
                         )
                     },
                     onFailure = { err ->
-                        _backupErrorMessage.value = "Восстановление не удалось: ${err.message ?: "ошибка данных"}."
+                        pendingRestoreUri = null
+                        pendingInspectUri = null
+                        pendingRestorePassword?.fill('\u0000')
+                        pendingRestorePassword = null
+                        _pendingRestorePreview.value = null
+                        _backupErrorMessage.value = "Восстановление не удалось: ${err.message ?: "ошибка данных"}. Текущие данные сохранены."
                         _backupOperationBanner.value = null
-                        appendLog("RESTORE_ERROR", "Ошибка восстановления: ${err.message}")
+                        appendLog("RESTORE_ERROR", "Ошибка восстановления: ${err.javaClass.simpleName}")
                     }
                 )
             } catch (e: Exception) {
-                _backupErrorMessage.value = "Восстановление прервано: ${e.message}."
+                _backupErrorMessage.value = "Восстановление прервано: ${e.message ?: "неизвестный сбой"}. Текущие данные сохранены."
                 _backupOperationBanner.value = null
-                appendLog("RESTORE_ERROR", "Исключение при восстановлении: ${e.message}")
+                pendingRestoreUri = null
+                pendingInspectUri = null
+                pendingRestorePassword?.fill('\u0000')
+                pendingRestorePassword = null
+                _pendingRestorePreview.value = null
+                appendLog("RESTORE_ERROR", "Исключение при восстановлении: ${e.javaClass.simpleName}")
+            } finally {
+                password?.fill('\u0000')
+                _backupOperationInProgress.value = false
             }
         }
     }
 
     fun cancelPendingRestore() {
         pendingRestoreUri = null
+        pendingRestorePassword?.fill('\u0000')
+        pendingRestorePassword = null
         _pendingRestorePreview.value = null
     }
 
@@ -828,35 +970,133 @@ object BenchSessionCoordinator {
         _backupErrorMessage.value = null
     }
 
-    suspend fun createBackupDirect(outputStream: OutputStream): Result<BackupManifest> {
+    suspend fun createBackupDirect(
+        outputStream: OutputStream,
+        options: BackupCreationOptions = BackupCreationOptions(),
+    ): Result<BackupManifest> {
         val manager = backupRestoreManager ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
-        return manager.createBackup(outputStream)
+        return manager.createBackup(outputStream, options = options)
     }
 
-    suspend fun inspectBackupDirect(inputStream: InputStream, sizeBytes: Long = 0L): Result<BackupPreviewInfo> {
+    suspend fun inspectBackupDirect(
+        inputStream: InputStream,
+        sizeBytes: Long = 0L,
+        password: CharArray? = null,
+    ): Result<BackupPreviewInfo> {
         val manager = backupRestoreManager ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
-        return manager.inspectBackup(inputStream, sizeBytes)
+        return manager.inspectBackup(inputStream, sizeBytes, password)
     }
 
-    suspend fun restoreBackupDirect(inputStream: InputStream): Result<BackupManifest> {
+    suspend fun restoreBackupDirect(
+        inputStream: InputStream,
+        password: CharArray? = null,
+    ): Result<BackupManifest> {
         val manager = backupRestoreManager ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
         val active = phaseEngine.currentSnapshot().isActiveOrPaused
-        val res = manager.restoreBackup(inputStream, isWorkoutActiveOrPaused = active)
+        val res = manager.restoreBackup(inputStream, isWorkoutActiveOrPaused = active, password = password)
         if (res.isSuccess) {
-            val isDemo = isCurrentModeDemo()
-            persistenceRepository?.let { repo ->
+            refreshStateAfterExternalDataChange(reseedPlans = false, clearLog = false)
+        }
+        return res
+    }
+
+    // --- Управление личными данными (этап 4.3) ---
+
+    fun deleteUserData(category: DataCategory, authorized: Boolean) {
+        if (!authorized) {
+            _dataOperationError.value = "Для удаления данных требуется системное подтверждение личности."
+            _dataOperationMessage.value = null
+            return
+        }
+        if (_dataOperationInProgress.value || _backupOperationInProgress.value) {
+            _dataOperationError.value = "Дождитесь завершения текущей операции."
+            _dataOperationMessage.value = null
+            return
+        }
+        if (phaseEngine.currentSnapshot().isActiveOrPaused) {
+            _dataOperationError.value = "Нельзя удалять данные во время активной или приостановленной тренировки. Завершите или остановите подход."
+            _dataOperationMessage.value = null
+            return
+        }
+        val manager = dataManagementManager ?: run {
+            _dataOperationError.value = "Хранилище данных ещё не готово."
+            return
+        }
+        _dataOperationInProgress.value = true
+        _dataOperationError.value = null
+        _dataOperationMessage.value = null
+        coordinatorScope.launch {
+            try {
+                val result = manager.deleteCategory(category)
+                result.fold(
+                    onSuccess = { message ->
+                        _dataOperationMessage.value = message
+                        _dataOperationError.value = null
+                        appendLog("DATA_DELETE", "Выполнено удаление категории данных: ${category.id}")
+                        if (category == DataCategory.ALL_LOCAL_DATA) {
+                            pendingRestoreUri = null
+                            pendingInspectUri = null
+                            pendingInspectSizeBytes = 0L
+                            pendingRestorePassword?.fill('\u0000')
+                            pendingRestorePassword = null
+                            _pendingRestorePreview.value = null
+                            _pendingBackupPasswordRequest.value = false
+                            dismissBackupBanners()
+                            backupRestoreManager?.cleanupTemporaryFiles()
+                        }
+                        refreshStateAfterExternalDataChange(
+                            reseedPlans = category == DataCategory.ALL_LOCAL_DATA,
+                            clearLog = category == DataCategory.ALL_LOCAL_DATA,
+                        )
+                    },
+                    onFailure = { err ->
+                        _dataOperationError.value = "Не удалось выполнить удаление: ${err.message ?: "неизвестный сбой"}."
+                        _dataOperationMessage.value = null
+                        appendLog("DATA_DELETE_ERROR", "Ошибка удаления данных (${category.id}): ${err.javaClass.simpleName}")
+                        refreshStateAfterExternalDataChange(reseedPlans = category == DataCategory.ALL_LOCAL_DATA, clearLog = false)
+                    }
+                )
+            } finally {
+                _dataOperationInProgress.value = false
+            }
+        }
+    }
+
+    fun dismissDataOperationBanners() {
+        _dataOperationMessage.value = null
+        _dataOperationError.value = null
+    }
+
+    private suspend fun refreshStateAfterExternalDataChange(reseedPlans: Boolean, clearLog: Boolean) {
+        try {
+            val repo = persistenceRepository
+            if (repo != null) {
+                if (reseedPlans) repo.ensureBuiltinPlansSeeded()
+                val isDemo = isCurrentModeDemo()
                 _dailySlots.value = repo.getOrCreateDailySlots(activeDateKey(), activePlanId(), isDemo)
                 _demoCompletionsCount.value = repo.countDemoCompletions()
                 _realCompletionsCount.value = repo.countRealCompletions()
-                _weeklyOverview.value = repo.loadWeeklyOverview(timeProvider.currentLocalDate())
+                _weeklyOverview.value = repo.loadWeeklyOverview(
+                    todayDateStr = timeProvider.currentLocalDate(),
+                    selectedDateStr = _weeklyOverview.value.selectedDate.ifEmpty { null },
+                    manualFrozenDates = _settings.value.frozenDates,
+                )
                 _freeTemplates.value = repo.getAllFreeTemplates()
                 _customPrograms.value = repo.getAllCustomPrograms()
             }
             storyRepository?.let { storyRepo ->
                 _storyState.value = storyRepo.loadReaderState()
             }
+            if (clearLog) {
+                _eventLog.value = emptyList()
+                _audioDiagnostics.value = emptyList()
+            }
+        } catch (e: Exception) {
+            appendLog("DATA_REFRESH_ERROR", "Не удалось обновить состояние после операции: ${e.javaClass.simpleName}")
+        } finally {
+            _dataRevision.value = _dataRevision.value + 1
+            refreshHardwareStatus()
         }
-        return res
     }
 
     private var checkpointJob: Job? = null
