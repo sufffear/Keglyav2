@@ -8,8 +8,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,7 +16,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.LocalVelarisPalette
 
 private val AUTO_ADVANCE_DELAY_OPTIONS = listOf(5, 10, 12, 15, 20, 30)
 
@@ -31,7 +28,6 @@ internal fun WorkoutSettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalVelarisPalette.current
     var showDelayDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(
@@ -66,25 +62,16 @@ internal fun WorkoutSettingsScreen(
         }
 
         SettingsNote(
-            text = "Автоматический переход действует только на серию, запущенную кнопкой «Начать серию». Одиночные тренировки и ручной запуск следующих упражнений остаются под вашим контролем.",
+            text = "Действует только на серию, запущенную кнопкой «Начать серию». Одиночные тренировки остаются ручными.",
         )
 
         SettingsGroup(title = "Карманный режим") {
             SettingsRow(
                 icon = Icons.Default.Info,
-                title = "Тренировка без взгляда на экран",
-                summary = "Звук и вибрация подсказывают фазы, а серия сама переходит к следующему упражнению. Телефон можно держать в кармане.",
+                title = "Без взгляда на экран",
+                summary = "Звук и вибрация подсказывают фазы, а серия переходит к следующему упражнению сама.",
                 showChevron = false,
                 testTag = "workout_pocket_info",
-            )
-            SettingsDivider()
-            SettingsRow(
-                icon = Icons.Default.PlayArrow,
-                title = "Задержка перед стартом",
-                value = "$delaySeconds с",
-                summary = "Столько же, сколько в разделе выше",
-                showChevron = false,
-                testTag = "workout_pocket_delay_summary",
             )
         }
 
@@ -98,19 +85,6 @@ internal fun WorkoutSettingsScreen(
                 testTag = "workout_early_exit_info",
             )
         }
-
-        Text(
-            text = if (autoAdvanceEnabled) {
-                "Сейчас: следующее упражнение серии запускается через $delaySeconds с после завершения текущего."
-            } else {
-                "Сейчас: следующее упражнение серии запускается вручную."
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("workout_settings_summary"),
-        )
     }
 
     if (showDelayDialog) {

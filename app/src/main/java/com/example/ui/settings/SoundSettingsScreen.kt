@@ -49,7 +49,8 @@ internal fun SoundSettingsScreen(
     onMetronomeTickStyleChange: (MetronomeTickStyle) -> Unit,
     onMetronomeVolumeChange: (Float) -> Unit,
     onDuckOtherAppsChange: (Boolean) -> Unit,
-    onPlaySample: (SignalType) -> Unit,
+    onPlaySample: (SignalType, SoundPack) -> Unit,
+    onStopSamplePreview: () -> Unit,
     onOpenSoundProfile: () -> Unit,
     onOpenSoundCheck: () -> Unit,
     onBack: () -> Unit,
@@ -57,6 +58,8 @@ internal fun SoundSettingsScreen(
 ) {
     val palette = LocalVelarisPalette.current
     var showMetronomeStyleDialog by rememberSaveable { mutableStateOf(false) }
+    val previewAllowed = soundEnabled && !isPreviewBlocked
+    StopSampleOnLeave(onStopSamplePreview)
 
     Column(
         modifier = modifier
@@ -95,8 +98,8 @@ internal fun SoundSettingsScreen(
                 testTag = "slider_signal_volume",
             )
             Button(
-                onClick = { onPlaySample(SignalType.CONTRACTION) },
-                enabled = !isPreviewBlocked,
+                onClick = { onPlaySample(SignalType.CONTRACTION, soundPack) },
+                enabled = previewAllowed,
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.selectedContainer,
@@ -115,7 +118,11 @@ internal fun SoundSettingsScreen(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = if (isPreviewBlocked) "Прослушивание недоступно в тренировке" else "Прослушать",
+                    text = when {
+                        !soundEnabled -> "Звук выключен"
+                        isPreviewBlocked -> "Недоступно в тренировке"
+                        else -> "Прослушать"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                 )
@@ -168,8 +175,10 @@ internal fun SoundSettingsScreen(
             )
         }
 
-        if (isPreviewBlocked) {
-            SettingsNote(text = "Во время активной тренировки прослушивание образцов отключено, чтобы не мешать командам подхода.")
+        if (!soundEnabled) {
+            SettingsNote(text = "Звук тренировок выключен. Включите его, чтобы слушать профиль и сигналы.")
+        } else if (isPreviewBlocked) {
+            SettingsNote(text = "Во время тренировки прослушивание образцов недоступно.")
         }
     }
 

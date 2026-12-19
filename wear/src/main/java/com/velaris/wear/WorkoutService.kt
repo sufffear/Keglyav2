@@ -34,7 +34,9 @@ class WorkoutService : Service() {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Velaris:workout")
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Тренировка Velaris", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, "Тренировка Velaris", NotificationManager.IMPORTANCE_LOW).apply {
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
         )
         session.onStateChanged = ::syncExecution
     }
@@ -132,6 +134,7 @@ class WorkoutService : Service() {
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setLocalOnly(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .build()
     }
 

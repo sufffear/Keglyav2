@@ -407,6 +407,10 @@ class TechCheckViewModel(
         BenchSessionCoordinator.playSampleSignal(signal)
     }
 
+    fun playSample(signal: SignalType, pack: SoundPack) {
+        BenchSessionCoordinator.playSampleSignal(signal, packOverride = pack)
+    }
+
     fun stopSamplePreview() {
         BenchSessionCoordinator.stopSamplePreview()
     }

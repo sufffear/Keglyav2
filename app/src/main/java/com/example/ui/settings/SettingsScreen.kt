@@ -1,11 +1,17 @@
 package com.example.ui.settings
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Info
@@ -18,11 +24,17 @@ import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.data.BackupPreviewInfo
 import com.example.data.BenchSignalSettings
 import com.example.domain.AppBuildInfo
@@ -30,6 +42,8 @@ import com.example.domain.MetronomeTickStyle
 import com.example.domain.PhaseEngineSnapshot
 import com.example.domain.SignalType
 import com.example.domain.SoundPack
+import com.example.ui.KEY_EVENING_REMINDER
+import com.example.ui.OPORA_PREFS_NAME
 import com.example.ui.OporaReminder
 import com.example.ui.theme.VelarisThemeId
 
@@ -45,21 +59,14 @@ enum class SettingsPage(val titleRu: String) {
     BACKUP("Резервное копирование"),
     PRIVACY("Конфиденциальность"),
     WEAR("Часы Wear OS"),
-    ABOUT("О приложении");
-
-    val parent: SettingsPage?
-        get() = when (this) {
-            MAIN -> null
-            SOUND_PROFILE, SOUND_CHECK -> SOUND
-            else -> MAIN
-        }
+    ABOUT("О приложении"),
 }
 
 @Composable
 fun SettingsScreen(
     page: SettingsPage,
     onNavigate: (SettingsPage) -> Unit,
-    onBackToHome: () -> Unit,
+    onBack: () -> Unit,
     settings: BenchSignalSettings,
     buildInfo: AppBuildInfo,
     snapshot: PhaseEngineSnapshot,
@@ -71,7 +78,7 @@ fun SettingsScreen(
     onSignalVolumeChange: (Float) -> Unit,
     onMetronomeVolumeChange: (Float) -> Unit,
     onDuckOtherAppsChange: (Boolean) -> Unit,
-    onPlaySample: (SignalType) -> Unit,
+    onPlaySample: (SignalType, SoundPack) -> Unit,
     onStopSamplePreview: () -> Unit,
     onVibrationEnabledChange: (Boolean) -> Unit,
     onTransitionVibrationEnabledChange: (Boolean) -> Unit,
@@ -89,27 +96,35 @@ fun SettingsScreen(
     onDismissBackupBanners: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val backToParent: () -> Unit = {
-        onNavigate(page.parent ?: SettingsPage.MAIN)
-    }
+    val pageStates = rememberSaveableStateHolder()
     Crossfade(
         targetState = page,
         animationSpec = tween(durationMillis = 160),
         label = "settings_page",
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxSize(),
     ) { current ->
-        when (current) {
+        pageStates.SaveableStateProvider(current.name) {
+            val pageScroll = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(pageScroll)
+                    .padding(bottom = 18.dp)
+                    .testTag("settings_scroll_${current.name.lowercase()}"),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                when (current) {
             SettingsPage.MAIN -> SettingsHub(
                 settings = settings,
                 buildInfo = buildInfo,
                 onNavigate = onNavigate,
-                onBackToHome = onBackToHome,
+                onBack = onBack,
             )
 
             SettingsPage.APPEARANCE -> AppearanceSettingsScreen(
                 selectedTheme = settings.themeId,
                 onThemeChange = onThemeChange,
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.WORKOUT -> WorkoutSettingsScreen(
@@ -117,7 +132,7 @@ fun SettingsScreen(
                 delaySeconds = settings.autoAdvanceDelaySeconds.coerceIn(5, 30),
                 onAutoAdvanceChange = onAutoAdvanceChange,
                 onDelaySecondsChange = onAutoAdvanceDelayChange,
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.SOUND -> SoundSettingsScreen(
@@ -128,7 +143,7 @@ fun SettingsScreen(
                 metronomeTickStyle = settings.metronomeTickStyle,
                 metronomeVolume = settings.metronomeVolume,
                 duckOtherApps = settings.duckOtherApps,
-                isPreviewBlocked = snapshot.isRunningOrPreparing,
+                isPreviewBlocked = snapshot.isActiveOrPaused,
                 onSoundEnabledChange = onSoundEnabledChange,
                 onSignalVolumeChange = onSignalVolumeChange,
                 onMetronomeEnabledChange = onMetronomeEnabledChange,
@@ -136,25 +151,29 @@ fun SettingsScreen(
                 onMetronomeVolumeChange = onMetronomeVolumeChange,
                 onDuckOtherAppsChange = onDuckOtherAppsChange,
                 onPlaySample = onPlaySample,
+                onStopSamplePreview = onStopSamplePreview,
                 onOpenSoundProfile = { onNavigate(SettingsPage.SOUND_PROFILE) },
                 onOpenSoundCheck = { onNavigate(SettingsPage.SOUND_CHECK) },
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.SOUND_PROFILE -> SoundProfileScreen(
                 selectedPack = settings.soundPack,
-                isPreviewBlocked = snapshot.isRunningOrPreparing,
+                soundEnabled = settings.soundEnabled,
+                isPreviewBlocked = snapshot.isActiveOrPaused,
                 onSelectPack = onSoundPackChange,
                 onPlaySample = onPlaySample,
                 onStopSamplePreview = onStopSamplePreview,
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.SOUND_CHECK -> SoundCheckScreen(
-                isPreviewBlocked = snapshot.isRunningOrPreparing,
+                selectedPack = settings.soundPack,
+                soundEnabled = settings.soundEnabled,
+                isPreviewBlocked = snapshot.isActiveOrPaused,
                 onPlaySample = onPlaySample,
                 onStopSamplePreview = onStopSamplePreview,
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.VIBRATION -> VibrationSettingsScreen(
@@ -163,11 +182,11 @@ fun SettingsScreen(
                 onPhaseVibrationChange = onVibrationEnabledChange,
                 onTransitionVibrationChange = onTransitionVibrationEnabledChange,
                 onTestVibration = onTestVibration,
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.REMINDERS -> ReminderSettingsScreen(
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.BACKUP -> BackupSettingsScreen(
@@ -180,23 +199,25 @@ fun SettingsScreen(
                 onConfirmRestore = onConfirmRestore,
                 onCancelRestore = onCancelRestore,
                 onDismissBackupBanners = onDismissBackupBanners,
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.PRIVACY -> PrivacySettingsScreen(
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.WEAR -> WearSettingsScreen(
-                onBack = backToParent,
+                onBack = onBack,
             )
 
             SettingsPage.ABOUT -> AboutScreen(
                 buildInfo = buildInfo,
                 onOpenPrivacy = { onNavigate(SettingsPage.PRIVACY) },
                 onOpenDiagnostics = onOpenDiagnostics,
-                onBack = backToParent,
+                onBack = onBack,
             )
+                }
+            }
         }
     }
 }
@@ -206,11 +227,30 @@ private fun SettingsHub(
     settings: BenchSignalSettings,
     buildInfo: AppBuildInfo,
     onNavigate: (SettingsPage) -> Unit,
-    onBackToHome: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val reminderActive = remember(context) {
-        OporaReminder.enabled(context) && OporaReminder.notificationsAllowed(context)
+    var reminderActive by remember {
+        mutableStateOf(OporaReminder.enabled(context) && OporaReminder.notificationsAllowed(context))
+    }
+    val refreshReminderState: () -> Unit = {
+        reminderActive = OporaReminder.enabled(context) && OporaReminder.notificationsAllowed(context)
+    }
+    LifecycleResumeEffect(context) {
+        refreshReminderState()
+        onPauseOrDispose { }
+    }
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == KEY_EVENING_REMINDER) {
+                refreshReminderState()
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
     }
     val vibrationActive = settings.vibrationEnabled || settings.transitionVibrationEnabled
 
@@ -222,7 +262,7 @@ private fun SettingsHub(
     ) {
         SettingsHeader(
             title = "Настройки",
-            onBack = onBackToHome,
+            onBack = onBack,
         )
 
         SettingsGroup(title = "Персонализация") {
@@ -310,7 +350,7 @@ private fun SettingsHub(
         }
 
         SettingsNote(
-            text = "Все изменения применяются сразу и сохраняются на устройстве. Настройки не сбрасываются при обновлении приложения.",
+            text = "Изменения применяются сразу и сохраняются на устройстве.",
             modifier = Modifier.testTag("settings_persistence_note"),
         )
     }

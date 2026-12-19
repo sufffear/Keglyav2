@@ -310,8 +310,10 @@ class BenchTimerService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            // Нейтральное уведомление без интимных подробностей и без текста истории на экране блокировки
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            // Приватное уведомление: детали тренировки и кнопки доступны после разблокировки.
+            // На защищённом экране блокировки показывается только нейтральная publicVersion.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(buildPublicVersionNotification(openPendingIntent))
 
         if (snapshot.status == RunStatus.PREPARING || snapshot.status == RunStatus.RUNNING) {
             val pauseIntent = Intent(this, BenchTimerService::class.java).apply {
@@ -331,6 +333,21 @@ class BenchTimerService : Service() {
         }
 
         return builder.build()
+    }
+
+    /** Нейтральная публичная версия для экрана блокировки: без названия программы, фазы и повторов. */
+    private fun buildPublicVersionNotification(openPendingIntent: PendingIntent): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(getString(R.string.notification_public_title))
+            .setContentText(getString(R.string.notification_public_text))
+            .setContentIntent(openPendingIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .build()
     }
 
     private fun acquireWakeLockForActiveRun() {
@@ -419,19 +436,16 @@ class BenchTimerService : Service() {
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val existing = nm.getNotificationChannel(CHANNEL_ID)
-            if (existing == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    getString(R.string.notification_channel_name),
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = getString(R.string.notification_channel_desc)
-                    setShowBadge(false)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                }
-                nm.createNotificationChannel(channel)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.notification_channel_desc)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             }
+            nm.createNotificationChannel(channel)
         }
     }
 

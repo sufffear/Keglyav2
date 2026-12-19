@@ -93,7 +93,7 @@ internal fun ReminderSettingsScreen(
 
         if (denied) {
             Text(
-                text = "Разрешите уведомления Velaris и канал «Вечерние напоминания» в настройках Android, затем включите напоминание здесь.",
+                text = "Разрешите уведомления Velaris и канал «Вечерние напоминания» в настройках Android.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.warningAccent,
                 modifier = Modifier
@@ -107,14 +107,14 @@ internal fun ReminderSettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Notifications,
                 title = "Нейтральный текст",
-                summary = "На экране блокировки видно только: Velaris · Время для короткой паузы. Личные заметки не показываются.",
+                summary = "Только «Velaris · Время для короткой паузы». Вид на экране блокировки зависит от системных настроек.",
                 showChevron = false,
                 testTag = "reminder_privacy_note",
             )
         }
 
         SettingsNote(
-            text = "Напоминание приходит один раз в день около 20:00 и включает только по вашему желанию. После перезагрузки телефона расписание восстанавливается автоматически.",
+            text = "Напоминание приходит раз в день около 20:00 и включается только по вашему желанию. После перезагрузки расписание восстанавливается автоматически.",
         )
     }
 }

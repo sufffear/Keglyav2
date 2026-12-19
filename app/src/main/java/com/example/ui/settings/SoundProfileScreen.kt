@@ -22,6 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -37,21 +40,37 @@ import java.util.Locale
 internal fun SoundPack.displayTitleRu(): String =
     titleRu.replace(Regex("^[^\\p{L}\\p{N}]+"), "").trim()
 
+/** Останавливает образец при уходе с экрана и при сворачивании приложения. */
+@Composable
+internal fun StopSampleOnLeave(onStop: () -> Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnStop by rememberUpdatedState(onStop)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) currentOnStop()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            currentOnStop()
+        }
+    }
+}
+
 @Composable
 internal fun SoundProfileScreen(
     selectedPack: SoundPack,
+    soundEnabled: Boolean,
     isPreviewBlocked: Boolean,
     onSelectPack: (SoundPack) -> Unit,
-    onPlaySample: (SignalType) -> Unit,
+    onPlaySample: (SignalType, SoundPack) -> Unit,
     onStopSamplePreview: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalVelarisPalette.current
-    val stopPreview by rememberUpdatedState(onStopSamplePreview)
-    DisposableEffect(Unit) {
-        onDispose { stopPreview() }
-    }
+    val canPreview = soundEnabled && !isPreviewBlocked
+    StopSampleOnLeave(onStopSamplePreview)
 
     Column(
         modifier = modifier
@@ -64,7 +83,7 @@ internal fun SoundProfileScreen(
             onBack = onBack,
         )
         Text(
-            text = "Нажмите на название, чтобы выбрать профиль. Кнопка ▶ проигрывает короткий пример.",
+            text = "Нажмите на название, чтобы выбрать профиль. ▶ — короткий пример выбранного для прослушивания профиля.",
             style = MaterialTheme.typography.bodySmall,
             color = palette.textSecondary,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -84,11 +103,12 @@ internal fun SoundProfileScreen(
                 ) {
                     RadioButton(
                         selected = selected,
-                        onClick = null,
+                        onClick = { onSelectPack(pack) },
                         colors = RadioButtonDefaults.colors(
                             selectedColor = palette.primaryAccent,
                             unselectedColor = palette.textSecondary,
                         ),
+                        modifier = Modifier.testTag("sound_pack_radio_${pack.id}"),
                     )
                     Text(
                         text = pack.displayTitleRu(),
@@ -98,17 +118,14 @@ internal fun SoundProfileScreen(
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(
-                        onClick = {
-                            onSelectPack(pack)
-                            onPlaySample(SignalType.CONTRACTION)
-                        },
-                        enabled = !isPreviewBlocked,
+                        onClick = { onPlaySample(SignalType.CONTRACTION, pack) },
+                        enabled = canPreview,
                         modifier = Modifier.testTag("sound_pack_play_${pack.id}"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Прослушать ${pack.displayTitleRu()}",
-                            tint = if (isPreviewBlocked) palette.disabledContent else palette.primaryAccent,
+                            tint = if (canPreview) palette.primaryAccent else palette.disabledContent,
                             modifier = Modifier.size(22.dp),
                         )
                     }
@@ -118,25 +135,27 @@ internal fun SoundProfileScreen(
                 }
             }
         }
-        if (isPreviewBlocked) {
-            SettingsNote(text = "Во время активной тренировки прослушивание образцов отключено.")
+        if (!soundEnabled) {
+            SettingsNote(text = "Звук тренировок выключен. Включите его в разделе «Звук», чтобы слушать профили.")
+        } else if (isPreviewBlocked) {
+            SettingsNote(text = "Во время тренировки прослушивание образцов недоступно.")
         }
     }
 }
 
 @Composable
 internal fun SoundCheckScreen(
+    selectedPack: SoundPack,
+    soundEnabled: Boolean,
     isPreviewBlocked: Boolean,
-    onPlaySample: (SignalType) -> Unit,
+    onPlaySample: (SignalType, SoundPack) -> Unit,
     onStopSamplePreview: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalVelarisPalette.current
-    val stopPreview by rememberUpdatedState(onStopSamplePreview)
-    DisposableEffect(Unit) {
-        onDispose { stopPreview() }
-    }
+    val canPreview = soundEnabled && !isPreviewBlocked
+    StopSampleOnLeave(onStopSamplePreview)
     val signals = listOf(
         SignalType.CONTRACTION,
         SignalType.RELAXATION,
@@ -156,7 +175,16 @@ internal fun SoundCheckScreen(
             onBack = onBack,
         )
         SettingsNote(
-            text = "Проверьте, как звучат команды с выбранным профилем. Во время активной тренировки образцы недоступны.",
+            text = buildString {
+                append("Образцы звучат с профилем «${selectedPack.displayTitleRu()}». ")
+                append(
+                    when {
+                        !soundEnabled -> "Звук тренировок выключен."
+                        isPreviewBlocked -> "Во время тренировки образцы недоступны."
+                        else -> "Нажмите ▶ для проверки."
+                    }
+                )
+            },
         )
         SettingsGroup(title = "Образцы команд") {
             signals.forEachIndexed { index, signal ->
@@ -181,14 +209,14 @@ internal fun SoundCheckScreen(
                         )
                     }
                     IconButton(
-                        onClick = { onPlaySample(signal) },
-                        enabled = !isPreviewBlocked,
+                        onClick = { onPlaySample(signal, selectedPack) },
+                        enabled = canPreview,
                         modifier = Modifier.testTag("btn_sample_${signal.name.lowercase(Locale.ROOT)}"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Прослушать: ${signalFriendlyTitle(signal)}",
-                            tint = if (isPreviewBlocked) palette.disabledContent else palette.primaryAccent,
+                            tint = if (canPreview) palette.primaryAccent else palette.disabledContent,
                             modifier = Modifier.size(24.dp),
                         )
                     }

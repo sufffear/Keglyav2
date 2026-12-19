@@ -40,7 +40,7 @@ internal fun WearSettingsScreen(
             SettingsRow(
                 icon = Icons.Default.PlayArrow,
                 title = "Запуск тренировки",
-                summary = "Выберите программу на часах и нажмите ▶. Нажатие на название открывает изменение программы.",
+                summary = "Выберите программу и нажмите ▶. Название открывает изменение программы.",
                 showChevron = false,
                 testTag = "wear_info_start",
             )
@@ -48,7 +48,7 @@ internal fun WearSettingsScreen(
             SettingsRow(
                 icon = Icons.Default.MusicNote,
                 title = "Звук и метроном",
-                summary = "В разделе «Настройки» на часах есть громкость, звуки фаз и метроном.",
+                summary = "На часах: «Настройки» → громкость, звуки фаз и метроном.",
                 showChevron = false,
                 testTag = "wear_info_sound",
             )
@@ -56,7 +56,7 @@ internal fun WearSettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Vibration,
                 title = "Вибрация",
-                summary = "Там же выбираются режим вибрации и рисунок сигналов для удержания и отдыха.",
+                summary = "Там же выбираются режим вибрации и рисунок сигналов.",
                 showChevron = false,
                 testTag = "wear_info_vibration",
             )
@@ -74,14 +74,14 @@ internal fun WearSettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Info,
                 title = "С главного экрана",
-                summary = "Пролистайте список программ до пункта «Настройки» и нажмите на него. Возврат — свайп назад или кнопка на часах.",
+                summary = "Пролистайте список программ до «Настройки». Возврат — свайп назад.",
                 showChevron = false,
                 testTag = "wear_info_howto",
             )
         }
 
         SettingsNote(
-            text = "Изменения на часах не отображаются на телефоне, а настройки телефона не меняют часы. Это честное состояние текущей версии: подключение и обмен данными не имитируются.",
+            text = "Изменения на часах не отображаются на телефоне. Синхронизация не имитируется.",
         )
     }
 }

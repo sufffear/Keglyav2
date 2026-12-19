@@ -8,6 +8,8 @@
     <string name="notification_channel_name">Сессия таймера Velaris</string>
     <string name="notification_channel_desc">Уведомление активной или приостановленной сессии таймера с кнопкой паузы</string>
     <string name="notification_title">Velaris · Сессия</string>
+    <string name="notification_public_title">Velaris</string>
+    <string name="notification_public_text">Откройте приложение</string>
     <string name="notification_action_pause">Пауза</string>
     <string name="stop_dialog_title">Завершить без зачёта?</string>
     <string name="stop_dialog_body">Текущая тестовая последовательность будет остановлена без записи зачёта в базу. Нажмите «Остаться на паузе», если хотите продолжить позже.</string>

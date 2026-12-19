@@ -415,14 +415,51 @@ fun TechCheckScreen(
     val databaseErrorMessage by viewModel.databaseErrorMessage.collectAsStateWithLifecycle()
     val periodAutoAdvanceState by viewModel.periodAutoAdvanceState.collectAsStateWithLifecycle()
 
-    var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    var settingsStackNames by rememberSaveable { mutableStateOf(SettingsPage.MAIN.name) }
+    var settingsOriginName by rememberSaveable { mutableStateOf(VelarisNavDestination.HOME.name) }
+    val settingsStack = remember(settingsStackNames) {
+        settingsStackNames.split(",").filter { it.isNotBlank() }.map { SettingsPage.valueOf(it) }
+    }
+    val settingsPage = settingsStack.lastOrNull() ?: SettingsPage.MAIN
+
+    val rememberOrigin: () -> Unit = {
+        if (currentDestination != VelarisNavDestination.SETTINGS &&
+            currentDestination != VelarisNavDestination.DIAGNOSTICS
+        ) {
+            settingsOriginName = currentDestination.name
+        }
+    }
     val openSettings: () -> Unit = {
-        settingsPage = SettingsPage.MAIN
+        rememberOrigin()
+        settingsStackNames = SettingsPage.MAIN.name
         viewModel.navigateTo(VelarisNavDestination.SETTINGS)
     }
     val openSettingsPage: (SettingsPage) -> Unit = { target ->
-        settingsPage = target
+        rememberOrigin()
+        settingsStackNames = target.name
         viewModel.navigateTo(VelarisNavDestination.SETTINGS)
+    }
+    val navigateSettings: (SettingsPage) -> Unit = { target ->
+        val current = settingsStack.lastOrNull() ?: SettingsPage.MAIN
+        if (target != current) {
+            settingsStackNames = (settingsStack + target).joinToString(",") { it.name }
+        }
+    }
+    val settingsBack: () -> Unit = {
+        if (settingsStack.size > 1) {
+            settingsStackNames = settingsStack.dropLast(1).joinToString(",") { it.name }
+        } else {
+            val origin = runCatching { VelarisNavDestination.valueOf(settingsOriginName) }
+                .getOrDefault(VelarisNavDestination.HOME)
+            val safeOrigin = if (origin == VelarisNavDestination.SETTINGS ||
+                origin == VelarisNavDestination.DIAGNOSTICS
+            ) {
+                VelarisNavDestination.HOME
+            } else {
+                origin
+            }
+            viewModel.navigateTo(safeOrigin)
+        }
     }
 
     val palette = LocalVelarisPalette.current
@@ -451,14 +488,7 @@ fun TechCheckScreen(
     BackHandler(enabled = currentDestination != VelarisNavDestination.HOME) {
         when (currentDestination) {
             VelarisNavDestination.DIAGNOSTICS -> viewModel.navigateTo(VelarisNavDestination.SETTINGS)
-            VelarisNavDestination.SETTINGS -> {
-                val parent = settingsPage.parent
-                if (parent != null) {
-                    settingsPage = parent
-                } else {
-                    viewModel.navigateTo(VelarisNavDestination.HOME)
-                }
-            }
+            VelarisNavDestination.SETTINGS -> settingsBack()
             else -> viewModel.navigateTo(VelarisNavDestination.HOME)
         }
     }
@@ -528,36 +558,33 @@ fun TechCheckScreen(
             val tabs = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             tabs.SaveableStateProvider(currentDestination.id) {
                 val destination = currentDestination
+                val ownScroll = destination == VelarisNavDestination.SETTINGS ||
+                    destination == VelarisNavDestination.DIAGNOSTICS
                 val scrollState = rememberScrollState()
-                LaunchedEffect(destination, settingsPage) {
-                    scrollState.scrollTo(0)
-                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 600.dp)
-                        .verticalScroll(scrollState)
-                        .navigationBarsPadding(),
+                        .then(if (ownScroll) Modifier else Modifier.verticalScroll(scrollState))
+                        .navigationBarsPadding()
+                        .testTag("main_scroll_${destination.id}"),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     // Спокойный горный силуэт показывается на основных экранах; у настроек и чтения свой заголовок
-                    if (destination != VelarisNavDestination.READER &&
-                        destination != VelarisNavDestination.SETTINGS &&
-                        destination != VelarisNavDestination.DIAGNOSTICS
-                    ) {
+                    if (!ownScroll && destination != VelarisNavDestination.READER) {
                         VelarisMountainHeader(
                             subtitleRu = destination.titleRu,
                             isDemoActive = !settings.isRealProgramEnabled,
                             onSettings = openSettings
                         )
-                    } else {
+                    } else if (destination == VelarisNavDestination.READER) {
                         Spacer(modifier = Modifier.height(6.dp))
                     }
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 0.dp),
+                            .then(if (ownScroll) Modifier.weight(1f) else Modifier),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         if (databaseErrorMessage != null) {
@@ -704,8 +731,8 @@ fun TechCheckScreen(
                             VelarisNavDestination.SETTINGS -> {
                                 SettingsScreen(
                                     page = settingsPage,
-                                    onNavigate = { settingsPage = it },
-                                    onBackToHome = { viewModel.navigateTo(VelarisNavDestination.HOME) },
+                                    onNavigate = navigateSettings,
+                                    onBack = settingsBack,
                                     settings = settings,
                                     buildInfo = buildInfo,
                                     snapshot = screenSnapshot,
@@ -717,7 +744,7 @@ fun TechCheckScreen(
                                     onSignalVolumeChange = { viewModel.setSignalVolume(it) },
                                     onMetronomeVolumeChange = { viewModel.setMetronomeVolume(it) },
                                     onDuckOtherAppsChange = { viewModel.setDuckOtherApps(it) },
-                                    onPlaySample = { viewModel.playSample(it) },
+                                    onPlaySample = { signal, pack -> viewModel.playSample(signal, pack) },
                                     onStopSamplePreview = { viewModel.stopSamplePreview() },
                                     onVibrationEnabledChange = { viewModel.setVibrationEnabled(it) },
                                     onTransitionVibrationEnabledChange = { viewModel.setTransitionVibrationEnabled(it) },
@@ -733,7 +760,10 @@ fun TechCheckScreen(
                                     onConfirmRestore = { viewModel.confirmPendingRestore() },
                                     onCancelRestore = { viewModel.cancelPendingRestore() },
                                     onDismissBackupBanners = { viewModel.dismissBackupBanners() },
-                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(horizontal = 12.dp)
                                 )
                             }
 
@@ -755,12 +785,17 @@ fun TechCheckScreen(
                                     onClearAudioDiagnostics = { viewModel.clearAudioDiagnostics() },
                                     onClearEventLog = { viewModel.clearEventLog() },
                                     onBackToSettings = { viewModel.navigateTo(VelarisNavDestination.SETTINGS) },
-                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .padding(horizontal = 12.dp)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(18.dp))
+                        if (!ownScroll) {
+                            Spacer(modifier = Modifier.height(18.dp))
+                        }
                     }
                 }
             }
@@ -1103,7 +1138,10 @@ fun VelarisActiveWorkoutScreen(
                 settingsTestTag = "btn_workout_pocket_settings"
                 )
             } else {
-                androidx.compose.material3.TextButton(onClick = onOpenVibrationSettings) {
+                androidx.compose.material3.TextButton(
+                    onClick = onOpenVibrationSettings,
+                    modifier = Modifier.testTag("btn_workout_vibration_settings"),
+                ) {
                     Text("Вибрация")
                 }
             }

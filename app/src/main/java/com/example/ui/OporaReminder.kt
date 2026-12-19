@@ -19,11 +19,14 @@ internal const val OPEN_OPORA = "com.velaris.app.plus.OPEN_OPORA"
 private const val CHANNEL_ID = "velaris_evening"
 private const val REMINDER_ID = 1901
 
+internal const val OPORA_PREFS_NAME = "opora_week"
+internal const val KEY_EVENING_REMINDER = "evening_reminder"
+
 internal object OporaReminder {
     private fun preferences(context: Context) =
-        context.getSharedPreferences("opora_week", Context.MODE_PRIVATE)
+        context.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun enabled(context: Context): Boolean = preferences(context).getBoolean("evening_reminder", false)
+    fun enabled(context: Context): Boolean = preferences(context).getBoolean(KEY_EVENING_REMINDER, false)
 
     fun notificationsAllowed(context: Context): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -36,7 +39,7 @@ internal object OporaReminder {
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        preferences(context).edit().putBoolean("evening_reminder", enabled).apply()
+        preferences(context).edit().putBoolean(KEY_EVENING_REMINDER, enabled).apply()
         schedule(context)
         if (!enabled) context.getSystemService(NotificationManager::class.java).cancel(REMINDER_ID)
     }
@@ -61,7 +64,9 @@ internal object OporaReminder {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Вечерние напоминания", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "Вечерние напоминания", NotificationManager.IMPORTANCE_LOW).apply {
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                }
             )
         }
         val open = PendingIntent.getActivity(

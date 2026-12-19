@@ -8,7 +8,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.StoryRepository
@@ -168,7 +170,8 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("btn_sample_contraction").assertExists()
         composeTestRule.onNodeWithTag("settings_back").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("settings_back").performClick()
+        // Возврат на «Звук» восстанавливает позицию прокрутки — поднимаемся к стрелке заголовка
+        composeTestRule.onNodeWithTag("settings_back").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("settings_screen").assertExists()
 
@@ -1425,5 +1428,102 @@ class ExampleRobolectricTest {
             com.example.service.BenchSessionCoordinator.resetToIdle()
             composeTestRule.waitForIdle()
         }
+    }
+
+    @Test
+    fun `settings return to origin and about privacy back stack work`() {
+        try {
+            composeTestRule.waitForIdle()
+
+            // Сегодня → Настройки → Сегодня
+            composeTestRule.onNodeWithTag("nav_settings").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("settings_screen").assertExists()
+            composeTestRule.onNodeWithTag("settings_back").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("home_workout_card").assertExists()
+
+            // Тренировки → Настройки серии → Тренировки
+            composeTestRule.onNodeWithTag("nav_plan").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("btn_open_pocket_mode_settings")
+                .performScrollTo()
+                .performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("workout_settings_screen").assertExists()
+            composeTestRule.onNodeWithTag("settings_back").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("plan_screen").assertExists()
+
+            // О приложении → Конфиденциальность → О приложении, затем системный «Назад» синхронно со стрелкой
+            composeTestRule.onNodeWithTag("nav_home").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("nav_settings").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("settings_row_about").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("about_screen").assertExists()
+            composeTestRule.onNodeWithTag("about_row_privacy").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("privacy_settings_screen").assertExists()
+            composeTestRule.onNodeWithTag("settings_back").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("about_screen").assertExists()
+            composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("settings_screen").assertExists()
+            composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("home_workout_card").assertExists()
+        } finally {
+            com.example.service.BenchSessionCoordinator.resetToIdle()
+            composeTestRule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun `active workout settings return keeps workout running and same runId`() {
+        try {
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("nav_plan").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("plan_tab_free").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("btn_start_free_0").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("active_workout_screen").assertExists()
+            val runId = com.example.service.BenchSessionCoordinator.engineSnapshot.value.runId
+            assertNotNull(runId)
+
+            composeTestRule.onNodeWithTag("btn_workout_vibration_settings").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("vibration_settings_screen").assertExists()
+            composeTestRule.onNodeWithTag("settings_back").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("active_workout_screen").assertExists()
+            val snapshot = com.example.service.BenchSessionCoordinator.engineSnapshot.value
+            assertEquals(runId, snapshot.runId)
+            assertTrue(snapshot.status != RunStatus.IDLE)
+        } finally {
+            com.example.service.BenchSessionCoordinator.resetToIdle()
+            composeTestRule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun `home scroll position survives tab switch`() {
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("main_scroll_home").performSemanticsAction(SemanticsActions.ScrollBy) { scrollBy ->
+            scrollBy(0f, 1200f)
+        }
+        composeTestRule.waitForIdle()
+        val before = composeTestRule.onNodeWithTag("weekly_overview_card").fetchSemanticsNode().boundsInRoot.top
+
+        composeTestRule.onNodeWithTag("nav_plan").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("nav_home").performClick()
+        composeTestRule.waitForIdle()
+        val after = composeTestRule.onNodeWithTag("weekly_overview_card").fetchSemanticsNode().boundsInRoot.top
+        assertEquals(before, after, 1f)
     }
 }

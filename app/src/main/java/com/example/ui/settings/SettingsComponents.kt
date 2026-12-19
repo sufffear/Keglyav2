@@ -43,6 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +54,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalVelarisPalette
+
+/** Узкий экран или крупный системный шрифт: значения переносим под заголовок. */
+@Composable
+internal fun isCompactSettingsLayout(): Boolean {
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val fontScale = LocalDensity.current.fontScale
+    return widthDp / fontScale < 340f
+}
 
 /** Верхняя панель вложенного экрана настроек с кнопкой возврата. */
 @Composable
@@ -63,6 +73,7 @@ internal fun SettingsHeader(
     backTestTag: String = "settings_back",
 ) {
     val palette = LocalVelarisPalette.current
+    val compact = isCompactSettingsLayout()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -87,7 +98,7 @@ internal fun SettingsHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
                 color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
             )
@@ -96,8 +107,6 @@ internal fun SettingsHeader(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -178,6 +187,7 @@ internal fun SettingsRow(
     showChevron: Boolean = onClick != null,
 ) {
     val palette = LocalVelarisPalette.current
+    val compact = isCompactSettingsLayout()
     val rowModifier = modifier
         .fillMaxWidth()
         .heightIn(min = 56.dp)
@@ -194,7 +204,7 @@ internal fun SettingsRow(
         modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
+        if (icon != null && !compact) {
             SettingsLeadingIcon(icon)
             Spacer(modifier = Modifier.width(12.dp))
         }
@@ -204,27 +214,31 @@ internal fun SettingsRow(
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (enabled) palette.textPrimary else palette.disabledContent,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
             )
+            if (compact && value != null) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (enabled) palette.primaryAccent else palette.disabledContent,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
             if (summary != null) {
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textSecondary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (value != null) {
+        if (!compact && value != null) {
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (enabled) palette.textSecondary else palette.disabledContent,
                 textAlign = TextAlign.End,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 108.dp),
             )
@@ -254,55 +268,87 @@ internal fun SettingsSwitchRow(
     enabled: Boolean = true,
 ) {
     val palette = LocalVelarisPalette.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            )
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .let { if (testTag.isNotEmpty()) it.testTag(testTag) else it },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            SettingsLeadingIcon(icon)
-            Spacer(modifier = Modifier.width(12.dp))
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (enabled) palette.textPrimary else palette.disabledContent,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
+    val compact = isCompactSettingsLayout()
+    val toggleModifier = modifier
+        .fillMaxWidth()
+        .heightIn(min = 56.dp)
+        .toggleable(
+            value = checked,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = onCheckedChange,
+        )
+        .padding(horizontal = 14.dp, vertical = 10.dp)
+        .let { if (testTag.isNotEmpty()) it.testTag(testTag) else it }
+    if (compact) {
+        Column(modifier = toggleModifier) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (enabled) palette.textPrimary else palette.disabledContent,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onPrimaryAccent,
+                        checkedTrackColor = palette.primaryAccent,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.surfaceVariant,
+                    ),
+                )
+            }
             if (summary != null) {
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textSecondary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.onPrimaryAccent,
-                checkedTrackColor = palette.primaryAccent,
-                uncheckedThumbColor = palette.textSecondary,
-                uncheckedTrackColor = palette.surfaceVariant,
-            ),
-        )
+    } else {
+        Row(
+            modifier = toggleModifier,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                SettingsLeadingIcon(icon)
+                Spacer(modifier = Modifier.width(12.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (enabled) palette.textPrimary else palette.disabledContent,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (summary != null) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = palette.onPrimaryAccent,
+                    checkedTrackColor = palette.primaryAccent,
+                    uncheckedThumbColor = palette.textSecondary,
+                    uncheckedTrackColor = palette.surfaceVariant,
+                ),
+            )
+        }
     }
 }
 

@@ -61,7 +61,8 @@ internal fun AppearanceSettingsScreen(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                VelarisThemeId.entries.chunked(2).forEach { rowThemes ->
+                val columns = if (isCompactSettingsLayout()) 1 else 2
+                VelarisThemeId.entries.chunked(columns).forEach { rowThemes ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -74,15 +75,17 @@ internal fun AppearanceSettingsScreen(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        if (rowThemes.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
+                        if (rowThemes.size < columns) {
+                            repeat(columns - rowThemes.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }
             }
         }
         SettingsNote(
-            text = "Тема применяется сразу и сохраняется на устройстве. Все шесть тем используют одну и ту же структуру экранов Velaris.",
+            text = "Тема применяется сразу и сохраняется на устройстве.",
         )
     }
 }

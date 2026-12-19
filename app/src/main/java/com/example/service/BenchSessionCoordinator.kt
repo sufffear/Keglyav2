@@ -1034,26 +1034,33 @@ object BenchSessionCoordinator {
     }
 
     fun playVibrationPreview(signal: SignalType = SignalType.CONTRACTION) {
-        if (_engineSnapshot.value.isRunningOrPreparing) return
+        if (_engineSnapshot.value.isActiveOrPaused) return
         audioVibrationEngine?.playVibrationPreview(signal, _settings.value)
     }
 
-    fun playSampleSignal(signal: SignalType) {
-        if (_engineSnapshot.value.isRunningOrPreparing) {
+    fun playSampleSignal(signal: SignalType, packOverride: SoundPack? = null) {
+        if (_engineSnapshot.value.isActiveOrPaused) {
             appendLog(
                 "SAMPLE_SKIP",
-                "Прослушивание образцов отключено во время активной фазы, чтобы не мешать командам подхода"
+                "Прослушивание образцов отключено на время активной тренировки, чтобы не мешать командам подхода"
             )
             return
         }
+        val currentSettings = _settings.value
+        if (!currentSettings.soundEnabled) {
+            appendLog("SAMPLE_SKIP", "Звук тренировок выключен — образец не воспроизводится")
+            return
+        }
+        val previewPack = packOverride ?: currentSettings.soundPack
         refreshHardwareStatus()
         appendLog(
             "SAMPLE",
-            "Образец «${signal.labelRu}» (набор «${_settings.value.soundPack.titleRu}»)"
+            "Образец «${signal.labelRu}» (набор «${previewPack.titleRu}»)"
         )
         audioVibrationEngine?.playSignal(
             signal = signal,
-            settings = _settings.value,
+            settings = currentSettings,
+            packOverride = previewPack,
             isSamplePreview = true
         )
     }
