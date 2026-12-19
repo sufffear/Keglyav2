@@ -1060,7 +1060,7 @@ fun VelarisPlanScreen(
                         if (pending.size > 1) {
                             val automatic = settings.autoAdvancePeriodWorkouts
                             val delay = settings.autoAdvanceDelaySeconds.coerceIn(5, 30)
-                            val seconds = seriesDurationSeconds(pending, if (automatic) delay else 0)
+                            val seconds = seriesDurationSeconds(pending, if (automatic) delay else 0, settings.preparationDurationSeconds)
                             Text(pending.joinToString(" → ") { it.slot.titleRu },
                                 style = MaterialTheme.typography.bodyMedium)
                             Text(if (automatic) "Переход через $delay с · можно отменить"
@@ -1641,10 +1641,14 @@ private fun CompactModeChip(
 }
 
 
-internal fun seriesDurationSeconds(slots: List<DailySlotWithCompletion>, delaySeconds: Int): Int {
+internal fun seriesDurationSeconds(
+    slots: List<DailySlotWithCompletion>,
+    delaySeconds: Int,
+    preparationSeconds: Int = 3,
+): Int {
     val activeMs = slots.sumOf { it.slot.totalActiveDurationMs }
-    val preparationSeconds = slots.size * 3
-    return ((activeMs + 999L) / 1000L).toInt() + preparationSeconds +
+    val preparationTotalSeconds = slots.size * preparationSeconds.coerceIn(3, 15)
+    return ((activeMs + 999L) / 1000L).toInt() + preparationTotalSeconds +
         (slots.size - 1).coerceAtLeast(0) * delaySeconds
 }
 

@@ -151,6 +151,13 @@ class BenchTimerService : Service() {
                 if (snap.status == RunStatus.STOPPED) stopLoopAndLeaveForeground()
             }
 
+            ACTION_EMERGENCY_STOP -> {
+                val snap = BenchSessionCoordinator.confirmStopWithoutCredit()
+                releaseWakeLockSafely()
+                if (snap.status == RunStatus.STOPPED) stopLoopAndLeaveForeground()
+                else updateForegroundNotification(snap, force = true)
+            }
+
             ACTION_COMPLETE_EARLY -> {
                 val snap = BenchSessionCoordinator.completeSessionEarly()
                 releaseWakeLockSafely()
@@ -330,6 +337,20 @@ class BenchTimerService : Service() {
                 getString(R.string.notification_action_pause),
                 pausePendingIntent
             )
+            val stopIntent = Intent(this, BenchTimerService::class.java).apply {
+                action = ACTION_EMERGENCY_STOP
+            }
+            val stopPendingIntent = PendingIntent.getService(
+                this,
+                102,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(R.string.notification_action_stop),
+                stopPendingIntent
+            )
         }
 
         return builder.build()
@@ -472,6 +493,7 @@ class BenchTimerService : Service() {
         const val ACTION_REQUEST_STOP = "com.velaris.app.action.REQUEST_STOP"
         const val ACTION_CONFIRM_STOP = "com.velaris.app.action.CONFIRM_STOP"
         const val ACTION_COMPLETE_EARLY = "com.velaris.app.action.COMPLETE_EARLY"
+        const val ACTION_EMERGENCY_STOP = "com.velaris.app.action.EMERGENCY_STOP"
 
         fun sendCommand(context: Context, action: String) {
             val intent = Intent(context, BenchTimerService::class.java).apply {

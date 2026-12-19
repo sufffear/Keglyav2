@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -32,8 +33,13 @@ import com.example.data.PreferencesRepository
 import com.example.domain.BenchEventLogEntry
 import com.example.domain.MetronomeTickStyle
 import com.example.domain.SignalType
+import com.example.domain.SoundCueEvent
 import com.example.domain.SoundPack
+import com.example.domain.VibrationEvent
+import com.example.domain.VibrationProfile
 import com.example.domain.PhaseEngineSnapshot
+import com.example.reminders.ReminderKind
+import com.example.reminders.ReminderStore
 import com.example.service.BenchSessionCoordinator
 import com.example.ui.OporaReminder
 import com.example.ui.theme.VelarisTheme
@@ -280,19 +286,29 @@ class SettingsScreenTest {
         compose.onNodeWithTag("metronome_style_dialog").assertDoesNotExist()
     }
 
-    @Test fun vibrationScreenTogglesSignalsAndTestsOnlyWhenEnabled() {
-        var phaseEnabled by mutableStateOf(true)
-        var transitionEnabled by mutableStateOf(true)
-        var tested = 0
+    @Test fun vibrationScreenTogglesMasterEventsAndTestsSelectedSignalOnly() {
+        var master by mutableStateOf(true)
+        var events by mutableStateOf(VibrationEvent.entries.associateWith { true })
+        var profile by mutableStateOf(VibrationProfile.STANDARD)
+        var sessionActive by mutableStateOf(false)
+        var testedSignal: SignalType? = null
+        var sequenceTests = 0
+        var customPulses = 2
         compose.setContent {
             VelarisTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     VibrationSettingsScreen(
-                        phaseVibrationEnabled = phaseEnabled,
-                        transitionVibrationEnabled = transitionEnabled,
-                        onPhaseVibrationChange = { phaseEnabled = it },
-                        onTransitionVibrationChange = { transitionEnabled = it },
-                        onTestVibration = { tested++ },
+                        masterEnabled = master,
+                        profile = profile,
+                        eventStates = events,
+                        customPulses = customPulses,
+                        isSessionActive = sessionActive,
+                        onMasterChange = { master = it },
+                        onProfileChange = { profile = it },
+                        onEventChange = { event, enabled -> events = events + (event to enabled) },
+                        onCustomChange = { pulses, _, _, _ -> customPulses = pulses },
+                        onTestVibration = { testedSignal = it },
+                        onTestSequence = { sequenceTests++ },
                         onBack = {},
                     )
                 }
@@ -300,18 +316,53 @@ class SettingsScreenTest {
         }
 
         compose.onNodeWithTag("btn_test_vibration").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(1, tested) }
+        compose.runOnIdle { assertEquals(SignalType.CONTRACTION, testedSignal) }
+        compose.onNodeWithTag("btn_test_vibration_sequence").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, sequenceTests) }
 
-        compose.onNodeWithTag("switch_vibration_enabled").performScrollTo().performClick()
-        compose.onNodeWithTag("switch_transition_vibration_enabled").performScrollTo().performClick()
+        // Общий переключатель блокирует проверку
+        compose.onNodeWithTag("switch_vibration_master_enabled").performScrollTo().performClick()
+        compose.runOnIdle { assertFalse(master) }
+        compose.onNodeWithTag("btn_test_vibration").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("switch_vibration_master_enabled").performScrollTo().performClick()
+
+        // Оставляем включённой только вибрацию переходов: проверка не должна подменять её сжатием
+        listOf(
+            VibrationEvent.PREPARATION,
+            VibrationEvent.CONTRACTION,
+            VibrationEvent.RELAXATION,
+            VibrationEvent.COMPLETION,
+        ).forEach { event ->
+            compose.onNodeWithTag("switch_vibration_event_${event.id}").performScrollTo().performClick()
+        }
         compose.runOnIdle {
-            assertFalse(phaseEnabled)
-            assertFalse(transitionEnabled)
+            assertEquals(true, events[VibrationEvent.TRANSITION])
+            assertEquals(false, events[VibrationEvent.CONTRACTION])
         }
         compose.onNodeWithTag("btn_test_vibration").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("settings_row_vibration_test_event").performScrollTo().performClick()
+        compose.onNodeWithTag("vibration_test_event_dialog").assertExists()
+        compose.onNodeWithTag("vibration_test_event_transition").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("btn_test_vibration").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(SignalType.SET_COMPLETED, testedSignal) }
 
-        compose.onNodeWithTag("switch_vibration_enabled").performScrollTo().performClick()
-        compose.onNodeWithTag("btn_test_vibration").performScrollTo().assertIsEnabled()
+        // Во время активной или приостановленной тренировки проверка недоступна
+        compose.runOnIdle { sessionActive = true }
+        compose.waitForIdle()
+        compose.onNodeWithTag("btn_test_vibration").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("btn_test_vibration_sequence").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { sessionActive = false }
+        compose.waitForIdle()
+
+        // Индивидуальный профиль открывает параметры рисунка
+        compose.onNodeWithTag("settings_row_vibration_profile").performScrollTo().performClick()
+        compose.onNodeWithTag("vibration_profile_dialog").assertExists()
+        compose.onNodeWithTag("vibration_profile_custom").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("settings_row_vibration_custom_pulses").performScrollTo().performClick()
+        compose.onNodeWithTag("vibration_custom_pulses_4").performClick()
+        compose.runOnIdle { assertEquals(4, customPulses) }
     }
 
     @Test fun largeFontSettingsNavigationKeepsAllScreensReachable() {
@@ -365,7 +416,7 @@ class SettingsScreenTest {
         // Новый подраздел открывается с начала
         compose.runOnIdle { page = SettingsPage.VIBRATION }
         compose.waitForIdle()
-        compose.onNodeWithTag("switch_vibration_enabled").assertIsDisplayed()
+        compose.onNodeWithTag("switch_vibration_master_enabled").assertIsDisplayed()
     }
 
     @Test fun reminderRowRefreshesWhenPreferenceChanges() {
@@ -388,6 +439,172 @@ class SettingsScreenTest {
             compose.onNodeWithText("Выкл").assertExists()
         } finally {
             OporaReminder.setEnabled(context, false)
+        }
+    }
+
+    @Test fun soundScreenSoundCuesToggleIndependently() {
+        var cues by mutableStateOf(SoundCueEvent.entries.associateWith { true })
+        compose.setContent {
+            VelarisTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SoundSettingsScreen(
+                        soundEnabled = true,
+                        soundPack = SoundPack.VELVET_BOWL,
+                        signalVolume = 0.8f,
+                        metronomeEnabled = true,
+                        metronomeTickStyle = MetronomeTickStyle.SOFT,
+                        metronomeVolume = 0.4f,
+                        duckOtherApps = false,
+                        isPreviewBlocked = false,
+                        soundCueStates = cues,
+                        onSoundEnabledChange = {},
+                        onSignalVolumeChange = {},
+                        onMetronomeEnabledChange = {},
+                        onMetronomeTickStyleChange = {},
+                        onMetronomeVolumeChange = {},
+                        onDuckOtherAppsChange = {},
+                        onSoundCueChange = { event, enabled -> cues = cues + (event to enabled) },
+                        onPlaySample = { _, _ -> },
+                        onStopSamplePreview = {},
+                        onOpenSoundProfile = {},
+                        onOpenSoundCheck = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("switch_sound_cue_midpoint").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(false, cues[SoundCueEvent.MIDPOINT])
+            assertEquals(true, cues[SoundCueEvent.CONTRACTION_START])
+            assertEquals(true, cues[SoundCueEvent.LAST_REPETITION])
+        }
+        compose.onNodeWithTag("switch_sound_cue_last_repetition").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(false, cues[SoundCueEvent.LAST_REPETITION]) }
+    }
+
+    @Test fun workoutSettingsChangePreparationAndDisplayFlags() {
+        var prep by mutableStateOf(3)
+        var countdown by mutableStateOf(true)
+        var keepScreen by mutableStateOf(false)
+        var breath by mutableStateOf(true)
+        var next by mutableStateOf(true)
+        compose.setContent {
+            VelarisTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    WorkoutSettingsScreen(
+                        autoAdvanceEnabled = true,
+                        delaySeconds = 12,
+                        preparationDurationSeconds = prep,
+                        showCountdown = countdown,
+                        keepScreenOn = keepScreen,
+                        showBreathHints = breath,
+                        showNextPhase = next,
+                        onAutoAdvanceChange = {},
+                        onDelaySecondsChange = {},
+                        onPreparationDurationChange = { prep = it },
+                        onShowCountdownChange = { countdown = it },
+                        onKeepScreenOnChange = { keepScreen = it },
+                        onShowBreathHintsChange = { breath = it },
+                        onShowNextPhaseChange = { next = it },
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("settings_row_preparation_duration").performScrollTo().performClick()
+        compose.onNodeWithTag("preparation_duration_dialog").assertExists()
+        compose.onNodeWithTag("btn_preparation_duration_10").performClick()
+        compose.runOnIdle { assertEquals(10, prep) }
+        compose.onNodeWithTag("switch_show_countdown").performScrollTo().performClick()
+        compose.onNodeWithTag("switch_keep_screen_on").performScrollTo().performClick()
+        compose.onNodeWithTag("switch_show_breath_hints").performScrollTo().performClick()
+        compose.onNodeWithTag("switch_show_next_phase").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(false, countdown)
+            assertEquals(true, keepScreen)
+            assertEquals(false, breath)
+            assertEquals(false, next)
+        }
+    }
+
+    @Test fun pocketScreenDescribesRealAutoAdvanceStateAndWarnsWithoutCues() {
+        var pocket by mutableStateOf(false)
+        var auto by mutableStateOf(true)
+        var soundActive by mutableStateOf(true)
+        var vibrationActive by mutableStateOf(true)
+        compose.setContent {
+            VelarisTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    PocketModeSettingsScreen(
+                        pocketModeEnabled = pocket,
+                        autoAdvanceEnabled = auto,
+                        delaySeconds = 12,
+                        soundActive = soundActive,
+                        vibrationActive = vibrationActive,
+                        keepScreenOn = false,
+                        isSessionActive = false,
+                        onPocketModeChange = { pocket = it },
+                        onAutoAdvanceChange = { auto = it },
+                        onOpenSound = {},
+                        onOpenVibration = {},
+                        onOpenWorkoutSettings = {},
+                        onOpenSoundCheck = {},
+                        onTestVibration = {},
+                        onTestSequence = {},
+                        onStopPreview = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("автоматически через 12 с", substring = true).assertExists()
+        compose.runOnIdle { auto = false }
+        compose.waitForIdle()
+        compose.onNodeWithTag("pocket_auto_advance_off_note").assertExists()
+        assertTrue(
+            compose.onAllNodesWithText("запустится автоматически", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+        compose.onNodeWithTag("switch_pocket_mode_enabled").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(pocket) }
+        compose.runOnIdle {
+            soundActive = false
+            vibrationActive = false
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("pocket_no_cues_warning").assertExists()
+    }
+
+    @Test fun reminderScreenPersistsDaysAndRepeatWithoutChangingOtherReminders() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("velaris_reminders", Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("opora_week", Context.MODE_PRIVATE).edit().clear().commit()
+        Shadows.shadowOf(ApplicationProvider.getApplicationContext<Application>())
+            .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        try {
+            compose.setContent {
+                VelarisTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        ReminderSettingsScreen(onBack = {})
+                    }
+                }
+            }
+            compose.onNodeWithTag("reminder_settings_screen").assertExists()
+            compose.onNodeWithTag("reminder_switch_morning").assertExists()
+            compose.onNodeWithTag("reminder_day_morning_0").performScrollTo().performClick()
+            compose.onNodeWithTag("reminder_repeat_morning_15").performScrollTo().performClick()
+            compose.waitForIdle()
+            val state = ReminderStore.load(context)
+            val morning = state.config(ReminderKind.TRAINING_MORNING)
+            assertFalse(morning.isDayEnabled(0))
+            assertTrue(morning.isDayEnabled(1))
+            assertEquals(15, morning.repeatMinutes)
+            assertFalse(state.config(ReminderKind.TRAINING_NOON).enabled)
+            assertFalse(state.config(ReminderKind.OPORA_READING).enabled)
+        } finally {
+            context.getSharedPreferences("velaris_reminders", Context.MODE_PRIVATE).edit().clear().commit()
+            context.getSharedPreferences("opora_week", Context.MODE_PRIVATE).edit().clear().commit()
         }
     }
 
@@ -427,6 +644,29 @@ class SettingsScreenTest {
                 autoAdvancePeriodWorkouts = false,
                 autoAdvanceDelaySeconds = 20,
                 transitionVibrationEnabled = false,
+                preparationDurationSeconds = 10,
+                showCountdown = false,
+                keepScreenOn = true,
+                showBreathHints = false,
+                showNextPhase = false,
+                pocketModeEnabled = true,
+                soundPreparationEnabled = false,
+                soundContractionEnabled = true,
+                soundRelaxationEnabled = false,
+                soundMidpointEnabled = true,
+                soundLastRepetitionEnabled = false,
+                soundCompletionEnabled = true,
+                vibrationMasterEnabled = true,
+                vibrationPreparationEnabled = false,
+                vibrationContractionEnabled = true,
+                vibrationRelaxationEnabled = false,
+                vibrationTransitionEnabled = true,
+                vibrationCompletionEnabled = false,
+                vibrationProfile = VibrationProfile.CUSTOM,
+                vibrationCustomPulses = 3,
+                vibrationCustomPulseMs = 140,
+                vibrationCustomGapMs = 80,
+                vibrationCustomAmplitudePercent = 90,
             )
             repository.updateSettings(expected)
             val reloaded = PreferencesRepository(store).signalSettingsFlow.first()

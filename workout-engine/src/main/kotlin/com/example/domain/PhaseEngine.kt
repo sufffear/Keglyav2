@@ -21,7 +21,7 @@ class PhaseEngine(
     private val onSignal: (SignalType, SoundPack, MetronomeTickStyle) -> Unit = { _, _, _ -> },
     private val onCheckpoint: (PhaseEngineSnapshot, CheckpointTrigger) -> Unit = { _, _ -> },
     private val onLog: (category: String, message: String) -> Unit = { _, _ -> },
-    val preparationDurationMs: Long = 3_000L,
+    var preparationDurationMs: Long = 3_000L,
     val expectedTickIntervalMs: Long = 50L,
     val schedulerDelayThresholdMs: Long = 2_500L,
     val periodicCheckpointIntervalMs: Long = 5_000L,
@@ -115,6 +115,7 @@ class PhaseEngine(
             phaseRemainingMs = protocol.contractionMs,
             phaseDurationMs = protocol.contractionMs,
             prepRemainingMs = preparationDurationMs,
+            preparationDurationMs = preparationDurationMs,
             confirmedActiveMs = 0L,
             confirmedHoldMs = 0L,
             totalHoldDurationMs = protocol.totalHoldDurationMs,
@@ -203,6 +204,7 @@ class PhaseEngine(
             phaseRemainingMs = firstStep.durationMs,
             phaseDurationMs = firstStep.durationMs,
             prepRemainingMs = preparationDurationMs,
+            preparationDurationMs = preparationDurationMs,
             confirmedActiveMs = 0L,
             confirmedHoldMs = 0L,
             totalHoldDurationMs = totalContractionStepsMs.coerceAtLeast(1_000L),
@@ -306,6 +308,7 @@ class PhaseEngine(
             currentPhase = currentPhase,
             phaseRemainingMs = clampedPhaseRem,
             phaseDurationMs = phaseDur,
+            preparationDurationMs = preparationDurationMs,
             prepRemainingMs = 0L,
             confirmedActiveMs = clampedConfirmed,
             confirmedHoldMs = restoredHoldMs,
@@ -755,9 +758,11 @@ class PhaseEngine(
             return true
         }
         lastPrepSecondEmitted = 3
+        val resumePreparationMs = preparationDurationMs.coerceAtLeast(1_000L)
         snapshot = snapshot.copy(
             status = RunStatus.PREPARING,
-            prepRemainingMs = preparationDurationMs,
+            prepRemainingMs = resumePreparationMs,
+            preparationDurationMs = resumePreparationMs,
             snapshotElapsedRealtimeMs = now,
             isStopDialogVisible = false,
             interruptionReason = null

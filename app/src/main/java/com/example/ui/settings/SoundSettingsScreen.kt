@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.MetronomeTickStyle
 import com.example.domain.SignalType
+import com.example.domain.SoundCueEvent
 import com.example.domain.SoundPack
 import com.example.ui.theme.LocalVelarisPalette
 import kotlin.math.roundToInt
@@ -43,12 +44,14 @@ internal fun SoundSettingsScreen(
     metronomeVolume: Float,
     duckOtherApps: Boolean,
     isPreviewBlocked: Boolean,
+    soundCueStates: Map<SoundCueEvent, Boolean> = SoundCueEvent.entries.associateWith { true },
     onSoundEnabledChange: (Boolean) -> Unit,
     onSignalVolumeChange: (Float) -> Unit,
     onMetronomeEnabledChange: (Boolean) -> Unit,
     onMetronomeTickStyleChange: (MetronomeTickStyle) -> Unit,
     onMetronomeVolumeChange: (Float) -> Unit,
     onDuckOtherAppsChange: (Boolean) -> Unit,
+    onSoundCueChange: (SoundCueEvent, Boolean) -> Unit = { _, _ -> },
     onPlaySample: (SignalType, SoundPack) -> Unit,
     onStopSamplePreview: () -> Unit,
     onOpenSoundProfile: () -> Unit,
@@ -129,6 +132,18 @@ internal fun SoundSettingsScreen(
             }
         }
 
+        SettingsGroup(title = "Сигналы тренировки") {
+            SoundCueEvent.entries.forEachIndexed { index, cue ->
+                SettingsSwitchRow(
+                    title = cue.titleRu,
+                    checked = soundCueStates[cue] ?: true,
+                    onCheckedChange = { enabled -> onSoundCueChange(cue, enabled) },
+                    testTag = "switch_sound_cue_${cue.id}",
+                )
+                if (index != SoundCueEvent.entries.lastIndex) SettingsDivider()
+            }
+        }
+
         SettingsGroup(title = "Метроном") {
             SettingsSwitchRow(
                 icon = Icons.Default.Timer,
@@ -179,6 +194,8 @@ internal fun SoundSettingsScreen(
             SettingsNote(text = "Звук тренировок выключен. Включите его, чтобы слушать профиль и сигналы.")
         } else if (isPreviewBlocked) {
             SettingsNote(text = "Во время тренировки прослушивание образцов недоступно.")
+        } else {
+            SettingsNote(text = "Звуковой профиль и стиль метронома применяются со следующего запуска тренировки.")
         }
     }
 

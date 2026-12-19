@@ -1,7 +1,9 @@
 package com.example.ui
 
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -9,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +64,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -80,8 +84,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -92,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.data.AudioHardwareStatus
 import com.example.domain.PhaseEngineSnapshot
 import com.example.domain.PhaseType
@@ -127,6 +135,8 @@ private fun resolveRingColor(status: RunStatus, currentPhase: PhaseType, palette
 fun ActiveWorkoutTimerRing(
     snapshot: PhaseEngineSnapshot,
     palette: com.example.ui.theme.VelarisPalette,
+    showCountdown: Boolean = true,
+    showBreathHints: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var frameTime by remember { mutableLongStateOf(0L) }
@@ -203,27 +213,29 @@ fun ActiveWorkoutTimerRing(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(
-                    text = String.format(Locale.US, "%d", displayWholeSeconds),
-                    style = MaterialTheme.typography.displayMedium.merge(
-                        TextStyle(
-                            fontFamily = FontFamily.SansSerif,
-                            fontFeatureSettings = "tnum"
-                        )
-                    ),
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.testTag("timer_whole_seconds")
-                )
-                Text(
-                    text = "сек.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.textSecondary,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                if (showCountdown) {
+                    Text(
+                        text = String.format(Locale.US, "%d", displayWholeSeconds),
+                        style = MaterialTheme.typography.displayMedium.merge(
+                            TextStyle(
+                                fontFamily = FontFamily.SansSerif,
+                                fontFeatureSettings = "tnum"
+                            )
+                        ),
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.testTag("timer_whole_seconds")
+                    )
+                    Text(
+                        text = "сек.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
 
                 val breathingCue = when (snapshot.status) {
                     RunStatus.PREPARING -> "Вдох перед стартом"
@@ -234,7 +246,7 @@ fun ActiveWorkoutTimerRing(
                     }
                     else -> null
                 }
-                if (breathingCue != null) {
+                if (breathingCue != null && showBreathHints) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -505,6 +517,21 @@ fun TechCheckScreen(
     val isReaderScreen = currentDestination == VelarisNavDestination.READER
     val showCompactWorkoutBar = snapshot.isActiveOrPaused && currentDestination != VelarisNavDestination.WORKOUT
 
+    // Удержание экрана включённым только на активной фазе/подготовке и только по настройке.
+    val keepScreenForWorkout = settings.keepScreenOn &&
+        currentDestination == VelarisNavDestination.WORKOUT &&
+        (snapshot.status == RunStatus.PREPARING || snapshot.status == RunStatus.RUNNING)
+    val rootView = LocalView.current
+    DisposableEffect(keepScreenForWorkout, rootView) {
+        val window = (rootView.context as? Activity)?.window
+        if (keepScreenForWorkout) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -710,6 +737,10 @@ fun TechCheckScreen(
                                     onSoundChange = viewModel::setSoundEnabled,
                                     autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
                                     autoAdvanceDelaySeconds = settings.autoAdvanceDelaySeconds,
+                                    showCountdown = settings.showCountdown,
+                                    showBreathHints = settings.showBreathHints,
+                                    showNextPhase = settings.showNextPhase,
+                                    pocketModeEnabled = settings.pocketModeEnabled,
                                     periodAutoAdvanceState = periodAutoAdvanceState,
                                     lastCompletedDifficulty = lastCompletedDifficulty,
                                     onStart = { viewModel.startDemo() },
@@ -746,11 +777,28 @@ fun TechCheckScreen(
                                     onDuckOtherAppsChange = { viewModel.setDuckOtherApps(it) },
                                     onPlaySample = { signal, pack -> viewModel.playSample(signal, pack) },
                                     onStopSamplePreview = { viewModel.stopSamplePreview() },
+                                    onSoundCueChange = { cue, enabled -> viewModel.setSoundCueEnabled(cue, enabled) },
                                     onVibrationEnabledChange = { viewModel.setVibrationEnabled(it) },
                                     onTransitionVibrationEnabledChange = { viewModel.setTransitionVibrationEnabled(it) },
-                                    onTestVibration = { viewModel.playVibrationPreview() },
+                                    onVibrationMasterChange = { viewModel.setVibrationMasterEnabled(it) },
+                                    onVibrationProfileChange = { viewModel.setVibrationProfile(it) },
+                                    onVibrationEventChange = { event, enabled ->
+                                        viewModel.setVibrationEventEnabled(event, enabled)
+                                    },
+                                    onVibrationCustomChange = { pulses, pulseMs, gapMs, amplitude ->
+                                        viewModel.setVibrationCustom(pulses, pulseMs, gapMs, amplitude)
+                                    },
+                                    onTestVibration = { signal -> viewModel.playVibrationPreview(signal) },
+                                    onTestVibrationSequence = { viewModel.playVibrationSequencePreview() },
+                                    onStopVibrationPreview = { viewModel.stopVibrationPreview() },
                                     onAutoAdvanceChange = { viewModel.setAutoAdvancePeriodWorkouts(it) },
                                     onAutoAdvanceDelayChange = { viewModel.setAutoAdvanceDelaySeconds(it) },
+                                    onPreparationDurationChange = { viewModel.setPreparationDurationSeconds(it) },
+                                    onShowCountdownChange = { viewModel.setShowCountdown(it) },
+                                    onKeepScreenOnChange = { viewModel.setKeepScreenOn(it) },
+                                    onShowBreathHintsChange = { viewModel.setShowBreathHints(it) },
+                                    onShowNextPhaseChange = { viewModel.setShowNextPhase(it) },
+                                    onPocketModeChange = { viewModel.setPocketModeEnabled(it) },
                                     onOpenDiagnostics = { viewModel.navigateTo(VelarisNavDestination.DIAGNOSTICS) },
                                     pendingRestorePreview = pendingRestorePreview,
                                     backupOperationBanner = backupOperationBanner,
@@ -1087,6 +1135,10 @@ fun VelarisActiveWorkoutScreen(
     onSoundChange: (Boolean) -> Unit,
     autoAdvanceEnabled: Boolean = true,
     autoAdvanceDelaySeconds: Int = 12,
+    showCountdown: Boolean = true,
+    showBreathHints: Boolean = true,
+    showNextPhase: Boolean = true,
+    pocketModeEnabled: Boolean = false,
     periodAutoAdvanceState: PeriodAutoAdvanceState = PeriodAutoAdvanceState(),
     lastCompletedDifficulty: WorkoutDifficulty?,
     onStart: () -> Unit,
@@ -1106,6 +1158,8 @@ fun VelarisActiveWorkoutScreen(
 ) {
     val palette = LocalVelarisPalette.current
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
+    var controlsUnlocked by rememberSaveable(snapshot.runId) { mutableStateOf(false) }
+    val controlsLocked = pocketModeEnabled && snapshot.isActiveOrPaused && !controlsUnlocked
 
     Column(
         modifier = modifier
@@ -1123,26 +1177,30 @@ fun VelarisActiveWorkoutScreen(
         ) {
             Column(Modifier.weight(1f)) {
                 CompactAudioStatusRow(hardwareStatus = hardwareStatus, soundEnabled = soundEnabled)
-                androidx.compose.material3.TextButton(onClick = { onSoundChange(!soundEnabled) }) {
-                    Text(if (soundEnabled) "Выключить звук" else "Включить звук")
+                if (!controlsLocked) {
+                    androidx.compose.material3.TextButton(onClick = { onSoundChange(!soundEnabled) }) {
+                        Text(if (soundEnabled) "Выключить звук" else "Включить звук")
+                    }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            if (com.example.service.BenchSessionCoordinator.isSeries(snapshot.runId)) {
-                PocketModeControlsCompact(
-                enabled = autoAdvanceEnabled,
-                delaySeconds = autoAdvanceDelaySeconds,
-                onToggle = { onToggleAutoAdvance(!autoAdvanceEnabled) },
-                onOpenSettings = onOpenWorkoutSettings,
-                toggleTestTag = "workout_pocket_auto_advance_toggle",
-                settingsTestTag = "btn_workout_pocket_settings"
-                )
-            } else {
-                androidx.compose.material3.TextButton(
-                    onClick = onOpenVibrationSettings,
-                    modifier = Modifier.testTag("btn_workout_vibration_settings"),
-                ) {
-                    Text("Вибрация")
+            if (!controlsLocked) {
+                Spacer(modifier = Modifier.width(8.dp))
+                if (com.example.service.BenchSessionCoordinator.isSeries(snapshot.runId)) {
+                    PocketModeControlsCompact(
+                        enabled = autoAdvanceEnabled,
+                        delaySeconds = autoAdvanceDelaySeconds,
+                        onToggle = { onToggleAutoAdvance(!autoAdvanceEnabled) },
+                        onOpenSettings = onOpenWorkoutSettings,
+                        toggleTestTag = "workout_pocket_auto_advance_toggle",
+                        settingsTestTag = "btn_workout_pocket_settings"
+                    )
+                } else {
+                    androidx.compose.material3.TextButton(
+                        onClick = onOpenVibrationSettings,
+                        modifier = Modifier.testTag("btn_workout_vibration_settings"),
+                    ) {
+                        Text("Вибрация")
+                    }
                 }
             }
         }
@@ -1242,10 +1300,12 @@ fun VelarisActiveWorkoutScreen(
                     // Изолированное кольцо таймера со свечением
                     ActiveWorkoutTimerRing(
                         snapshot = snapshot,
-                        palette = palette
+                        palette = palette,
+                        showCountdown = showCountdown,
+                        showBreathHints = showBreathHints
                     )
 
-                    if (snapshot.isRunningOrPreparing && !snapshot.isCustomProgram) {
+                    if (showNextPhase && snapshot.isRunningOrPreparing && !snapshot.isCustomProgram) {
                         val next = when {
                             snapshot.status == RunStatus.PREPARING || snapshot.isInterSetRest -> "Удержание"
                             snapshot.currentPhase == PhaseType.CONTRACTION -> "Отдых"
@@ -1273,13 +1333,91 @@ fun VelarisActiveWorkoutScreen(
                         }
                     }
 
-                    WorkoutControlButtons(
-                        status = snapshot.status,
-                        onStart = onStart,
-                        onPause = onPause,
-                        onResume = onResume,
-                        onRequestStop = onRequestStop,
-                        onReset = onReset
+                    if (controlsLocked) {
+                        PocketLockPanel(onUnlock = { controlsUnlocked = true })
+                    } else {
+                        WorkoutControlButtons(
+                            status = snapshot.status,
+                            onStart = onStart,
+                            onPause = onPause,
+                            onResume = onResume,
+                            onRequestStop = onRequestStop,
+                            onReset = onReset
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Защита от случайных нажатий в карманном режиме: разблокировка удержанием (или действием TalkBack). */
+@Composable
+private fun PocketLockPanel(onUnlock: () -> Unit) {
+    val palette = LocalVelarisPalette.current
+    var holding by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.primaryAccent.copy(alpha = 0.12f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .testTag("pocket_lock_panel"),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Управление защищено",
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Пауза и экстренная остановка доступны в уведомлении.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = palette.primaryAccent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onPress = {
+                                holding = true
+                                val released = withTimeoutOrNull(1_500L) { tryAwaitRelease() }
+                                holding = false
+                                if (released == null) onUnlock()
+                            }
+                        )
+                    }
+                    .semantics {
+                        contentDescription = "Удерживайте 1,5 секунды для разблокировки управления"
+                        onClick(label = "Разблокировать управление") {
+                            onUnlock()
+                            true
+                        }
+                    }
+                    .testTag("pocket_unlock_button"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (holding) "Не отпускайте…" else "Удерживайте для разблокировки",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.onPrimaryAccent,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }

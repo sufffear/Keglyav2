@@ -14,6 +14,7 @@ import com.example.domain.ReaderFontSize
 import com.example.domain.ReaderLineSpacing
 import com.example.domain.ReaderMode
 import com.example.domain.SoundPack
+import com.example.domain.VibrationProfile
 import com.example.ui.theme.VelarisThemeId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -48,7 +49,30 @@ data class BenchSignalSettings(
     val customExtraPresetConfigs: Map<Int, ExtraPresetConfig> = emptyMap(),
     val autoAdvancePeriodWorkouts: Boolean = true,
     val autoAdvanceDelaySeconds: Int = 12,
-    val transitionVibrationEnabled: Boolean = true
+    val transitionVibrationEnabled: Boolean = true,
+    val preparationDurationSeconds: Int = 3,
+    val showCountdown: Boolean = true,
+    val keepScreenOn: Boolean = false,
+    val showBreathHints: Boolean = true,
+    val showNextPhase: Boolean = true,
+    val pocketModeEnabled: Boolean = false,
+    val soundPreparationEnabled: Boolean = true,
+    val soundContractionEnabled: Boolean = true,
+    val soundRelaxationEnabled: Boolean = true,
+    val soundMidpointEnabled: Boolean = true,
+    val soundLastRepetitionEnabled: Boolean = true,
+    val soundCompletionEnabled: Boolean = true,
+    val vibrationMasterEnabled: Boolean = true,
+    val vibrationPreparationEnabled: Boolean = true,
+    val vibrationContractionEnabled: Boolean = true,
+    val vibrationRelaxationEnabled: Boolean = true,
+    val vibrationTransitionEnabled: Boolean = true,
+    val vibrationCompletionEnabled: Boolean = true,
+    val vibrationProfile: VibrationProfile = VibrationProfile.STANDARD,
+    val vibrationCustomPulses: Int = 2,
+    val vibrationCustomPulseMs: Int = 100,
+    val vibrationCustomGapMs: Int = 60,
+    val vibrationCustomAmplitudePercent: Int = 65,
 ) {
     companion object {
         const val DEFAULT_REAL_PROGRAM_SOURCE = "Личный базовый протокол (Утро / Обед / Вечер)"
@@ -128,6 +152,9 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             }
             .toMap()
 
+        val legacyVibration = prefs[KEY_VIBRATION_ENABLED] ?: true
+        val legacyTransition = prefs[KEY_TRANSITION_VIBRATION_ENABLED] ?: true
+
         BenchSignalSettings(
             soundEnabled = prefs[KEY_SOUND_ENABLED] ?: true,
             vibrationEnabled = prefs[KEY_VIBRATION_ENABLED] ?: true,
@@ -155,7 +182,34 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             customExtraPresetConfigs = parsedCustomExtraConfigs,
             autoAdvancePeriodWorkouts = prefs[KEY_AUTO_ADVANCE_PERIOD_WORKOUTS] ?: true,
             autoAdvanceDelaySeconds = (prefs[KEY_AUTO_ADVANCE_DELAY_SECONDS] ?: 12).coerceIn(5, 30),
-            transitionVibrationEnabled = prefs[KEY_TRANSITION_VIBRATION_ENABLED] ?: true
+            transitionVibrationEnabled = legacyTransition,
+            preparationDurationSeconds = listOf(3, 5, 10, 15).let { allowed ->
+                (prefs[KEY_PREPARATION_DURATION_SECONDS] ?: 3).let { v ->
+                    allowed.minByOrNull { kotlin.math.abs(it - v) } ?: 3
+                }
+            },
+            showCountdown = prefs[KEY_SHOW_COUNTDOWN] ?: true,
+            keepScreenOn = prefs[KEY_KEEP_SCREEN_ON] ?: false,
+            showBreathHints = prefs[KEY_SHOW_BREATH_HINTS] ?: true,
+            showNextPhase = prefs[KEY_SHOW_NEXT_PHASE] ?: true,
+            pocketModeEnabled = prefs[KEY_POCKET_MODE_ENABLED] ?: false,
+            soundPreparationEnabled = prefs[KEY_SOUND_PREPARATION] ?: true,
+            soundContractionEnabled = prefs[KEY_SOUND_CONTRACTION] ?: true,
+            soundRelaxationEnabled = prefs[KEY_SOUND_RELAXATION] ?: true,
+            soundMidpointEnabled = prefs[KEY_SOUND_MIDPOINT] ?: true,
+            soundLastRepetitionEnabled = prefs[KEY_SOUND_LAST_REP] ?: true,
+            soundCompletionEnabled = prefs[KEY_SOUND_COMPLETION] ?: true,
+            vibrationMasterEnabled = prefs[KEY_VIBRATION_MASTER] ?: true,
+            vibrationPreparationEnabled = prefs[KEY_VIBRATION_PREPARATION] ?: legacyTransition,
+            vibrationContractionEnabled = prefs[KEY_VIBRATION_CONTRACTION] ?: legacyVibration,
+            vibrationRelaxationEnabled = prefs[KEY_VIBRATION_RELAXATION] ?: legacyVibration,
+            vibrationTransitionEnabled = prefs[KEY_VIBRATION_TRANSITION] ?: legacyTransition,
+            vibrationCompletionEnabled = prefs[KEY_VIBRATION_COMPLETION] ?: legacyTransition,
+            vibrationProfile = VibrationProfile.fromId(prefs[KEY_VIBRATION_PROFILE]),
+            vibrationCustomPulses = (prefs[KEY_VIBRATION_CUSTOM_PULSES] ?: 2).coerceIn(1, 4),
+            vibrationCustomPulseMs = (prefs[KEY_VIBRATION_CUSTOM_PULSE_MS] ?: 100).coerceIn(40, 200),
+            vibrationCustomGapMs = (prefs[KEY_VIBRATION_CUSTOM_GAP_MS] ?: 60).coerceIn(40, 100),
+            vibrationCustomAmplitudePercent = (prefs[KEY_VIBRATION_CUSTOM_AMPLITUDE] ?: 65).coerceIn(1, 100)
         )
     }
 
@@ -245,6 +299,29 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
             prefs[KEY_AUTO_ADVANCE_PERIOD_WORKOUTS] = settings.autoAdvancePeriodWorkouts
             prefs[KEY_AUTO_ADVANCE_DELAY_SECONDS] = settings.autoAdvanceDelaySeconds.coerceIn(5, 30)
             prefs[KEY_TRANSITION_VIBRATION_ENABLED] = settings.transitionVibrationEnabled
+            prefs[KEY_PREPARATION_DURATION_SECONDS] = settings.preparationDurationSeconds
+            prefs[KEY_SHOW_COUNTDOWN] = settings.showCountdown
+            prefs[KEY_KEEP_SCREEN_ON] = settings.keepScreenOn
+            prefs[KEY_SHOW_BREATH_HINTS] = settings.showBreathHints
+            prefs[KEY_SHOW_NEXT_PHASE] = settings.showNextPhase
+            prefs[KEY_POCKET_MODE_ENABLED] = settings.pocketModeEnabled
+            prefs[KEY_SOUND_PREPARATION] = settings.soundPreparationEnabled
+            prefs[KEY_SOUND_CONTRACTION] = settings.soundContractionEnabled
+            prefs[KEY_SOUND_RELAXATION] = settings.soundRelaxationEnabled
+            prefs[KEY_SOUND_MIDPOINT] = settings.soundMidpointEnabled
+            prefs[KEY_SOUND_LAST_REP] = settings.soundLastRepetitionEnabled
+            prefs[KEY_SOUND_COMPLETION] = settings.soundCompletionEnabled
+            prefs[KEY_VIBRATION_MASTER] = settings.vibrationMasterEnabled
+            prefs[KEY_VIBRATION_PREPARATION] = settings.vibrationPreparationEnabled
+            prefs[KEY_VIBRATION_CONTRACTION] = settings.vibrationContractionEnabled
+            prefs[KEY_VIBRATION_RELAXATION] = settings.vibrationRelaxationEnabled
+            prefs[KEY_VIBRATION_TRANSITION] = settings.vibrationTransitionEnabled
+            prefs[KEY_VIBRATION_COMPLETION] = settings.vibrationCompletionEnabled
+            prefs[KEY_VIBRATION_PROFILE] = settings.vibrationProfile.id
+            prefs[KEY_VIBRATION_CUSTOM_PULSES] = settings.vibrationCustomPulses.coerceIn(1, 4)
+            prefs[KEY_VIBRATION_CUSTOM_PULSE_MS] = settings.vibrationCustomPulseMs.coerceIn(40, 200)
+            prefs[KEY_VIBRATION_CUSTOM_GAP_MS] = settings.vibrationCustomGapMs.coerceIn(40, 100)
+            prefs[KEY_VIBRATION_CUSTOM_AMPLITUDE] = settings.vibrationCustomAmplitudePercent.coerceIn(1, 100)
         }
     }
 
@@ -275,5 +352,28 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
         private val KEY_AUTO_ADVANCE_PERIOD_WORKOUTS = booleanPreferencesKey("auto_advance_period_workouts")
         private val KEY_AUTO_ADVANCE_DELAY_SECONDS = intPreferencesKey("auto_advance_delay_seconds")
         private val KEY_TRANSITION_VIBRATION_ENABLED = booleanPreferencesKey("transition_vibration_enabled")
+        private val KEY_PREPARATION_DURATION_SECONDS = intPreferencesKey("preparation_duration_seconds")
+        private val KEY_SHOW_COUNTDOWN = booleanPreferencesKey("show_countdown")
+        private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        private val KEY_SHOW_BREATH_HINTS = booleanPreferencesKey("show_breath_hints")
+        private val KEY_SHOW_NEXT_PHASE = booleanPreferencesKey("show_next_phase")
+        private val KEY_POCKET_MODE_ENABLED = booleanPreferencesKey("pocket_mode_enabled")
+        private val KEY_SOUND_PREPARATION = booleanPreferencesKey("sound_preparation_enabled")
+        private val KEY_SOUND_CONTRACTION = booleanPreferencesKey("sound_contraction_enabled")
+        private val KEY_SOUND_RELAXATION = booleanPreferencesKey("sound_relaxation_enabled")
+        private val KEY_SOUND_MIDPOINT = booleanPreferencesKey("sound_midpoint_enabled")
+        private val KEY_SOUND_LAST_REP = booleanPreferencesKey("sound_last_rep_enabled")
+        private val KEY_SOUND_COMPLETION = booleanPreferencesKey("sound_completion_enabled")
+        private val KEY_VIBRATION_MASTER = booleanPreferencesKey("vibration_master_enabled")
+        private val KEY_VIBRATION_PREPARATION = booleanPreferencesKey("vibration_preparation_enabled")
+        private val KEY_VIBRATION_CONTRACTION = booleanPreferencesKey("vibration_contraction_enabled")
+        private val KEY_VIBRATION_RELAXATION = booleanPreferencesKey("vibration_relaxation_enabled")
+        private val KEY_VIBRATION_TRANSITION = booleanPreferencesKey("vibration_transition_enabled")
+        private val KEY_VIBRATION_COMPLETION = booleanPreferencesKey("vibration_completion_enabled")
+        private val KEY_VIBRATION_PROFILE = stringPreferencesKey("vibration_profile")
+        private val KEY_VIBRATION_CUSTOM_PULSES = intPreferencesKey("vibration_custom_pulses")
+        private val KEY_VIBRATION_CUSTOM_PULSE_MS = intPreferencesKey("vibration_custom_pulse_ms")
+        private val KEY_VIBRATION_CUSTOM_GAP_MS = intPreferencesKey("vibration_custom_gap_ms")
+        private val KEY_VIBRATION_CUSTOM_AMPLITUDE = intPreferencesKey("vibration_custom_amplitude_percent")
     }
 }

@@ -124,6 +124,7 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("settings_row_workout").assertExists()
         composeTestRule.onNodeWithTag("settings_row_sound").assertExists()
         composeTestRule.onNodeWithTag("settings_row_vibration").assertExists()
+        composeTestRule.onNodeWithTag("settings_row_pocket").assertExists()
         composeTestRule.onNodeWithTag("settings_row_reminders").assertExists()
         composeTestRule.onNodeWithTag("settings_row_backup").assertExists()
         composeTestRule.onNodeWithTag("settings_row_privacy").assertExists()
@@ -179,8 +180,8 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("settings_row_vibration").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("vibration_settings_screen").assertExists()
-        composeTestRule.onNodeWithTag("switch_vibration_enabled").assertExists()
-        composeTestRule.onNodeWithTag("switch_transition_vibration_enabled").assertExists()
+        composeTestRule.onNodeWithTag("switch_vibration_master_enabled").assertExists()
+        composeTestRule.onNodeWithTag("switch_vibration_event_contraction").assertExists()
         composeTestRule.onNodeWithTag("btn_test_vibration").assertExists()
         composeTestRule.onNodeWithTag("settings_back").performClick()
         composeTestRule.waitForIdle()
@@ -1505,6 +1506,42 @@ class ExampleRobolectricTest {
             assertEquals(runId, snapshot.runId)
             assertTrue(snapshot.status != RunStatus.IDLE)
         } finally {
+            com.example.service.BenchSessionCoordinator.resetToIdle()
+            composeTestRule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun `pocket mode locks controls and accessibility action unlocks without stopping workout`() {
+        try {
+            composeTestRule.waitForIdle()
+            com.example.service.BenchSessionCoordinator.updateSettings {
+                it.copy(pocketModeEnabled = true)
+            }
+            composeTestRule.onNodeWithTag("nav_plan").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("plan_tab_free").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("btn_start_free_0").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("active_workout_screen").assertExists()
+            val runId = com.example.service.BenchSessionCoordinator.engineSnapshot.value.runId
+            assertNotNull(runId)
+
+            composeTestRule.onNodeWithTag("pocket_lock_panel").performScrollTo().assertExists()
+            composeTestRule.onNodeWithTag("pocket_unlock_button").performScrollTo().assertExists()
+            composeTestRule.onNodeWithTag("pocket_unlock_button")
+                .performSemanticsAction(SemanticsActions.OnClick) { it() }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("pocket_lock_panel").assertDoesNotExist()
+
+            val snapshot = com.example.service.BenchSessionCoordinator.engineSnapshot.value
+            assertEquals(runId, snapshot.runId)
+            assertTrue(snapshot.status != RunStatus.IDLE)
+        } finally {
+            com.example.service.BenchSessionCoordinator.updateSettings {
+                it.copy(pocketModeEnabled = false)
+            }
             com.example.service.BenchSessionCoordinator.resetToIdle()
             composeTestRule.waitForIdle()
         }

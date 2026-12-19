@@ -18,6 +18,8 @@ import com.example.domain.SignalPatternSpec
 import com.example.domain.SignalType
 import com.example.domain.SoundPack
 import com.example.domain.SoundSynthesisSpec
+import com.example.domain.VibrationEvent
+import com.example.domain.VibrationProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -413,10 +415,13 @@ class AudioVibrationEngine(
         packOverride: SoundPack = settings.soundPack,
         metronomeStyleOverride: MetronomeTickStyle = settings.metronomeTickStyle,
         isSamplePreview: Boolean = false,
-        pocketBeaconCue: String? = null
+        pocketBeaconCue: String? = null,
+        vibrationBeaconCue: String? = pocketBeaconCue,
+        soundAllowed: Boolean = true,
+        vibrationAllowed: Boolean = true
     ) {
         val hw = inspectHardwareStatus(settings)
-        val allowSound = settings.soundEnabled &&
+        val allowSound = soundAllowed && settings.soundEnabled &&
             (isSamplePreview || hw.isHeadphonesConnected || !hw.isSilentOrVibrateRinger)
 
         if (allowSound) {
@@ -489,18 +494,15 @@ class AudioVibrationEngine(
             }
         }
 
-        // Вибрация: раздельное управление вибрацией при сжатии/разжатии (фазах) и вибрацией перед следующим упражнением / завершением
-        val shouldVibrateForSignal = when (signal) {
-            SignalType.CONTRACTION,
-            SignalType.RELAXATION,
-            SignalType.PAUSED -> settings.vibrationEnabled
-            SignalType.PREP_TICK,
-            SignalType.SET_COMPLETED,
-            SignalType.GROUP_COMPLETED -> settings.transitionVibrationEnabled
-            SignalType.METRONOME_TICK -> false
-        }
-        if (shouldVibrateForSignal && hw.hasHardwareVibrator && !hw.isDndActive) {
-            triggerVibration(signal, pocketBeaconCue)
+        // Вибрация: событие выбирается по SignalType, профиль и индивидуальный рисунок — из настроек.
+        val event = VibrationEvent.forSignal(signal)
+        val shouldVibrate = vibrationAllowed &&
+            event != null &&
+            settings.isVibrationEventEnabled(event) &&
+            hw.hasHardwareVibrator &&
+            !hw.isDndActive
+        if (shouldVibrate) {
+            triggerVibration(signal, settings, vibrationBeaconCue)
         }
     }
 
@@ -519,75 +521,118 @@ class AudioVibrationEngine(
     fun playVibrationPreview(signal: SignalType, settings: BenchSignalSettings) {
         val hw = inspectHardwareStatus(settings)
         if (hw.hasHardwareVibrator && !hw.isDndActive) {
-            triggerVibration(signal)
+            triggerVibration(signal, settings, null)
             onLog("VIBRATION", "Проверка вибрации: ${signal.labelRu}")
         } else {
             onLog("VIBRATION", "Проверка вибрации недоступна: вибратор выключен или активен режим «Не беспокоить»")
         }
     }
 
-    private fun triggerVibration(signal: SignalType, pocketBeaconCue: String? = null) {
+    fun stopVibrationPreview() {
+        try {
+            vibrator?.cancel()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun triggerVibration(signal: SignalType, settings: BenchSignalSettings, pocketBeaconCue: String? = null) {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
         if (signal == SignalType.METRONOME_TICK) return
-
-        val timingsAndAmplitudes: Pair<LongArray, IntArray> = when (signal) {
-            SignalType.PREP_TICK -> Pair(
-                longArrayOf(0L, 48L),
-                intArrayOf(0, 175)
-            )
-            // Сжатие (Карманный режим): чёткий двойной короткий импульс («Та-ТАМ ▲▲»),
-            // с тактильным акцентом на середине сета (HALFWAY) и финальном повторе (FINAL_REP)
-            SignalType.CONTRACTION -> when (pocketBeaconCue) {
-                "FINAL_REP" -> Pair(
-                    longArrayOf(0L, 70L, 45L, 130L, 45L, 55L),
-                    intArrayOf(0, 235, 0, 255, 0, 210)
-                )
-                "HALFWAY" -> Pair(
-                    longArrayOf(0L, 65L, 50L, 110L, 40L, 38L),
-                    intArrayOf(0, 220, 0, 255, 0, 170)
-                )
-                else -> Pair(
-                    longArrayOf(0L, 65L, 55L, 110L),
-                    intArrayOf(0, 220, 0, 255)
-                )
-            }
-            // Отдых (Карманный режим): плавный одиночный мягкий импульс («Тууух ▼»)
-            SignalType.RELAXATION -> Pair(
-                longArrayOf(0L, 215L),
-                intArrayOf(0, 145)
-            )
-            SignalType.PAUSED -> Pair(
-                longArrayOf(0L, 95L, 75L, 95L),
-                intArrayOf(0, 200, 0, 175)
-            )
-            // Завершение сета (Карманный режим): длинный тройной импульс («Та-Та-ТААМ ▲▲▲»)
-            SignalType.SET_COMPLETED -> Pair(
-                longArrayOf(0L, 115L, 65L, 115L, 65L, 260L),
-                intArrayOf(0, 210, 0, 235, 0, 255)
-            )
-            // Завершение всего периода (Утро / Обед / Вечер): торжественный тройной импульс с финальным аккордом
-            SignalType.GROUP_COMPLETED -> Pair(
-                longArrayOf(0L, 120L, 55L, 120L, 55L, 120L, 70L, 320L),
-                intArrayOf(0, 210, 0, 230, 0, 245, 0, 255)
-            )
-            SignalType.METRONOME_TICK -> return
-        }
+        val wave = buildVibrationWaveform(signal, settings, pocketBeaconCue) ?: return
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val effect = VibrationEffect.createWaveform(
-                    timingsAndAmplitudes.first,
-                    timingsAndAmplitudes.second,
-                    -1
-                )
+                val effect = if (vib.hasAmplitudeControl()) {
+                    VibrationEffect.createWaveform(wave.first, wave.second, -1)
+                } else {
+                    // Устройство без аппаратного управления амплитудой: только длительности.
+                    VibrationEffect.createWaveform(wave.first, -1)
+                }
                 vib.vibrate(effect)
             } else {
                 @Suppress("DEPRECATION")
-                vib.vibrate(timingsAndAmplitudes.first, -1)
+                vib.vibrate(wave.first, -1)
             }
         } catch (e: Exception) {
             onLog("VIBRATOR", "Ошибка вызова вибрации: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** Собирает различимый рисунок вибрации для события с учётом профиля. */
+    private fun buildVibrationWaveform(
+        signal: SignalType,
+        settings: BenchSignalSettings,
+        pocketBeaconCue: String?
+    ): Pair<LongArray, IntArray>? {
+        val event = VibrationEvent.forSignal(signal) ?: return null
+        if (settings.vibrationProfile == VibrationProfile.CUSTOM) {
+            val count = settings.vibrationCustomPulses.coerceIn(1, 4)
+            val duration = settings.vibrationCustomPulseMs.coerceIn(40, 200)
+            val gap = settings.vibrationCustomGapMs.coerceIn(40, 100)
+            val amplitude = (settings.vibrationCustomAmplitudePercent.coerceIn(1, 100) * 255 / 100)
+                .coerceIn(1, 255)
+            var total = count.toLong() * duration + (count - 1).coerceAtLeast(0) * gap
+            // Сигнал не должен перекрывать следующую команду даже при минимальной фазе 1 с.
+            val scale = if (total > 700L) 700f / total else 1f
+            val d = (duration * scale).toInt().coerceAtLeast(30)
+            val g = (gap * scale).toInt().coerceAtLeast(30)
+            val timings = LongArray(count * 2)
+            val amps = IntArray(count * 2)
+            for (i in 0 until count) {
+                timings[i * 2] = if (i == 0) 0L else g.toLong()
+                timings[i * 2 + 1] = d.toLong()
+                amps[i * 2] = 0
+                amps[i * 2 + 1] = amplitude
+            }
+            return timings to amps
+        }
+
+        data class Base(val timings: LongArray, val amps: IntArray)
+        val base = when (event) {
+            // Подготовка — три коротких импульса.
+            VibrationEvent.PREPARATION -> Base(
+                longArrayOf(0L, 48L, 40L, 48L, 40L, 48L),
+                intArrayOf(0, 170, 0, 170, 0, 170)
+            )
+            // Сжатие — один выраженный.
+            VibrationEvent.CONTRACTION -> {
+                if (pocketBeaconCue == "FINAL_REP") {
+                    Base(longArrayOf(0L, 220L, 60L, 150L), intArrayOf(0, 255, 0, 220))
+                } else {
+                    Base(longArrayOf(0L, 210L), intArrayOf(0, 235))
+                }
+            }
+            // Расслабление — два коротких.
+            VibrationEvent.RELAXATION -> Base(
+                longArrayOf(0L, 70L, 55L, 70L),
+                intArrayOf(0, 150, 0, 150)
+            )
+            // Переход между упражнениями — два длинных.
+            VibrationEvent.TRANSITION -> Base(
+                longArrayOf(0L, 150L, 75L, 150L),
+                intArrayOf(0, 200, 0, 200)
+            )
+            // Завершение тренировки — три последовательных.
+            VibrationEvent.COMPLETION -> Base(
+                longArrayOf(0L, 90L, 55L, 90L, 55L, 220L),
+                intArrayOf(0, 210, 0, 225, 0, 255)
+            )
+        }
+
+        return when (settings.vibrationProfile) {
+            VibrationProfile.STANDARD -> base.timings to base.amps
+            VibrationProfile.SOFT -> {
+                val timings = base.timings.map { if (it == 0L) 0L else (it * 0.65f).toLong().coerceAtLeast(20L) }.toLongArray()
+                val amps = base.amps.map { if (it == 0) 0 else (it * 0.45f).toInt().coerceAtLeast(20) }.toIntArray()
+                timings to amps
+            }
+            VibrationProfile.STRONG -> {
+                val timings = base.timings.map { if (it == 0L) 0L else (it * 1.1f).toLong() }.toLongArray()
+                val amps = base.amps.map { if (it == 0) 0 else 255 }.toIntArray()
+                timings to amps
+            }
+            VibrationProfile.CUSTOM -> base.timings to base.amps
         }
     }
 

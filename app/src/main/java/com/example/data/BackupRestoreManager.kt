@@ -488,7 +488,34 @@ class BackupRestoreManager(
                                             )
                                         } else null
                                     } else null
-                                }.toMap()
+                                }.toMap(),
+                            autoAdvancePeriodWorkouts = initialSettings?.autoAdvancePeriodWorkouts ?: true,
+                            autoAdvanceDelaySeconds = initialSettings?.autoAdvanceDelaySeconds ?: 12,
+                            transitionVibrationEnabled = initialSettings?.transitionVibrationEnabled ?: true,
+                            preparationDurationSeconds = initialSettings?.preparationDurationSeconds ?: 3,
+                            showCountdown = initialSettings?.showCountdown ?: true,
+                            keepScreenOn = initialSettings?.keepScreenOn ?: false,
+                            showBreathHints = initialSettings?.showBreathHints ?: true,
+                            showNextPhase = initialSettings?.showNextPhase ?: true,
+                            pocketModeEnabled = initialSettings?.pocketModeEnabled ?: false,
+                            soundPreparationEnabled = initialSettings?.soundPreparationEnabled ?: true,
+                            soundContractionEnabled = initialSettings?.soundContractionEnabled ?: true,
+                            soundRelaxationEnabled = initialSettings?.soundRelaxationEnabled ?: true,
+                            soundMidpointEnabled = initialSettings?.soundMidpointEnabled ?: true,
+                            soundLastRepetitionEnabled = initialSettings?.soundLastRepetitionEnabled ?: true,
+                            soundCompletionEnabled = initialSettings?.soundCompletionEnabled ?: true,
+                            vibrationMasterEnabled = initialSettings?.vibrationMasterEnabled ?: true,
+                            vibrationPreparationEnabled = initialSettings?.vibrationPreparationEnabled ?: true,
+                            vibrationContractionEnabled = initialSettings?.vibrationContractionEnabled ?: true,
+                            vibrationRelaxationEnabled = initialSettings?.vibrationRelaxationEnabled ?: true,
+                            vibrationTransitionEnabled = initialSettings?.vibrationTransitionEnabled ?: true,
+                            vibrationCompletionEnabled = initialSettings?.vibrationCompletionEnabled ?: true,
+                            vibrationProfile = initialSettings?.vibrationProfile
+                                ?: com.example.domain.VibrationProfile.STANDARD,
+                            vibrationCustomPulses = initialSettings?.vibrationCustomPulses ?: 2,
+                            vibrationCustomPulseMs = initialSettings?.vibrationCustomPulseMs ?: 100,
+                            vibrationCustomGapMs = initialSettings?.vibrationCustomGapMs ?: 60,
+                            vibrationCustomAmplitudePercent = initialSettings?.vibrationCustomAmplitudePercent ?: 65
                         )
                     )
 

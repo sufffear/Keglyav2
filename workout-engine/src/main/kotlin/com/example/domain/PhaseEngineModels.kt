@@ -452,6 +452,7 @@ data class PhaseEngineSnapshot(
     val currentPhase: PhaseType = PhaseType.CONTRACTION,
     val phaseRemainingMs: Long = protocol.contractionMs,
     val phaseDurationMs: Long = protocol.contractionMs,
+    val preparationDurationMs: Long = 3_000L,
     val prepRemainingMs: Long = 0L,
     val confirmedActiveMs: Long = 0L,
     val totalActiveDurationMs: Long = protocol.totalActiveDurationMs,
@@ -508,8 +509,9 @@ data class PhaseEngineSnapshot(
     fun computeVisualRemainingMs(nowElapsedRealtimeMs: Long): Long {
         return when (status) {
             RunStatus.PREPARING -> {
-                val frameDelta = (nowElapsedRealtimeMs - snapshotElapsedRealtimeMs).coerceIn(0L, 2_500L)
-                (prepRemainingMs - frameDelta).coerceIn(0L, 3_000L)
+                val frameDelta = (nowElapsedRealtimeMs - snapshotElapsedRealtimeMs)
+                    .coerceIn(0L, preparationDurationMs.coerceAtLeast(1L))
+                (prepRemainingMs - frameDelta).coerceIn(0L, preparationDurationMs.coerceAtLeast(1L))
             }
             RunStatus.RUNNING -> {
                 val frameDelta = (nowElapsedRealtimeMs - snapshotElapsedRealtimeMs).coerceIn(0L, 2_500L)
@@ -531,7 +533,7 @@ data class PhaseEngineSnapshot(
             RunStatus.IDLE -> 1f
             RunStatus.PREPARING -> {
                 val rem = computeVisualRemainingMs(nowElapsedRealtimeMs)
-                (rem.toFloat() / 3_000f).coerceIn(0f, 1f)
+                (rem.toFloat() / preparationDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
             }
             RunStatus.RUNNING,
             RunStatus.PAUSED,

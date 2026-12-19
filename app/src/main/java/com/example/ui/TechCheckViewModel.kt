@@ -12,6 +12,8 @@ import com.example.data.BenchSignalSettings
 import com.example.data.DailySlotWithCompletion
 import com.example.data.StoryReaderUiState
 import com.example.data.WeeklyOverviewState
+import com.example.data.withSoundCue
+import com.example.data.withVibrationEvent
 import com.example.domain.AppBuildInfo
 import com.example.domain.BenchEventLogEntry
 import com.example.domain.DemoProtocolConfig
@@ -22,7 +24,10 @@ import com.example.domain.ReaderFontSize
 import com.example.domain.ReaderLineSpacing
 import com.example.domain.ReaderMode
 import com.example.domain.SignalType
+import com.example.domain.SoundCueEvent
 import com.example.domain.SoundPack
+import com.example.domain.VibrationEvent
+import com.example.domain.VibrationProfile
 import com.example.domain.WorkoutDifficulty
 import com.example.service.BenchSessionCoordinator
 import com.example.service.BenchTimerService
@@ -415,8 +420,69 @@ class TechCheckViewModel(
         BenchSessionCoordinator.stopSamplePreview()
     }
 
-    fun playVibrationPreview() {
-        BenchSessionCoordinator.playVibrationPreview(SignalType.CONTRACTION)
+    fun playVibrationPreview(signal: SignalType = SignalType.CONTRACTION) {
+        BenchSessionCoordinator.playVibrationPreview(signal)
+    }
+
+    fun playVibrationSequencePreview() {
+        BenchSessionCoordinator.playVibrationSequencePreview()
+    }
+
+    fun stopVibrationPreview() {
+        BenchSessionCoordinator.stopVibrationPreview()
+    }
+
+    fun setSoundCueEnabled(event: SoundCueEvent, enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.withSoundCue(event, enabled) }
+    }
+
+    fun setVibrationMasterEnabled(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(vibrationMasterEnabled = enabled) }
+    }
+
+    fun setVibrationEventEnabled(event: VibrationEvent, enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.withVibrationEvent(event, enabled) }
+    }
+
+    fun setVibrationProfile(profile: VibrationProfile) {
+        BenchSessionCoordinator.updateSettings { it.copy(vibrationProfile = profile) }
+    }
+
+    fun setVibrationCustom(pulses: Int, pulseMs: Int, gapMs: Int, amplitudePercent: Int) {
+        BenchSessionCoordinator.updateSettings {
+            it.copy(
+                vibrationCustomPulses = pulses.coerceIn(1, 4),
+                vibrationCustomPulseMs = pulseMs.coerceIn(40, 200),
+                vibrationCustomGapMs = gapMs.coerceIn(40, 100),
+                vibrationCustomAmplitudePercent = amplitudePercent.coerceIn(1, 100)
+            )
+        }
+    }
+
+    fun setPreparationDurationSeconds(seconds: Int) {
+        BenchSessionCoordinator.updateSettings {
+            it.copy(preparationDurationSeconds = listOf(3, 5, 10, 15).minByOrNull { v -> kotlin.math.abs(v - seconds) } ?: 3)
+        }
+    }
+
+    fun setShowCountdown(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(showCountdown = enabled) }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(keepScreenOn = enabled) }
+    }
+
+    fun setShowBreathHints(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(showBreathHints = enabled) }
+    }
+
+    fun setShowNextPhase(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(showNextPhase = enabled) }
+    }
+
+    fun setPocketModeEnabled(enabled: Boolean) {
+        BenchSessionCoordinator.updateSettings { it.copy(pocketModeEnabled = enabled) }
     }
 
     fun setSoundPack(pack: SoundPack) {

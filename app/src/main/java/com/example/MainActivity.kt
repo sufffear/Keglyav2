@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppBuildInfoRepository
+import com.example.reminders.OPEN_PLAN
+import com.example.reminders.ReminderScheduler
 import com.example.ui.OPEN_OPORA
 import com.example.ui.VelarisNavDestination
 import com.example.ui.TechCheckScreen
@@ -21,15 +23,19 @@ import com.example.ui.theme.VelarisTheme
 
 class MainActivity : ComponentActivity() {
     private val oporaRequests = mutableIntStateOf(0)
+    private val planRequests = mutableIntStateOf(0)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == OPEN_OPORA) oporaRequests.intValue += 1
+        if (intent.action == OPEN_PLAN) planRequests.intValue += 1
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ReminderScheduler.rescheduleAll(applicationContext)
         if (savedInstanceState == null && intent.action == OPEN_OPORA) oporaRequests.intValue += 1
+        if (savedInstanceState == null && intent.action == OPEN_PLAN) planRequests.intValue += 1
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
                 scrim = Color.TRANSPARENT,
@@ -49,6 +55,9 @@ class MainActivity : ComponentActivity() {
             )
             LaunchedEffect(oporaRequests.intValue) {
                 if (oporaRequests.intValue > 0) viewModel.navigateTo(VelarisNavDestination.OPORA)
+            }
+            LaunchedEffect(planRequests.intValue) {
+                if (planRequests.intValue > 0) viewModel.navigateTo(VelarisNavDestination.PLAN)
             }
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 

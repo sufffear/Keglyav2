@@ -19,6 +19,7 @@ import com.example.data.StoryRepository
 import com.example.data.VelarisDatabase
 import com.example.data.WeeklyOverviewState
 import com.example.data.WorkoutPersistenceRepository
+import com.example.data.isVibrationEventEnabled
 import java.io.InputStream
 import java.io.OutputStream
 import com.example.domain.BenchEventLogEntry
@@ -36,6 +37,7 @@ import com.example.domain.RunStatus
 import com.example.domain.SignalType
 import com.example.domain.SoundPack
 import com.example.domain.SystemTimeProvider
+import com.example.domain.VibrationEvent
 import com.example.domain.WorkoutDifficulty
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -158,25 +160,58 @@ object BenchSessionCoordinator {
         clock = { SystemClock.elapsedRealtime() },
         onSignal = { signal, packSnapshot, metronomeSnapshot ->
             val snap = _engineSnapshot.value
-            val beaconCue = if (signal == SignalType.CONTRACTION && snap.totalRepetitions >= 4) {
-                val currentRep = snap.currentRepetition
-                val halfwayRep = (snap.totalRepetitions / 2).coerceAtLeast(2)
-                when (currentRep) {
-                    snap.totalRepetitions -> "FINAL_REP"
-                    halfwayRep -> "HALFWAY"
-                    else -> null
-                }
-            } else {
-                null
+            val settings = _settings.value
+            val halfwayRep = (snap.totalRepetitions / 2).coerceAtLeast(2)
+            val isContraction = signal == SignalType.CONTRACTION
+            val isFinal = isContraction && snap.totalRepetitions >= 4 &&
+                snap.currentRepetition == snap.totalRepetitions
+            val isHalfway = isContraction && snap.totalRepetitions >= 4 &&
+                snap.currentRepetition == halfwayRep && !isFinal
+            val soundBeaconCue = when {
+                isFinal && settings.soundLastRepetitionEnabled -> "FINAL_REP"
+                isHalfway && settings.soundMidpointEnabled -> "HALFWAY"
+                else -> null
             }
-            audioVibrationEngine?.playSignal(
-                signal = signal,
-                settings = _settings.value,
-                isSamplePreview = false,
-                packOverride = packSnapshot,
-                metronomeStyleOverride = metronomeSnapshot,
-                pocketBeaconCue = beaconCue
-            )
+            val vibrationBeaconCue = when {
+                isFinal -> "FINAL_REP"
+                isHalfway -> "HALFWAY"
+                else -> null
+            }
+            val allowSound = when (signal) {
+                SignalType.PREP_TICK -> settings.soundPreparationEnabled
+                SignalType.CONTRACTION -> when {
+                    isFinal -> settings.soundLastRepetitionEnabled || settings.soundContractionEnabled
+                    isHalfway -> settings.soundMidpointEnabled || settings.soundContractionEnabled
+                    else -> settings.soundContractionEnabled
+                }
+                SignalType.RELAXATION -> settings.soundRelaxationEnabled
+                SignalType.SET_COMPLETED,
+                SignalType.GROUP_COMPLETED -> settings.soundCompletionEnabled
+                SignalType.METRONOME_TICK,
+                SignalType.PAUSED -> true
+            }
+            val allowVibration = when (signal) {
+                SignalType.METRONOME_TICK -> false
+                SignalType.PREP_TICK -> settings.vibrationMasterEnabled && settings.vibrationPreparationEnabled
+                SignalType.CONTRACTION,
+                SignalType.PAUSED -> settings.vibrationMasterEnabled && settings.vibrationContractionEnabled
+                SignalType.RELAXATION -> settings.vibrationMasterEnabled && settings.vibrationRelaxationEnabled
+                SignalType.SET_COMPLETED -> settings.vibrationMasterEnabled && settings.vibrationTransitionEnabled
+                SignalType.GROUP_COMPLETED -> settings.vibrationMasterEnabled && settings.vibrationCompletionEnabled
+            }
+            if (allowSound || allowVibration) {
+                audioVibrationEngine?.playSignal(
+                    signal = signal,
+                    settings = settings,
+                    isSamplePreview = false,
+                    packOverride = packSnapshot,
+                    metronomeStyleOverride = metronomeSnapshot,
+                    pocketBeaconCue = if (isContraction) soundBeaconCue else null,
+                    vibrationBeaconCue = if (isContraction) vibrationBeaconCue else null,
+                    soundAllowed = allowSound,
+                    vibrationAllowed = allowVibration
+                )
+            }
         },
         onLog = { category, message ->
             appendLog(category, message)
@@ -257,6 +292,7 @@ object BenchSessionCoordinator {
                         _settings.value = loadedSettings
                     }
                     phaseEngine.isMetronomeEnabled = _settings.value.metronomeEnabled
+                    phaseEngine.preparationDurationMs = _settings.value.preparationDurationSeconds * 1_000L
                     refreshHardwareStatus()
                     if (prevRealEnabled != _settings.value.isRealProgramEnabled || prevFrozen != _settings.value.frozenDates) {
                         refreshDailySlotsAsync()
@@ -965,9 +1001,38 @@ object BenchSessionCoordinator {
         audioVibrationEngine?.clearAudioDiagnostics()
     }
 
+    private fun normalizeUpdatedSettings(
+        previous: BenchSignalSettings,
+        raw: BenchSignalSettings
+    ): BenchSignalSettings {
+        val prep = listOf(3, 5, 10, 15).minByOrNull { kotlin.math.abs(it - raw.preparationDurationSeconds) } ?: 3
+        var s = raw.copy(
+            preparationDurationSeconds = prep,
+            vibrationCustomPulses = raw.vibrationCustomPulses.coerceIn(1, 4),
+            vibrationCustomPulseMs = raw.vibrationCustomPulseMs.coerceIn(40, 200),
+            vibrationCustomGapMs = raw.vibrationCustomGapMs.coerceIn(40, 100),
+            vibrationCustomAmplitudePercent = raw.vibrationCustomAmplitudePercent.coerceIn(1, 100)
+        )
+        // Совместимость со старыми вызовами updateSettings(copy(vibrationEnabled=...)).
+        if (s.vibrationEnabled != previous.vibrationEnabled) {
+            s = s.copy(
+                vibrationContractionEnabled = s.vibrationEnabled,
+                vibrationRelaxationEnabled = s.vibrationEnabled
+            )
+        }
+        if (s.transitionVibrationEnabled != previous.transitionVibrationEnabled) {
+            s = s.copy(
+                vibrationPreparationEnabled = s.transitionVibrationEnabled,
+                vibrationTransitionEnabled = s.transitionVibrationEnabled,
+                vibrationCompletionEnabled = s.transitionVibrationEnabled
+            )
+        }
+        return s
+    }
+
     fun updateSettings(transform: (BenchSignalSettings) -> BenchSignalSettings) {
         val previous = _settings.value
-        val updated = transform(previous)
+        val updated = normalizeUpdatedSettings(previous, transform(previous))
         if (previous.isRealProgramEnabled != updated.isRealProgramEnabled &&
             _engineSnapshot.value.isActiveOrPaused
         ) {
@@ -977,6 +1042,7 @@ object BenchSessionCoordinator {
 
         _settings.value = updated
         phaseEngine.isMetronomeEnabled = updated.metronomeEnabled
+        phaseEngine.preparationDurationMs = updated.preparationDurationSeconds * 1_000L
         refreshHardwareStatus()
 
         if (previous.soundPack != updated.soundPack || previous.metronomeTickStyle != updated.metronomeTickStyle) {
@@ -1033,9 +1099,40 @@ object BenchSessionCoordinator {
         audioVibrationEngine?.stopSamplePlayback()
     }
 
+    private var vibrationPreviewJob: Job? = null
+
     fun playVibrationPreview(signal: SignalType = SignalType.CONTRACTION) {
         if (_engineSnapshot.value.isActiveOrPaused) return
-        audioVibrationEngine?.playVibrationPreview(signal, _settings.value)
+        val settings = _settings.value
+        val event = VibrationEvent.forSignal(signal) ?: return
+        if (!settings.vibrationMasterEnabled || !settings.isVibrationEventEnabled(event)) {
+            appendLog("VIBRATION_PREVIEW_SKIP", "Вибрация события «${event.titleRu}» выключена")
+            return
+        }
+        stopVibrationPreview()
+        audioVibrationEngine?.playVibrationPreview(signal, settings)
+    }
+
+    /** Проверка последовательности событий вибрации; максимум один проход без повторов. */
+    fun playVibrationSequencePreview() {
+        if (_engineSnapshot.value.isActiveOrPaused) return
+        val settings = _settings.value
+        if (!settings.vibrationMasterEnabled) return
+        vibrationPreviewJob?.cancel()
+        vibrationPreviewJob = coordinatorScope.launch {
+            for (event in VibrationEvent.entries) {
+                if (!settings.isVibrationEventEnabled(event)) continue
+                if (_engineSnapshot.value.isActiveOrPaused) break
+                audioVibrationEngine?.playVibrationPreview(event.signal, settings)
+                delay(900L)
+            }
+        }
+    }
+
+    fun stopVibrationPreview() {
+        vibrationPreviewJob?.cancel()
+        vibrationPreviewJob = null
+        audioVibrationEngine?.stopVibrationPreview()
     }
 
     fun playSampleSignal(signal: SignalType, packOverride: SoundPack? = null) {
@@ -1061,7 +1158,9 @@ object BenchSessionCoordinator {
             signal = signal,
             settings = currentSettings,
             packOverride = previewPack,
-            isSamplePreview = true
+            isSamplePreview = true,
+            soundAllowed = true,
+            vibrationAllowed = false
         )
     }
 
@@ -1696,11 +1795,18 @@ object BenchSessionCoordinator {
                     remainingSeconds = rem
                 )
                 if (rem in 1..3) {
-                    audioVibrationEngine?.playSignal(
-                        signal = SignalType.PREP_TICK,
-                        settings = _settings.value,
-                        isSamplePreview = false
-                    )
+                    val settings = _settings.value
+                    val soundAllowed = settings.soundPreparationEnabled
+                    val vibrationAllowed = settings.vibrationMasterEnabled && settings.vibrationPreparationEnabled
+                    if (soundAllowed || vibrationAllowed) {
+                        audioVibrationEngine?.playSignal(
+                            signal = SignalType.PREP_TICK,
+                            settings = settings,
+                            isSamplePreview = false,
+                            soundAllowed = soundAllowed,
+                            vibrationAllowed = vibrationAllowed
+                        )
+                    }
                 }
             }
             if (_periodAutoAdvanceState.value.isActive) {

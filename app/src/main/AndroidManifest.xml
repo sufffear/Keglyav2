@@ -35,7 +35,11 @@
             </intent-filter>
         </activity>
 
-        <receiver android:name=".ui.OporaReminderReceiver" android:exported="false">
+        <!-- Совместимый приёмник старого будильника «Опоры» (ID 1901). -->
+        <receiver android:name=".ui.OporaReminderReceiver" android:exported="false" />
+
+        <!-- Единый приёмник напоминаний: срабатывание будильников, действия уведомлений и перепланирование. -->
+        <receiver android:name="com.example.reminders.ReminderReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />

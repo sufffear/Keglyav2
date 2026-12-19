@@ -37,13 +37,19 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.data.BackupPreviewInfo
 import com.example.data.BenchSignalSettings
+import com.example.data.anyVibrationEnabled
+import com.example.data.isSoundCueEnabled
+import com.example.data.isVibrationEventEnabled
 import com.example.domain.AppBuildInfo
 import com.example.domain.MetronomeTickStyle
 import com.example.domain.PhaseEngineSnapshot
 import com.example.domain.SignalType
+import com.example.domain.SoundCueEvent
 import com.example.domain.SoundPack
-import com.example.ui.KEY_EVENING_REMINDER
-import com.example.ui.OPORA_PREFS_NAME
+import com.example.domain.VibrationEvent
+import com.example.domain.VibrationProfile
+import com.example.reminders.ReminderKind
+import com.example.reminders.ReminderStore
 import com.example.ui.OporaReminder
 import com.example.ui.theme.VelarisThemeId
 
@@ -51,6 +57,7 @@ enum class SettingsPage(val titleRu: String) {
     MAIN("Настройки"),
     APPEARANCE("Оформление"),
     WORKOUT("Параметры тренировок"),
+    POCKET("Карманный режим"),
     SOUND("Звук"),
     SOUND_PROFILE("Звуковой профиль"),
     SOUND_CHECK("Проверка сигналов"),
@@ -80,11 +87,24 @@ fun SettingsScreen(
     onDuckOtherAppsChange: (Boolean) -> Unit,
     onPlaySample: (SignalType, SoundPack) -> Unit,
     onStopSamplePreview: () -> Unit,
+    onSoundCueChange: (SoundCueEvent, Boolean) -> Unit = { _, _ -> },
     onVibrationEnabledChange: (Boolean) -> Unit,
     onTransitionVibrationEnabledChange: (Boolean) -> Unit,
-    onTestVibration: () -> Unit,
+    onVibrationMasterChange: (Boolean) -> Unit = {},
+    onVibrationProfileChange: (VibrationProfile) -> Unit = {},
+    onVibrationEventChange: (VibrationEvent, Boolean) -> Unit = { _, _ -> },
+    onVibrationCustomChange: (Int, Int, Int, Int) -> Unit = { _, _, _, _ -> },
+    onTestVibration: (SignalType) -> Unit = {},
+    onTestVibrationSequence: () -> Unit = {},
+    onStopVibrationPreview: () -> Unit = {},
     onAutoAdvanceChange: (Boolean) -> Unit,
     onAutoAdvanceDelayChange: (Int) -> Unit,
+    onPreparationDurationChange: (Int) -> Unit = {},
+    onShowCountdownChange: (Boolean) -> Unit = {},
+    onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onShowBreathHintsChange: (Boolean) -> Unit = {},
+    onShowNextPhaseChange: (Boolean) -> Unit = {},
+    onPocketModeChange: (Boolean) -> Unit = {},
     onOpenDiagnostics: () -> Unit,
     pendingRestorePreview: BackupPreviewInfo?,
     backupOperationBanner: String?,
@@ -130,8 +150,40 @@ fun SettingsScreen(
             SettingsPage.WORKOUT -> WorkoutSettingsScreen(
                 autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
                 delaySeconds = settings.autoAdvanceDelaySeconds.coerceIn(5, 30),
+                preparationDurationSeconds = settings.preparationDurationSeconds,
+                showCountdown = settings.showCountdown,
+                keepScreenOn = settings.keepScreenOn,
+                showBreathHints = settings.showBreathHints,
+                showNextPhase = settings.showNextPhase,
                 onAutoAdvanceChange = onAutoAdvanceChange,
                 onDelaySecondsChange = onAutoAdvanceDelayChange,
+                onPreparationDurationChange = onPreparationDurationChange,
+                onShowCountdownChange = onShowCountdownChange,
+                onKeepScreenOnChange = onKeepScreenOnChange,
+                onShowBreathHintsChange = onShowBreathHintsChange,
+                onShowNextPhaseChange = onShowNextPhaseChange,
+                onBack = onBack,
+            )
+
+            SettingsPage.POCKET -> PocketModeSettingsScreen(
+                pocketModeEnabled = settings.pocketModeEnabled,
+                autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
+                delaySeconds = settings.autoAdvanceDelaySeconds.coerceIn(5, 30),
+                soundActive = settings.soundEnabled && (
+                    settings.metronomeEnabled || SoundCueEvent.entries.any { settings.isSoundCueEnabled(it) }
+                    ),
+                vibrationActive = settings.anyVibrationEnabled(),
+                keepScreenOn = settings.keepScreenOn,
+                isSessionActive = snapshot.isActiveOrPaused,
+                onPocketModeChange = onPocketModeChange,
+                onAutoAdvanceChange = onAutoAdvanceChange,
+                onOpenSound = { onNavigate(SettingsPage.SOUND) },
+                onOpenVibration = { onNavigate(SettingsPage.VIBRATION) },
+                onOpenWorkoutSettings = { onNavigate(SettingsPage.WORKOUT) },
+                onOpenSoundCheck = { onNavigate(SettingsPage.SOUND_CHECK) },
+                onTestVibration = onTestVibration,
+                onTestSequence = onTestVibrationSequence,
+                onStopPreview = onStopVibrationPreview,
                 onBack = onBack,
             )
 
@@ -144,12 +196,14 @@ fun SettingsScreen(
                 metronomeVolume = settings.metronomeVolume,
                 duckOtherApps = settings.duckOtherApps,
                 isPreviewBlocked = snapshot.isActiveOrPaused,
+                soundCueStates = SoundCueEvent.entries.associateWith { settings.isSoundCueEnabled(it) },
                 onSoundEnabledChange = onSoundEnabledChange,
                 onSignalVolumeChange = onSignalVolumeChange,
                 onMetronomeEnabledChange = onMetronomeEnabledChange,
                 onMetronomeTickStyleChange = onMetronomeTickStyleChange,
                 onMetronomeVolumeChange = onMetronomeVolumeChange,
                 onDuckOtherAppsChange = onDuckOtherAppsChange,
+                onSoundCueChange = onSoundCueChange,
                 onPlaySample = onPlaySample,
                 onStopSamplePreview = onStopSamplePreview,
                 onOpenSoundProfile = { onNavigate(SettingsPage.SOUND_PROFILE) },
@@ -177,11 +231,21 @@ fun SettingsScreen(
             )
 
             SettingsPage.VIBRATION -> VibrationSettingsScreen(
-                phaseVibrationEnabled = settings.vibrationEnabled,
-                transitionVibrationEnabled = settings.transitionVibrationEnabled,
-                onPhaseVibrationChange = onVibrationEnabledChange,
-                onTransitionVibrationChange = onTransitionVibrationEnabledChange,
+                masterEnabled = settings.vibrationMasterEnabled,
+                profile = settings.vibrationProfile,
+                eventStates = VibrationEvent.entries.associateWith { settings.isVibrationEventEnabled(it) },
+                customPulses = settings.vibrationCustomPulses,
+                customPulseMs = settings.vibrationCustomPulseMs,
+                customGapMs = settings.vibrationCustomGapMs,
+                customAmplitudePercent = settings.vibrationCustomAmplitudePercent,
+                isSessionActive = snapshot.isActiveOrPaused,
+                onMasterChange = onVibrationMasterChange,
+                onProfileChange = onVibrationProfileChange,
+                onEventChange = onVibrationEventChange,
+                onCustomChange = onVibrationCustomChange,
                 onTestVibration = onTestVibration,
+                onTestSequence = onTestVibrationSequence,
+                onStopPreview = onStopVibrationPreview,
                 onBack = onBack,
             )
 
@@ -230,20 +294,18 @@ private fun SettingsHub(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    var reminderActive by remember {
-        mutableStateOf(OporaReminder.enabled(context) && OporaReminder.notificationsAllowed(context))
-    }
+    var reminderSummary by remember { mutableStateOf(reminderHubSummary(context)) }
     val refreshReminderState: () -> Unit = {
-        reminderActive = OporaReminder.enabled(context) && OporaReminder.notificationsAllowed(context)
+        reminderSummary = reminderHubSummary(context)
     }
     LifecycleResumeEffect(context) {
         refreshReminderState()
         onPauseOrDispose { }
     }
     DisposableEffect(context) {
-        val prefs = context.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(ReminderStore.PREFS_NAME, Context.MODE_PRIVATE)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == KEY_EVENING_REMINDER) {
+            if (key == null || key == ReminderStore.KEY_STATE) {
                 refreshReminderState()
             }
         }
@@ -252,7 +314,7 @@ private fun SettingsHub(
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
         }
     }
-    val vibrationActive = settings.vibrationEnabled || settings.transitionVibrationEnabled
+    val vibrationActive = settings.anyVibrationEnabled()
 
     Column(
         modifier = Modifier
@@ -303,13 +365,21 @@ private fun SettingsHub(
                 onClick = { onNavigate(SettingsPage.VIBRATION) },
                 testTag = "settings_row_vibration",
             )
+            SettingsDivider()
+            SettingsRow(
+                icon = Icons.Default.PlayArrow,
+                title = "Карманный режим",
+                value = if (settings.pocketModeEnabled) "Включён" else "Выключен",
+                onClick = { onNavigate(SettingsPage.POCKET) },
+                testTag = "settings_row_pocket",
+            )
         }
 
         SettingsGroup(title = "Уведомления") {
             SettingsRow(
                 icon = Icons.Default.Notifications,
                 title = "Напоминания",
-                value = if (reminderActive) "20:00" else "Выкл",
+                value = reminderSummary,
                 onClick = { onNavigate(SettingsPage.REMINDERS) },
                 testTag = "settings_row_reminders",
             )
@@ -353,5 +423,17 @@ private fun SettingsHub(
             text = "Изменения применяются сразу и сохраняются на устройстве.",
             modifier = Modifier.testTag("settings_persistence_note"),
         )
+    }
+}
+
+private fun reminderHubSummary(context: Context): String {
+    val state = ReminderStore.load(context)
+    val enabled = state.configs.values.filter { it.enabled }
+    return when {
+        enabled.isEmpty() -> "Выкл"
+        enabled.size == 1 && enabled[0].kind == ReminderKind.OPORA_READING &&
+            enabled[0].hour == 20 && enabled[0].minute == 0 &&
+            OporaReminder.notificationsAllowed(context) -> "20:00"
+        else -> "${enabled.size} вкл."
     }
 }
