@@ -190,7 +190,7 @@ internal fun ProgramsScreen(
                         modifier = Modifier.fillMaxWidth(0.82f),
                         onClick = { onProgram(last.id) },
                         label = { Text("Повторить") },
-                        secondaryLabel = { Text(last.titleRu) },
+                        secondaryLabel = { Text(last.titleRu + " · " + formatDuration(last.totalActiveDurationMs)) },
                         colors = ChipDefaults.primaryChipColors()
                     )
                 }
@@ -202,7 +202,7 @@ internal fun ProgramsScreen(
                         modifier = Modifier.fillMaxWidth(0.82f),
                         onClick = { onEdit(program.id) },
                         label = { Text(program.titleRu) },
-                        secondaryLabel = { Text(formatDuration(program.totalActiveDurationMs)) },
+                        secondaryLabel = { Text("Изменить · " + formatDuration(program.totalActiveDurationMs)) },
                         colors = ChipDefaults.secondaryChipColors()
                     )
                     TimerButton("▶", "Запустить " + program.titleRu, { onProgram(program.id) })

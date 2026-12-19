@@ -81,10 +81,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `verify v1_4 3-tab navigation, clean Home without versionCode clutter, and Diagnostics in Settings`() {
+    fun `verify four-tab navigation, clean Home without versionCode clutter, and Diagnostics in Settings`() {
         composeTestRule.waitForIdle()
 
-        // 1. В нижней навигации разделы: Главная, Тренировки, Баланс, Настройки
+        // 1. Четыре вкладки и настройки в шапке
         composeTestRule.onNodeWithTag("nav_home").assertExists()
         composeTestRule.onNodeWithTag("nav_plan").assertExists()
         composeTestRule.onNodeWithTag("nav_progress").assertExists()
@@ -1235,6 +1235,34 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `series advances only after credit and cancellation blocks automatic start`() {
+        val coordinator = com.example.service.BenchSessionCoordinator
+        coordinator.resetToIdle()
+        val previous = coordinator.settings.value.autoAdvancePeriodWorkouts
+        try {
+            coordinator.updateSettings { it.copy(autoAdvancePeriodWorkouts = true) }
+            composeTestRule.onNodeWithTag("nav_plan").performClick()
+            composeTestRule.onNodeWithTag("plan_group_tab_NOON").performScrollTo().performClick()
+            composeTestRule.onNodeWithTag("start_series").performScrollTo().performClick()
+            val run = coordinator.engineSnapshot.value
+            assertTrue(coordinator.isSeries(run.runId))
+            assertFalse(coordinator.startDemoSession())
+            assertEquals(run.runId, coordinator.engineSnapshot.value.runId)
+            assertFalse(coordinator.periodAutoAdvanceState.value.isActive)
+            coordinator.completeSessionEarly()
+            composeTestRule.waitUntil(timeoutMillis = 5_000) {
+                coordinator.periodAutoAdvanceState.value.isActive
+            }
+            coordinator.cancelPeriodAutoAdvance()
+            assertFalse(coordinator.triggerPeriodAutoAdvanceNow(automatic = true))
+            assertEquals(RunStatus.COMPLETED, coordinator.engineSnapshot.value.status)
+        } finally {
+            coordinator.resetToIdle()
+            coordinator.updateSettings { it.copy(autoAdvancePeriodWorkouts = previous) }
+        }
+    }
+
+    @Test
     fun `normal mode mandatory workout switching, settings save scope, and next exercise transition work without freeze`() {
         try {
             composeTestRule.waitForIdle()
@@ -1317,6 +1345,9 @@ class ExampleRobolectricTest {
 
             val autoState = com.example.service.BenchSessionCoordinator.periodAutoAdvanceState.value
             assertFalse("В обычном режиме таймер автоперехода не должен тикать автоматически", autoState.isActive)
+            com.example.service.BenchSessionCoordinator.updateSettings { it.copy(autoAdvancePeriodWorkouts = true) }
+            assertFalse(com.example.service.BenchSessionCoordinator.periodAutoAdvanceState.value.isActive)
+            com.example.service.BenchSessionCoordinator.updateSettings { it.copy(autoAdvancePeriodWorkouts = false) }
             assertNotNull("В обычном режиме следующее упражнение периода должно быть подготовлено для переключения", autoState.nextSlot)
             assertEquals("real_v2_morning_slow", autoState.nextSlot?.slot?.assignmentId)
 

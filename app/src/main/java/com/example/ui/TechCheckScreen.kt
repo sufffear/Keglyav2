@@ -100,14 +100,6 @@ import com.example.service.PeriodAutoAdvanceState
 import com.example.ui.theme.LocalVelarisPalette
 import java.util.Locale
 
-private val MAIN_NAV_DESTINATIONS = listOf(
-    VelarisNavDestination.HOME,
-    VelarisNavDestination.PLAN,
-    VelarisNavDestination.PROGRESS,
-    VelarisNavDestination.OPORA,
-    VelarisNavDestination.SETTINGS
-)
-
 private fun resolveRingColor(status: RunStatus, currentPhase: PhaseType, palette: com.example.ui.theme.VelarisPalette): Color = when (status) {
     RunStatus.IDLE -> palette.outline
     RunStatus.PREPARING -> palette.phasePrepAccent
@@ -140,7 +132,11 @@ fun ActiveWorkoutTimerRing(
             while (true) withInfiniteAnimationFrameMillis { frameTime = SystemClock.elapsedRealtime() }
         }
     }
-    val displayWholeSeconds = snapshot.computeDisplayWholeSeconds(snapshot.snapshotElapsedRealtimeMs)
+    val displayWholeSeconds by remember(snapshot) {
+        androidx.compose.runtime.derivedStateOf {
+            snapshot.computeDisplayWholeSeconds(maxOf(frameTime, snapshot.snapshotElapsedRealtimeMs))
+        }
+    }
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
 
     Column(
@@ -162,7 +158,7 @@ fun ActiveWorkoutTimerRing(
                 val diameter = size.minDimension - glowStrokePx
                 val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
                 val arcSize = Size(diameter, diameter)
-                val sweep = 360f * snapshot.computeVisualRingProgress(frameTime)
+                val sweep = 360f * snapshot.computeVisualRingProgress(maxOf(frameTime, snapshot.snapshotElapsedRealtimeMs))
 
                 drawArc(
                     color = trackColor,
@@ -218,7 +214,7 @@ fun ActiveWorkoutTimerRing(
                     modifier = Modifier.testTag("timer_whole_seconds")
                 )
                 Text(
-                    text = "секунд",
+                    text = "сек.",
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.textSecondary,
                     maxLines = 1,
@@ -450,7 +446,8 @@ fun TechCheckScreen(
     if (snapshot.isStopDialogVisible) {
         StopWorkoutConfirmDialog(
             onStayPaused = { viewModel.cancelStopDialog() },
-            onConfirmStop = { viewModel.confirmStopDemo() }
+            onConfirmStop = { viewModel.confirmStopDemo() },
+            onCredit = { viewModel.completeWorkoutEarly() }
         )
     }
 
@@ -482,52 +479,7 @@ fun TechCheckScreen(
                     )
                 }
 
-                NavigationBar(
-                    containerColor = palette.surface,
-                    contentColor = palette.textPrimary,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.testTag("velaris_bottom_nav")
-                ) {
-                    MAIN_NAV_DESTINATIONS.forEach { dest ->
-                        val selected = currentDestination == dest ||
-                            (dest == VelarisNavDestination.SETTINGS && currentDestination == VelarisNavDestination.DIAGNOSTICS) ||
-                            (dest == VelarisNavDestination.PLAN && currentDestination == VelarisNavDestination.WORKOUT)
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { viewModel.navigateTo(dest) },
-                            icon = {
-                                Icon(
-                                    imageVector = when (dest) {
-                                        VelarisNavDestination.HOME -> Icons.Default.Home
-                                        VelarisNavDestination.PLAN -> Icons.Default.CalendarMonth
-                                        VelarisNavDestination.PROGRESS -> Icons.Default.Timeline
-                                        VelarisNavDestination.READER, VelarisNavDestination.OPORA -> Icons.AutoMirrored.Filled.MenuBook
-                                        VelarisNavDestination.SETTINGS -> Icons.Default.Settings
-                                        else -> Icons.Default.Home
-                                    },
-                                    contentDescription = dest.titleRu
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = dest.titleRu,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = palette.onPrimaryAccent,
-                                selectedTextColor = palette.primaryAccent,
-                                indicatorColor = palette.primaryAccent,
-                                unselectedIconColor = palette.textSecondary,
-                                unselectedTextColor = palette.textSecondary
-                            ),
-                            modifier = Modifier.testTag("nav_${dest.id}")
-                        )
-                    }
-                }
+                VelarisNavigation(currentDestination, viewModel::navigateTo)
             }
         }
     ) { innerPadding ->
@@ -552,7 +504,8 @@ fun TechCheckScreen(
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
-            androidx.compose.runtime.key(currentDestination) {
+            val tabs = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            tabs.SaveableStateProvider(currentDestination.id) {
                 val destination = currentDestination
                 val scrollState = rememberScrollState()
                 Column(
@@ -567,7 +520,11 @@ fun TechCheckScreen(
                     if (destination != VelarisNavDestination.READER) {
                         VelarisMountainHeader(
                             subtitleRu = destination.titleRu,
-                            isDemoActive = !settings.isRealProgramEnabled
+                            isDemoActive = !settings.isRealProgramEnabled,
+                            onSettings = if (destination == VelarisNavDestination.SETTINGS ||
+                                destination == VelarisNavDestination.DIAGNOSTICS) null else {
+                                { viewModel.navigateTo(VelarisNavDestination.SETTINGS) }
+                            }
                         )
                     } else {
                         Spacer(modifier = Modifier.height(6.dp))
@@ -623,18 +580,7 @@ fun TechCheckScreen(
                                     onPinPsychologyTile = { num -> viewModel.pinPsychologyTile(num) },
                                     onToggleFavoritePsychologyTile = { num -> viewModel.toggleFavoritePsychologyTile(num) },
                                     onMarkPsychologyTileRead = { num -> viewModel.markPsychologyTileRead(num) },
-                                    onToggleAutoAdvancePeriodWorkouts = { enabled ->
-                                        viewModel.setAutoAdvancePeriodWorkouts(enabled)
-                                    },
-                                    onSetAutoAdvanceDelaySeconds = { sec ->
-                                        viewModel.setAutoAdvanceDelaySeconds(sec)
-                                    },
-                                    onTogglePhaseVibration = { enabled ->
-                                        viewModel.setVibrationEnabled(enabled)
-                                    },
-                                    onToggleTransitionVibration = { enabled ->
-                                        viewModel.setTransitionVibrationEnabled(enabled)
-                                    }
+
                                 )
                             }
 
@@ -646,6 +592,7 @@ fun TechCheckScreen(
                                     freeTemplates = freeTemplates,
                                     customPrograms = customPrograms,
                                     onStartSlot = { slot -> viewModel.startSlotAndOpenWorkout(slot) },
+                                    onStartSeries = { slot -> viewModel.startSlotAndOpenWorkout(slot, series = true) },
                                     onSelectSlot = { slot -> viewModel.selectDailySlot(slot) },
                                     onUpdateMandatorySlotRepetitions = { slot, reps, scope ->
                                         viewModel.updateMandatorySlotRepetitions(slot, reps, scope)
@@ -717,6 +664,7 @@ fun TechCheckScreen(
                                     snapshot = snapshot,
                                     hardwareStatus = hardwareStatus,
                                     soundEnabled = settings.soundEnabled,
+                                    onSoundChange = viewModel::setSoundEnabled,
                                     autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
                                     autoAdvanceDelaySeconds = settings.autoAdvanceDelaySeconds,
                                     phaseVibrationEnabled = settings.vibrationEnabled,
@@ -726,7 +674,6 @@ fun TechCheckScreen(
                                     onStart = { viewModel.startDemo() },
                                     onPause = { viewModel.pauseDemo() },
                                     onResume = { viewModel.resumeDemo() },
-                                    onCompleteEarly = { viewModel.completeWorkoutEarly() },
                                     onRequestStop = { viewModel.requestStopDemo() },
                                     onReset = { viewModel.resetDemo() },
                                     onToggleAutoAdvance = { enabled -> viewModel.setAutoAdvancePeriodWorkouts(enabled) },
@@ -966,13 +913,14 @@ fun CompactActiveWorkoutBar(
 @Composable
 fun VelarisMountainHeader(
     subtitleRu: String,
-    isDemoActive: Boolean
+    isDemoActive: Boolean,
+    onSettings: (() -> Unit)? = null
 ) {
     val palette = LocalVelarisPalette.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(72.dp)
+            .heightIn(min = 72.dp)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(palette.heroGradientStart, palette.heroGradientEnd)
@@ -982,7 +930,7 @@ fun VelarisMountainHeader(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .semantics { contentDescription = "Декоративный горный пейзаж Velaris" }
+
         ) {
             val w = size.width
             val h = size.height
@@ -1049,6 +997,13 @@ fun VelarisMountainHeader(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (onSettings != null) {
+                androidx.compose.material3.IconButton(
+                    onClick = onSettings, modifier = Modifier.testTag("nav_settings")
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = "Настройки", tint = palette.textPrimary)
+                }
+            }
         }
     }
 }
@@ -1080,6 +1035,7 @@ fun VelarisActiveWorkoutScreen(
     snapshot: PhaseEngineSnapshot,
     hardwareStatus: AudioHardwareStatus,
     soundEnabled: Boolean,
+    onSoundChange: (Boolean) -> Unit,
     autoAdvanceEnabled: Boolean = true,
     autoAdvanceDelaySeconds: Int = 12,
     phaseVibrationEnabled: Boolean = true,
@@ -1089,7 +1045,6 @@ fun VelarisActiveWorkoutScreen(
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
-    onCompleteEarly: () -> Unit = {},
     onRequestStop: () -> Unit,
     onReset: () -> Unit,
     onToggleAutoAdvance: (Boolean) -> Unit = {},
@@ -1134,21 +1089,27 @@ fun VelarisActiveWorkoutScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = Modifier.weight(1f)) {
-                CompactAudioStatusRow(
-                    hardwareStatus = hardwareStatus,
-                    soundEnabled = soundEnabled
-                )
+            Column(Modifier.weight(1f)) {
+                CompactAudioStatusRow(hardwareStatus = hardwareStatus, soundEnabled = soundEnabled)
+                androidx.compose.material3.TextButton(onClick = { onSoundChange(!soundEnabled) }) {
+                    Text(if (soundEnabled) "Выключить звук" else "Включить звук")
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            PocketModeControlsCompact(
+            if (com.example.service.BenchSessionCoordinator.isSeries(snapshot.runId)) {
+                PocketModeControlsCompact(
                 enabled = autoAdvanceEnabled,
                 delaySeconds = autoAdvanceDelaySeconds,
                 onToggle = { onToggleAutoAdvance(!autoAdvanceEnabled) },
                 onOpenSettings = { showWorkoutPocketSettingsDialog = true },
                 toggleTestTag = "workout_pocket_auto_advance_toggle",
                 settingsTestTag = "btn_workout_pocket_settings"
-            )
+                )
+            } else {
+                androidx.compose.material3.TextButton(onClick = { showWorkoutPocketSettingsDialog = true }) {
+                    Text("Вибрация")
+                }
+            }
         }
 
         if (snapshot.status == RunStatus.COMPLETED) {
@@ -1249,6 +1210,16 @@ fun VelarisActiveWorkoutScreen(
                         palette = palette
                     )
 
+                    if (snapshot.isRunningOrPreparing && !snapshot.isCustomProgram) {
+                        val next = when {
+                            snapshot.status == RunStatus.PREPARING || snapshot.isInterSetRest -> "Удержание"
+                            snapshot.currentPhase == PhaseType.CONTRACTION -> "Отдых"
+                            snapshot.currentRepetition < snapshot.totalRepetitions -> "Удержание"
+                            snapshot.currentSet < snapshot.totalSets -> "Следующий подход"
+                            else -> "Результат"
+                        }
+                        Text("Далее · $next", color = palette.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                    }
                     snapshot.interruptionReason?.let { reason ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -1272,7 +1243,6 @@ fun VelarisActiveWorkoutScreen(
                         onStart = onStart,
                         onPause = onPause,
                         onResume = onResume,
-                        onCompleteEarly = onCompleteEarly,
                         onRequestStop = onRequestStop,
                         onReset = onReset
                     )
@@ -1420,7 +1390,7 @@ private fun WorkoutCompletionRewardCard(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "${snapshot.protocol.titleRu} · Сет закрыт и засчитан",
+                        text = snapshot.protocol.titleRu,
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                         fontWeight = FontWeight.Medium
@@ -1448,7 +1418,9 @@ private fun WorkoutCompletionRewardCard(
                         )
                     }
                     Text(
-                        text = "Чистое сжатие: ${formatDurationCompact(actualPureHoldMs)} · Всего: ${formatDurationCompact(actualTotalMs)} · ${setsCompletedInfo}Циклов: ${snapshot.totalRepetitions}",
+                        text = "Чистое сжатие: ${formatDurationCompact(actualPureHoldMs)} · Всего: ${formatDurationCompact(actualTotalMs)}" +
+                            if (actualTotalMs < snapshot.totalActiveDurationMs) " · Досрочный зачёт"
+                            else " · ${setsCompletedInfo}Циклов: ${snapshot.totalRepetitions}",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textPrimary,
                         fontWeight = FontWeight.SemiBold,
@@ -1689,7 +1661,6 @@ private fun WorkoutControlButtons(
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
-    onCompleteEarly: () -> Unit,
     onRequestStop: () -> Unit,
     onReset: () -> Unit
 ) {
@@ -1749,163 +1720,17 @@ private fun WorkoutControlButtons(
                 }
             }
 
-            RunStatus.PREPARING,
-            RunStatus.RUNNING -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onPause,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.phasePauseAccent,
-                            contentColor = palette.onPrimaryAccent
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .testTag("btn_pause_demo")
-                    ) {
-                        Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Пауза",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
-                    Button(
-                        onClick = onCompleteEarly,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.successAccent,
-                            contentColor = palette.onPrimaryAccent
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .testTag("btn_complete_early")
-                    ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Завершить",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
+            RunStatus.PREPARING, RunStatus.RUNNING, RunStatus.PAUSED, RunStatus.INTERRUPTED -> {
+                val paused = status == RunStatus.PAUSED || status == RunStatus.INTERRUPTED
+                Button(
+                    onClick = if (paused) onResume else onPause,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .testTag(if (paused) "btn_resume_demo" else "btn_pause_demo")
+                ) { Text(if (paused) "Продолжить" else "Пауза") }
                 OutlinedButton(
                     onClick = onRequestStop,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("btn_stop_demo")
-                ) {
-                    Icon(Icons.Default.Stop, contentDescription = null, tint = palette.errorAccent, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Остановить без зачёта",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.errorAccent,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            RunStatus.PAUSED,
-            RunStatus.INTERRUPTED -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onResume,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.primaryAccent,
-                            contentColor = palette.onPrimaryAccent
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .testTag("btn_resume_demo")
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Продолжить",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Button(
-                        onClick = onCompleteEarly,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.successAccent,
-                            contentColor = palette.onPrimaryAccent
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .testTag("btn_complete_early")
-                    ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Завершить",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onRequestStop,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("btn_stop_demo")
-                ) {
-                    Icon(Icons.Default.Stop, contentDescription = null, tint = palette.errorAccent, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Остановить без зачёта",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.errorAccent,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("btn_stop_demo")
+                ) { Text("Завершить тренировку") }
             }
         }
     }
@@ -1914,47 +1739,37 @@ private fun WorkoutControlButtons(
 @Composable
 private fun StopWorkoutConfirmDialog(
     onStayPaused: () -> Unit,
-    onConfirmStop: () -> Unit
+    onConfirmStop: () -> Unit,
+    onCredit: () -> Unit
 ) {
     val palette = LocalVelarisPalette.current
-    AlertDialog(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onStayPaused,
-        properties = DialogProperties(dismissOnClickOutside = false),
-        title = {
-            Text(
-                text = "Завершить без зачёта?",
-                fontWeight = FontWeight.Bold,
-                color = palette.textPrimary
-            )
-        },
-        text = {
-            Text(
-                text = "Тренировка сейчас на паузе («Пауза — расслабьтесь»). При остановке текущая попытка не будет засчитана в выполненные.",
-                color = palette.textSecondary
-            )
-        },
-        containerColor = palette.surfaceElevated,
-        confirmButton = {
-            Button(
-                onClick = onConfirmStop,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.errorAccent,
-                    contentColor = palette.onPrimaryAccent
-                ),
-                modifier = Modifier.testTag("btn_confirm_stop")
+        properties = DialogProperties(dismissOnClickOutside = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = palette.surfaceElevated,
+            modifier = Modifier.fillMaxWidth().testTag("stop_confirm_dialog")
+        ) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Завершить", fontWeight = FontWeight.Bold)
+                Text("Завершить тренировку?", style = MaterialTheme.typography.titleLarge,
+                    color = palette.textPrimary)
+                Text("При досрочном зачёте упражнение будет отмечено выполненным. Ранее выполненные упражнения сохранятся при любом выборе.",
+                    color = palette.textSecondary)
+                Button(onClick = onStayPaused, modifier = Modifier.fillMaxWidth().testTag("btn_stay_paused")) {
+                    Text("Остаться на паузе")
+                }
+                OutlinedButton(onClick = onConfirmStop, modifier = Modifier.fillMaxWidth().testTag("btn_confirm_stop")) {
+                    Text("Завершить без зачёта")
+                }
+                androidx.compose.material3.TextButton(
+                    onClick = onCredit, modifier = Modifier.fillMaxWidth().testTag("btn_complete_early")
+                ) { Text("Засчитать досрочно") }
             }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onStayPaused,
-                modifier = Modifier.testTag("btn_stay_paused")
-            ) {
-                Text("Остаться на паузе", color = palette.textPrimary)
-            }
-        },
-        modifier = Modifier.testTag("stop_confirm_dialog")
-    )
+        }
+    }
 }
-

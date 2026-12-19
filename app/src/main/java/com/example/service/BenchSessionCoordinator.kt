@@ -69,6 +69,10 @@ data class PeriodAutoAdvanceState(
  * управляет 7-дневным обзором реальных записей, индексом баланса мышц, офлайн-читалкой, аудио-диагностикой и настройками DataStore.
  */
 object BenchSessionCoordinator {
+    private const val SERIES_PREFIX = "run_series_"
+
+    internal fun isSeries(runId: String?) = runId?.startsWith(SERIES_PREFIX) == true
+
 
     private val coordinatorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _muscleBalanceState = MutableStateFlow(MuscleBalanceAndMasteryState())
@@ -923,7 +927,7 @@ object BenchSessionCoordinator {
             val nextIncompleteInPeriod = periodSlots.firstOrNull { !it.isCompleted }
             if (nextIncompleteInPeriod != null) {
                 val completedCount = periodSlots.count { it.isCompleted }
-                if (_settings.value.autoAdvancePeriodWorkouts) {
+                if (isSeries(phaseEngine.currentSnapshot().runId) && _settings.value.autoAdvancePeriodWorkouts) {
                     startPeriodAutoAdvanceCountdown(
                         periodGroup = periodGroup,
                         nextSlot = nextIncompleteInPeriod,
@@ -999,7 +1003,7 @@ object BenchSessionCoordinator {
                     _periodAutoAdvanceState.value = _periodAutoAdvanceState.value.copy(isActive = false)
                     appendLog("POCKET_AUTO", "Автопереход отключён — доступен ручной запуск следующего упражнения")
                 }
-            } else if (_engineSnapshot.value.status == RunStatus.COMPLETED) {
+            } else if (_engineSnapshot.value.status == RunStatus.COMPLETED && isSeries(_engineSnapshot.value.runId)) {
                 val currentAuto = _periodAutoAdvanceState.value
                 val nextSlot = currentAuto.nextSlot
                 if (nextSlot != null && !nextSlot.isCompleted) {
@@ -1191,7 +1195,8 @@ object BenchSessionCoordinator {
     }
 
     @Synchronized
-    fun startDemoSession(): Boolean {
+    fun startDemoSession(series: Boolean = false): Boolean {
+        if (phaseEngine.currentSnapshot().isActiveOrPaused) return false
         val statusBeforeStart = phaseEngine.currentSnapshot().status
         val autoNextCandidate = _periodAutoAdvanceState.value.nextSlot
         clearPeriodAutoAdvanceState()
@@ -1242,7 +1247,8 @@ object BenchSessionCoordinator {
 
         val slotIdToUse = matchingSlot?.slot?.id ?: phaseEngine.currentSnapshot().protocol.id
         val isDemoSlot = matchingSlot?.slot?.isDemo ?: false
-        val runId = "run_${UUID.randomUUID()}"
+        // The checkpoint already persists the run ID. Legacy IDs restore as single workouts.
+        val runId = (if (series) SERIES_PREFIX else "run_") + UUID.randomUUID()
         val startDate = timeProvider.currentLocalDate()
         val zoneId = timeProvider.currentZoneId()
         val currentSettings = _settings.value
@@ -1682,11 +1688,12 @@ object BenchSessionCoordinator {
                 }
             }
             if (_periodAutoAdvanceState.value.isActive) {
-                triggerPeriodAutoAdvanceNow()
+                triggerPeriodAutoAdvanceNow(automatic = true)
             }
         }
     }
 
+    @Synchronized
     fun cancelPeriodAutoAdvance() {
         autoAdvanceJob?.cancel()
         autoAdvanceJob = null
@@ -1706,9 +1713,14 @@ object BenchSessionCoordinator {
     }
 
     @Synchronized
-    fun triggerPeriodAutoAdvanceNow(): Boolean {
+    fun triggerPeriodAutoAdvanceNow(automatic: Boolean = false): Boolean {
+        if (automatic && !_periodAutoAdvanceState.value.isActive) return false
         val currentAuto = _periodAutoAdvanceState.value
-        val targetSlot = currentAuto.nextSlot ?: return false
+        val previous = phaseEngine.currentSnapshot()
+        if (previous.status != RunStatus.COMPLETED) return false
+        val targetSlot = _dailySlots.value.firstOrNull {
+            it.slot.id == currentAuto.nextSlot?.slot?.id && !it.isCompleted
+        } ?: return false
         clearPeriodAutoAdvanceState()
         if (phaseEngine.currentSnapshot().status == RunStatus.COMPLETED ||
             phaseEngine.currentSnapshot().status == RunStatus.STOPPED
@@ -1717,7 +1729,7 @@ object BenchSessionCoordinator {
             _engineSnapshot.value = phaseEngine.currentSnapshot()
         }
         selectDailySlot(targetSlot)
-        val started = startDemoSession()
+        val started = startDemoSession(series = isSeries(previous.runId))
         if (started) {
             appendLog(
                 "POCKET_AUTO",

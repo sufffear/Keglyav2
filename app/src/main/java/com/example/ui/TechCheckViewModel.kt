@@ -40,9 +40,9 @@ enum class VelarisNavDestination(
     val id: String,
     val titleRu: String
 ) {
-    HOME("home", "Главная"),
-    PLAN("plan", "Тренировка"),
-    PROGRESS("progress", "Баланс"),
+    HOME("home", "Сегодня"),
+    PLAN("plan", "Тренировки"),
+    PROGRESS("progress", "Прогресс"),
     WORKOUT("workout", "Текущая тренировка"),
     READER("reader", "Книга"),
     OPORA("opora", "Опора"),
@@ -110,10 +110,10 @@ class TechCheckViewModel(
         BenchSessionCoordinator.selectDailySlot(slot)
     }
 
-    fun startSlotAndOpenWorkout(slot: DailySlotWithCompletion) {
+    fun startSlotAndOpenWorkout(slot: DailySlotWithCompletion, series: Boolean = false) {
         if (slot.isCompleted) return
         BenchSessionCoordinator.selectDailySlot(slot)
-        val started = BenchSessionCoordinator.startDemoSession()
+        val started = BenchSessionCoordinator.startDemoSession(series)
         if (started) {
             _currentDestination.value = VelarisNavDestination.WORKOUT
             BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_START_FREE)

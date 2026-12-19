@@ -119,17 +119,12 @@ fun VelarisHomeScreen(
     onPinPsychologyTile: (Int) -> Unit = {},
     onToggleFavoritePsychologyTile: (Int) -> Unit = {},
     onMarkPsychologyTileRead: (Int) -> Unit = {},
-    onToggleAutoAdvancePeriodWorkouts: (Boolean) -> Unit = {},
-    onSetAutoAdvanceDelaySeconds: (Int) -> Unit = {},
-    onTogglePhaseVibration: (Boolean) -> Unit = {},
-    onToggleTransitionVibration: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVelarisPalette.current
     var openedHomeTileNumber by rememberSaveable { mutableStateOf<Int?>(null) }
     var showHomeQuickResetDialog by rememberSaveable { mutableStateOf(false) }
     var editingHomeSlotId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showHomePocketSettingsDialog by rememberSaveable { mutableStateOf(false) }
 
     val editingHomeSlotItem = remember(editingHomeSlotId, dailySlots) {
         editingHomeSlotId?.let { id -> dailySlots.firstOrNull { it.slot.id == id } }
@@ -169,20 +164,6 @@ fun VelarisHomeScreen(
             .testTag("home_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (showHomePocketSettingsDialog) {
-            PocketModeSettingsDialog(
-                autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
-                delaySeconds = settings.autoAdvanceDelaySeconds,
-                phaseVibrationEnabled = settings.vibrationEnabled,
-                transitionVibrationEnabled = settings.transitionVibrationEnabled,
-                onToggleAutoAdvance = onToggleAutoAdvancePeriodWorkouts,
-                onSelectDelaySeconds = onSetAutoAdvanceDelaySeconds,
-                onTogglePhaseVibration = onTogglePhaseVibration,
-                onToggleTransitionVibration = onToggleTransitionVibration,
-                onDismiss = { showHomePocketSettingsDialog = false }
-            )
-        }
-
         if (editingHomeSlotItem != null) {
             MandatoryExerciseSettingsDialog(
                 item = editingHomeSlotItem,
@@ -288,7 +269,7 @@ fun VelarisHomeScreen(
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Активная сессия",
+                                text = if (snapshot.isActiveOrPaused) "Тренировка" else "План на сегодня",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold,
@@ -749,93 +730,21 @@ fun VelarisHomeScreen(
                                 }
                             }
 
-                            // Компактная строка: маленькая кнопка Вкл/Выкл + маленькая иконка настроек карманного режима
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("home_pocket_auto_advance_row"),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Карманный автопереход",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = palette.textSecondary,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                PocketModeControlsCompact(
-                                    enabled = settings.autoAdvancePeriodWorkouts,
-                                    delaySeconds = settings.autoAdvanceDelaySeconds,
-                                    onToggle = {
-                                        onToggleAutoAdvancePeriodWorkouts(!settings.autoAdvancePeriodWorkouts)
-                                    },
-                                    onOpenSettings = { showHomePocketSettingsDialog = true },
-                                    toggleTestTag = "home_pocket_auto_advance_toggle",
-                                    settingsTestTag = "btn_home_pocket_settings"
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            if (nextAvailableSlot != null) {
                                 Button(
-                                    onClick = {
-                                        if (nextAvailableSlot != null) {
-                                            onStartNextSlot(nextAvailableSlot)
-                                        } else {
-                                            onOpenPlan()
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = palette.primaryAccent,
-                                        contentColor = palette.onPrimaryAccent
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .weight(1.45f)
-                                        .heightIn(min = 46.dp)
+                                    onClick = { onStartNextSlot(nextAvailableSlot) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                                         .testTag("btn_home_primary_workout")
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = when {
-                                            nextAvailableSlot == null -> "К расписанию"
-                                            currentGroupDoneCount == 0 -> "Начать «${currentHomeGroup.titleRu}» (осталось $currentGroupRemainingCount упр.)"
-                                            else -> "Продолжить период (осталось $currentGroupRemainingCount упр.)"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
+                                ) { Text("Начать · ${nextAvailableSlot.slot.titleRu}") }
                                 OutlinedButton(
                                     onClick = onOpenPlan,
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .weight(0.85f)
-                                        .heightIn(min = 46.dp)
-                                        .testTag("btn_home_open_plan")
-                                ) {
-                                    Text(
-                                        text = "Все сессии",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = palette.textPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                    modifier = Modifier.fillMaxWidth().testTag("btn_home_open_plan")
+                                ) { Text("Все тренировки и серии") }
+                            } else {
+                                Button(
+                                    onClick = onOpenProgress,
+                                    modifier = Modifier.fillMaxWidth().testTag("btn_home_primary_workout")
+                                ) { Text("Посмотреть результат") }
                             }
                         }
                     }
@@ -891,6 +800,7 @@ fun VelarisPlanScreen(
     freeTemplates: List<FreeIntervalTemplateEntity>,
     customPrograms: List<com.example.domain.CustomWorkoutProgram> = emptyList(),
     onStartSlot: (DailySlotWithCompletion) -> Unit,
+    onStartSeries: (DailySlotWithCompletion) -> Unit = onStartSlot,
     onSelectSlot: (DailySlotWithCompletion) -> Unit,
     onUpdateMandatorySlotRepetitions: (DailySlotEntity, Int, com.example.data.MandatoryRepetitionsSaveScope) -> Unit = { _, _, _ -> },
     onUpdateMandatorySlotParameters: (DailySlotEntity, Long, Long, Int, Int, Long, com.example.data.MandatoryRepetitionsSaveScope) -> Unit = { slot, _, _, reps, _, _, scope ->
@@ -1158,14 +1068,29 @@ fun VelarisPlanScreen(
                 } else {
                     val activeGroupAllDone = activeGroupSlots.isNotEmpty() && activeGroupSlots.all { it.isCompleted }
                     val nextIncompleteInActiveGroup = activeGroupSlots.firstOrNull { !it.isCompleted }
-                    val remainingInActiveGroup = activeGroupSlots.count { !it.isCompleted }
-                    val completedInActiveGroup = activeGroupSlots.count { it.isCompleted }
 
                     // 2B. ГЛАВНАЯ КНОПКА «ПРОДОЛЖИТЬ ПЕРИОД (ОСТАЛОСЬ N УПР.)» ПРЯМО ПОД ШАПКОЙ
                     if (nextIncompleteInActiveGroup != null && !snapshot.isActiveOrPaused) {
                         val nextSlot = nextIncompleteInActiveGroup.slot
                         val nextCSec = (nextSlot.contractionMs / 1000L).toInt()
                         val nextRSec = (nextSlot.relaxationMs / 1000L).toInt()
+                        val pending = activeGroupSlots.filterNot { it.isCompleted }
+                        if (pending.size > 1) {
+                            val automatic = settings.autoAdvancePeriodWorkouts
+                            val delay = settings.autoAdvanceDelaySeconds.coerceIn(5, 30)
+                            val seconds = seriesDurationSeconds(pending, if (automatic) delay else 0)
+                            Text(pending.joinToString(" → ") { it.slot.titleRu },
+                                style = MaterialTheme.typography.bodyMedium)
+                            Text(if (automatic) "Переход через $delay с · можно отменить"
+                                else "Переход вручную · время без пауз между упражнениями",
+                                style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(
+                                onClick = { onStartSeries(nextIncompleteInActiveGroup) },
+                                modifier = Modifier.fillMaxWidth().testTag("start_series")
+                            ) {
+                                Text("Начать серию · ${pending.size} упр. · ${formatSecondsMinSec(seconds)}")
+                            }
+                        }
                         Button(
                             onClick = {
                                 onSelectSlot(nextIncompleteInActiveGroup)
@@ -1192,11 +1117,7 @@ fun VelarisPlanScreen(
                                     verticalArrangement = Arrangement.spacedBy(1.dp)
                                 ) {
                                     Text(
-                                        text = if (completedInActiveGroup == 0) {
-                                            "Начать период «${activeGroup.titleRu}» (осталось $remainingInActiveGroup упр.)"
-                                        } else {
-                                            "Продолжить период (осталось $remainingInActiveGroup упр.)"
-                                        },
+                                        text = "Начать одну тренировку",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
@@ -1208,7 +1129,7 @@ fun VelarisPlanScreen(
                                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = palette.onPrimaryAccent.copy(alpha = 0.88f),
                                         fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
+                                        maxLines = 3,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -1243,7 +1164,7 @@ fun VelarisPlanScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "${activeGroup.titleRu}: все 3 тренировки выполнены",
+                                    text = "${activeGroup.titleRu}: все тренировки выполнены",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = palette.successAccent,
                                     fontWeight = FontWeight.Bold,
@@ -1735,4 +1656,12 @@ private fun CompactModeChip(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+
+internal fun seriesDurationSeconds(slots: List<DailySlotWithCompletion>, delaySeconds: Int): Int {
+    val activeMs = slots.sumOf { it.slot.totalActiveDurationMs }
+    val preparationSeconds = slots.size * 3
+    return ((activeMs + 999L) / 1000L).toInt() + preparationSeconds +
+        (slots.size - 1).coerceAtLeast(0) * delaySeconds
 }
