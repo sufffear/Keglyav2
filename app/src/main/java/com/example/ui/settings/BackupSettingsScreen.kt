@@ -727,34 +727,74 @@ private fun PasswordCreationDialog(
                                 modifier = Modifier.padding(10.dp),
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(
-                                onClick = onBack,
-                                modifier = Modifier.testTag("btn_backup_password_back"),
+                        if (isCompactSettingsLayout()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("Назад", color = palette.textPrimary)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    TextButton(
+                                        onClick = onBack,
+                                        modifier = Modifier.testTag("btn_backup_password_back"),
+                                    ) {
+                                        Text("Назад", color = palette.textPrimary)
+                                    }
+                                    TextButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier.testTag("btn_backup_password_cancel"),
+                                    ) {
+                                        Text("Отмена", color = palette.textPrimary)
+                                    }
+                                }
+                                Button(
+                                    onClick = onConfirm,
+                                    enabled = canConfirm,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_backup_password_confirm"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.primaryAccent,
+                                        contentColor = palette.onPrimaryAccent,
+                                    ),
+                                ) {
+                                    Text("Сохранить копию", fontWeight = FontWeight.Bold)
+                                }
                             }
-                            TextButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.testTag("btn_backup_password_cancel"),
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Отмена", color = palette.textPrimary)
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Button(
-                                onClick = onConfirm,
-                                enabled = canConfirm,
-                                modifier = Modifier.testTag("btn_backup_password_confirm"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.primaryAccent,
-                                    contentColor = palette.onPrimaryAccent,
-                                ),
-                            ) {
-                                Text("Сохранить копию", fontWeight = FontWeight.Bold)
+                                TextButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.testTag("btn_backup_password_back"),
+                                ) {
+                                    Text("Назад", color = palette.textPrimary)
+                                }
+                                TextButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier.testTag("btn_backup_password_cancel"),
+                                ) {
+                                    Text("Отмена", color = palette.textPrimary)
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Button(
+                                    onClick = onConfirm,
+                                    enabled = canConfirm,
+                                    modifier = Modifier.testTag("btn_backup_password_confirm"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.primaryAccent,
+                                        contentColor = palette.onPrimaryAccent,
+                                    ),
+                                ) {
+                                    Text("Сохранить копию", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }

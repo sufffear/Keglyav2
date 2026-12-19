@@ -32,6 +32,7 @@ import com.example.domain.VibrationEvent
 import com.example.domain.VibrationProfile
 import com.example.domain.WorkoutDifficulty
 import com.example.service.BenchSessionCoordinator
+import com.example.service.RestoreRecoveryState
 import com.example.security.AppLockSession
 import com.example.security.AppSecuritySettings
 import com.example.security.AppSecurityStore
@@ -107,6 +108,8 @@ class TechCheckViewModel(
     val celebratedMilestone: StateFlow<com.example.data.StreakMilestoneInfo?> = BenchSessionCoordinator.celebratedMilestone
     val databaseErrorMessage: StateFlow<String?> = BenchSessionCoordinator.databaseErrorMessage
     val periodAutoAdvanceState: StateFlow<PeriodAutoAdvanceState> = BenchSessionCoordinator.periodAutoAdvanceState
+    val restoreRecoveryState: StateFlow<RestoreRecoveryState> = BenchSessionCoordinator.restoreRecoveryState
+    val restoreRecoveryMessage: StateFlow<String?> = BenchSessionCoordinator.restoreRecoveryMessage
 
     val availableProtocols: List<DemoProtocolConfig> = BenchSessionCoordinator.availableProtocols
 
@@ -448,6 +451,10 @@ class TechCheckViewModel(
 
     fun dismissDataOperationBanners() {
         BenchSessionCoordinator.dismissDataOperationBanners()
+    }
+
+    fun retryRestoreRecovery() {
+        BenchSessionCoordinator.retryRestoreRecovery()
     }
 
     fun confirmPendingRestore() {

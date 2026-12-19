@@ -807,18 +807,30 @@ class StoryRepository(
      */
     suspend fun removeImportedBook(): StoryReaderUiState {
         return try {
-            val existing = dao.getActiveNovel()
-            if (existing != null) {
-                runCatching { File(existing.internalFilePath).delete() }
-            }
-            dao.clearImportedNovelAtomically()
-            clearPendingImportCache()
+            removeImportedBookOrThrow()
             loadReaderState(
                 statusBannerRu = "Импортированная книга удалена с устройства."
             )
-        } catch (_: Exception) {
-            loadReaderState()
+        } catch (e: Exception) {
+            loadReaderState(
+                errorBannerRu = "Не удалось полностью удалить импортированную книгу (${e.javaClass.simpleName}). Повторите попытку."
+            )
         }
+    }
+
+    /** Строгое удаление книги для полной очистки данных: ошибка не скрывается. */
+    internal suspend fun removeImportedBookOrThrow() {
+        val existing = dao.getActiveNovel()
+        if (existing != null) {
+            val file = File(existing.internalFilePath)
+            if (file.exists()) {
+                check(file.delete()) { "Не удалось удалить файл импортированной книги." }
+                check(!file.exists()) { "Файл импортированной книги остался на диске." }
+            }
+        }
+        dao.clearImportedNovelAtomically()
+        check(dao.getActiveNovel() == null) { "Запись импортированной книги осталась в базе." }
+        clearPendingImportCache()
     }
 
     private fun buildPendingPreviewModel(activeNovel: ImportedNovelEntity?): MarkdownImportPreview? {

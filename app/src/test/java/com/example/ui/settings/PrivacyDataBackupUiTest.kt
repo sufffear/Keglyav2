@@ -5,10 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -564,6 +567,46 @@ class PrivacyDataBackupUiTest {
         }
         compose.onNodeWithTag("restore_preview_legacy_note").assertExists()
         compose.onNodeWithTag("restore_preview_opora_notes").assertExists()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "ru-w320dp-h740dp-normal-port-xhdpi")
+    fun compactLargeFontPasswordDialogKeepsSaveButtonUsable() {
+        compose.setContent {
+            VelarisTheme {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 1.5f)) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        BackupSettingsScreen(
+                            snapshot = PhaseEngineSnapshot(),
+                            pendingRestorePreview = null,
+                            backupOperationBanner = null,
+                            backupErrorMessage = null,
+                            onCreateBackupUri = { _, _ -> },
+                            onInspectBackupUri = {},
+                            onConfirmRestore = {},
+                            onCancelRestore = {},
+                            onDismissBackupBanners = {},
+                            onBack = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("btn_create_backup").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("btn_backup_choice_next").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("backup_password_input").performScrollTo().performTextInput("Velaris42!")
+        compose.onNodeWithTag("backup_password_confirm_input").performScrollTo().performTextInput("Velaris42!")
+        compose.waitForIdle()
+        val save = compose.onNodeWithTag("btn_backup_password_confirm")
+        save.assertIsDisplayed().assertIsEnabled()
+        val widthPx = save.fetchSemanticsNode().size.width
+        assertTrue("Кнопка сохранения не должна сжиматься в узкий столбец: ширина=$widthPx px", widthPx >= 320)
+        compose.onNodeWithTag("btn_backup_password_back").assertIsDisplayed()
+        compose.onNodeWithTag("btn_backup_password_cancel").assertIsDisplayed()
+        compose.onNodeWithText("Сохранить копию").assertIsDisplayed()
     }
 
     @Test fun backupOperationProgressDisablesActionsAndShowsState() {

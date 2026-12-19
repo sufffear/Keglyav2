@@ -99,18 +99,19 @@ class AppLockSessionTest {
     }
 
     @Test
-    fun authDialogAndConfigChangeDoNotScheduleBackgroundLock() {
+    fun authDialogBackgroundCountsTowardTimeoutButConfigChangeDoesNot() {
         AppLockSession.resetForTests(enabledOneMinute)
         AppLockSession.unlock()
         AppLockSession.setAuthDialogActive(true)
         AppLockSession.onAppBackgrounded(1_000L, enabledOneMinute, isChangingConfigurations = false)
         AppLockSession.setAuthDialogActive(false)
         AppLockSession.onAppForegrounded(999_999L, enabledOneMinute)
-        assertFalse("Системный диалог подтверждения не должен блокировать приложение", AppLockSession.locked.value)
+        assertTrue("Время в фоне во время системного диалога учитывается для автоблокировки", AppLockSession.locked.value)
 
+        AppLockSession.unlock()
         AppLockSession.onAppBackgrounded(2_000L, enabledOneMinute, isChangingConfigurations = true)
         AppLockSession.onAppForegrounded(999_999L, enabledOneMinute)
-        assertFalse(AppLockSession.locked.value)
+        assertFalse("Пересоздание Activity не считается уходом в фон", AppLockSession.locked.value)
     }
 
     @Test

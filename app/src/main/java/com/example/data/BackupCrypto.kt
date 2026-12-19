@@ -334,6 +334,9 @@ object BackupCrypto {
         }
     }
 
+    internal fun deriveKeyFallbackForTests(password: CharArray, salt: ByteArray, iterations: Int): ByteArray =
+        pbkdf2HmacSha256(password, salt, iterations)
+
     /** Стандартная схема PBKDF2-HMAC-SHA256 (RFC 8018) для Android 24–25 без JCE-реализации. */
     private fun pbkdf2HmacSha256(password: CharArray, salt: ByteArray, iterations: Int): ByteArray {
         val passwordBytes = String(password).toByteArray(Charsets.UTF_8)

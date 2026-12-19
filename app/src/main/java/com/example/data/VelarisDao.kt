@@ -186,6 +186,18 @@ interface VelarisDao {
     @Query("SELECT * FROM imported_novels WHERE slotKey = :slotKey LIMIT 1")
     suspend fun getActiveNovel(slotKey: String = ImportedNovelEntity.ACTIVE_SLOT_KEY): ImportedNovelEntity?
 
+    @Query("SELECT COUNT(*) FROM imported_novels")
+    suspend fun countImportedNovels(): Int
+
+    @Query("SELECT COUNT(*) FROM novel_chapters")
+    suspend fun countNovelChapters(): Int
+
+    @Query("SELECT COUNT(*) FROM novel_blocks")
+    suspend fun countNovelBlocks(): Int
+
+    @Query("SELECT COUNT(*) FROM novel_reading_progress")
+    suspend fun countNovelReadingProgress(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertImportedNovel(novel: ImportedNovelEntity)
 

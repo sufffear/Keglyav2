@@ -17,6 +17,7 @@ import com.example.domain.SoundPack
 import com.example.domain.VibrationProfile
 import com.example.ui.theme.VelarisThemeId
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.velarisDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -268,6 +269,9 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
     suspend fun resetAllUserSettings() {
         dataStore.edit { prefs -> prefs.clear() }
     }
+
+    /** Проверяет фактическое отсутствие сохранённых пользовательских ключей после полного удаления. */
+    suspend fun hasStoredUserSettings(): Boolean = dataStore.data.first().asMap().isNotEmpty()
 
     suspend fun updateSettings(settings: BenchSignalSettings) {
         dataStore.edit { prefs ->

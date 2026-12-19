@@ -49,6 +49,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -68,6 +69,14 @@ data class PeriodAutoAdvanceState(
     val completedInPeriod: Int = 0,
     val totalInPeriod: Int = 3
 )
+
+/** Явные состояния проверки и восстановления данных при запуске процесса. */
+enum class RestoreRecoveryState {
+    CHECKING,
+    IN_PROGRESS,
+    COMPLETED,
+    REQUIRES_ATTENTION,
+}
 
 /**
  * Единый координатор сессии Velaris (Этап 0B + Этап 2 + Итерация v1.1).
@@ -176,6 +185,18 @@ object BenchSessionCoordinator {
 
     private val _databaseErrorMessage = MutableStateFlow<String?>(null)
     val databaseErrorMessage: StateFlow<String?> = _databaseErrorMessage.asStateFlow()
+
+    private val _restoreRecoveryState = MutableStateFlow(RestoreRecoveryState.CHECKING)
+    val restoreRecoveryState: StateFlow<RestoreRecoveryState> = _restoreRecoveryState.asStateFlow()
+
+    private val _restoreRecoveryMessage = MutableStateFlow<String?>(null)
+    val restoreRecoveryMessage: StateFlow<String?> = _restoreRecoveryMessage.asStateFlow()
+
+    @Volatile
+    private var userDataInitialized = false
+    @Volatile
+    private var initialDataLoaded = false
+    private var restoreRecoveryJob: Job? = null
 
     private val _periodAutoAdvanceState = MutableStateFlow(PeriodAutoAdvanceState())
     val periodAutoAdvanceState: StateFlow<PeriodAutoAdvanceState> = _periodAutoAdvanceState.asStateFlow()
@@ -300,7 +321,10 @@ object BenchSessionCoordinator {
                     val prevRealEnabled = _settings.value.isRealProgramEnabled
                     val prevFrozen = _settings.value.frozenDates
                     val today = timeProvider.currentLocalDate()
-                    if (loadedSettings.lastPsychologyUnlockDate.isNotEmpty() &&
+                    if (isRecoveryBlocked()) {
+                        // До завершения проверки не перезаписываем пользовательские настройки.
+                        _settings.value = loadedSettings
+                    } else if (loadedSettings.lastPsychologyUnlockDate.isNotEmpty() &&
                         loadedSettings.lastPsychologyUnlockDate != today &&
                         loadedSettings.unlockedPsychologyTilesCount < 100
                     ) {
@@ -321,14 +345,28 @@ object BenchSessionCoordinator {
                     phaseEngine.isMetronomeEnabled = _settings.value.metronomeEnabled
                     phaseEngine.preparationDurationMs = _settings.value.preparationDurationSeconds * 1_000L
                     refreshHardwareStatus()
-                    if (prevRealEnabled != _settings.value.isRealProgramEnabled || prevFrozen != _settings.value.frozenDates) {
+                    if (!isRecoveryBlocked() &&
+                        (prevRealEnabled != _settings.value.isRealProgramEnabled || prevFrozen != _settings.value.frozenDates)
+                    ) {
                         refreshDailySlotsAsync()
                     }
                 }
             }
 
-            coordinatorScope.launch {
-                initializePersistenceAndRecover(repo, storyRepo)
+            val pendingRecovery = backupManager.hasPendingJournalOnDisk() ||
+                DataManagementManager.isFullDeletionPending(appCtx)
+            if (pendingRecovery) {
+                // Автоматическая попытка восстановления выполняется один раз при запуске процесса.
+                _restoreRecoveryState.value = RestoreRecoveryState.CHECKING
+                restoreRecoveryJob = coordinatorScope.launch {
+                    initializePersistenceAndRecover(repo, storyRepo)
+                }
+            } else {
+                _restoreRecoveryState.value = RestoreRecoveryState.COMPLETED
+                _restoreRecoveryMessage.value = null
+                restoreRecoveryJob = coordinatorScope.launch {
+                    initializePersistenceAndRecover(repo, storyRepo)
+                }
             }
 
             refreshHardwareStatus()
@@ -339,13 +377,137 @@ object BenchSessionCoordinator {
         }
     }
 
+    /** Признак незавершённого восстановления или очистки: операции записи заблокированы. */
+    fun isRestoreRecoveryPending(): Boolean = _restoreRecoveryState.value != RestoreRecoveryState.COMPLETED
+
+    private fun isRecoveryBlocked(): Boolean = isRestoreRecoveryPending()
+
+    private fun recoveryBlockedReason(): String? = when (_restoreRecoveryState.value) {
+        RestoreRecoveryState.REQUIRES_ATTENTION ->
+            "Прерванное восстановление данных требует внимания. Нажмите «Повторить восстановление»."
+        RestoreRecoveryState.CHECKING,
+        RestoreRecoveryState.IN_PROGRESS ->
+            "Дождитесь завершения проверки и восстановления данных после прошлого запуска."
+        RestoreRecoveryState.COMPLETED -> null
+    }
+
+    fun retryRestoreRecovery() {
+        if (_restoreRecoveryState.value != RestoreRecoveryState.REQUIRES_ATTENTION) return
+        if (restoreRecoveryJob?.isActive == true) return
+        if (phaseEngine.currentSnapshot().isActiveOrPaused) {
+            _restoreRecoveryMessage.value =
+                "Завершите или остановите тренировку перед повторным восстановлением данных."
+            return
+        }
+        val repo = persistenceRepository ?: return
+        val story = storyRepository ?: return
+        _restoreRecoveryState.value = RestoreRecoveryState.IN_PROGRESS
+        _restoreRecoveryMessage.value = "Повторная проверка и восстановление данных…"
+        restoreRecoveryJob = coordinatorScope.launch {
+            if (performStartupRecovery()) {
+                if (!userDataInitialized) {
+                    loadInitialUserData(repo, story)
+                }
+                _backupErrorMessage.value = null
+            }
+        }
+    }
+
     private suspend fun initializePersistenceAndRecover(
         repo: WorkoutPersistenceRepository,
         storyRepo: StoryRepository
     ) {
+        if (userDataInitialized) return
+        if (!performStartupRecovery()) return
+        loadInitialUserData(repo, storyRepo)
+    }
+
+    /**
+     * Проверка при запуске и однократное восстановление. Возвращает true только после разрешения
+     * всех незавершённых операций; иначе переводит экран в REQUIRES_ATTENTION и блокирует запись.
+     */
+    private suspend fun performStartupRecovery(): Boolean {
+        val appCtx = appContext ?: return false
         try {
-            runCatching { backupRestoreManager?.recoverInterruptedRestore() }
-                .onFailure { appendLog("RESTORE_RECOVERY", "Автоматическое восстановление после прерванного восстановления не завершено") }
+            val deletionPending = DataManagementManager.isFullDeletionPending(appCtx)
+            val journalPending = backupRestoreManager?.hasPendingJournalOnDisk() == true
+            if (!deletionPending && !journalPending) {
+                _restoreRecoveryState.value = RestoreRecoveryState.COMPLETED
+                _restoreRecoveryMessage.value = null
+                return true
+            }
+            _restoreRecoveryState.value = RestoreRecoveryState.IN_PROGRESS
+            _restoreRecoveryMessage.value = "Проверка и восстановление данных…"
+
+            if (deletionPending) {
+                val manager = dataManagementManager ?: return failRecovery(
+                    "Не удалось завершить полное удаление данных: хранилище ещё не готово. Повторите попытку."
+                )
+                val result = manager.resumePendingFullDeletionIfNeeded()
+                if (result != null && result.isFailure) {
+                    val err = result.exceptionOrNull()
+                    return failRecovery(
+                        "Не удалось завершить полное удаление данных: ${err?.message ?: "неизвестный сбой"}. Повторите попытку."
+                    )
+                }
+                if (result != null) {
+                    appendLog("DATA_DELETE", "Завершена отложенная полная очистка локальных данных")
+                }
+            }
+
+            if (journalPending || backupRestoreManager?.hasPendingJournalOnDisk() == true) {
+                val manager = backupRestoreManager ?: return failRecovery(
+                    "Не удалось проверить журнал восстановления: менеджер ещё не готов. Повторите попытку."
+                )
+                val outcome = manager.recoverInterruptedRestore()
+                when (outcome.status) {
+                    BackupRestoreManager.JournalRecoveryStatus.NONE -> Unit
+                    BackupRestoreManager.JournalRecoveryStatus.RECOVERED -> appendLog(
+                        "RESTORE_RECOVERY",
+                        "Выполнен аварийный откат прерванного восстановления данных"
+                    )
+                    BackupRestoreManager.JournalRecoveryStatus.COMPLETED -> appendLog(
+                        "RESTORE_RECOVERY",
+                        "Очищены остатки уже завершённого восстановления данных"
+                    )
+                    BackupRestoreManager.JournalRecoveryStatus.REQUIRES_ATTENTION -> return failRecovery(
+                        outcome.messageRu
+                            ?: "Прерванное восстановление требует внимания. Текущие данные сохранены; повторите попытку."
+                    )
+                }
+            }
+
+            _restoreRecoveryState.value = RestoreRecoveryState.COMPLETED
+            _restoreRecoveryMessage.value = null
+            return true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            return failRecovery(
+                "Не удалось проверить данные после прошлого запуска: ${e.message ?: "неизвестный сбой"}. Повторите попытку."
+            )
+        }
+    }
+
+    private fun failRecovery(message: String): Boolean {
+        _restoreRecoveryState.value = RestoreRecoveryState.REQUIRES_ATTENTION
+        _restoreRecoveryMessage.value = message
+        appendLog("RESTORE_RECOVERY", "Восстановление требует внимания: ${message.take(160)}")
+        return false
+    }
+
+    private suspend fun loadInitialUserData(
+        repo: WorkoutPersistenceRepository,
+        storyRepo: StoryRepository
+    ) {
+        if (userDataInitialized) return
+        userDataInitialized = true
+        initialDataLoaded = false
+        try {
+            // После восстановления загружаем актуальные настройки без записи в хранилище.
+            _settings.value = preferencesRepository?.signalSettingsFlow?.first() ?: _settings.value
+            phaseEngine.isMetronomeEnabled = _settings.value.metronomeEnabled
+            phaseEngine.preparationDurationMs = _settings.value.preparationDurationSeconds * 1_000L
             runCatching { backupRestoreManager?.cleanupTemporaryFiles() }
             val isDemo = isCurrentModeDemo()
             val slots = repo.getOrCreateDailySlots(
@@ -428,12 +590,16 @@ object BenchSessionCoordinator {
                 }
             }
             _databaseErrorMessage.value = null
+            initialDataLoaded = true
         } catch (e: Exception) {
             val errMsg = "Ошибка локальной базы данных: ${e.javaClass.simpleName}. Данные сессии защищены в памяти."
             _databaseErrorMessage.value = errMsg
             appendLog("DB_ERR", errMsg)
+            userDataInitialized = false
         }
     }
+
+    internal fun isInitialDataLoadedForTests(): Boolean = initialDataLoaded
 
     private fun isCurrentModeDemo(): Boolean {
         return _isZeroSlotDemoMode.value
@@ -470,9 +636,11 @@ object BenchSessionCoordinator {
     }
 
     fun refreshDailySlotsAsync() {
+        if (isRecoveryBlocked()) return
         val repo = persistenceRepository ?: return
         coordinatorScope.launch {
             try {
+                if (isRecoveryBlocked()) return@launch
                 val isDemo = isCurrentModeDemo()
                 val slots = repo.getOrCreateDailySlots(
                     localDate = activeDateKey(),
@@ -542,6 +710,7 @@ object BenchSessionCoordinator {
     }
 
     fun toggleFreezeDate(localDate: String) {
+        if (isRecoveryBlocked()) return
         val currentFrozen = _settings.value.frozenDates
         val updatedFrozen = if (localDate in currentFrozen) {
             currentFrozen - localDate
@@ -563,6 +732,7 @@ object BenchSessionCoordinator {
     }
 
     fun rateLastCompletedSlotDifficulty(difficulty: WorkoutDifficulty?) {
+        if (isRecoveryBlocked()) return
         val slotId = _engineSnapshot.value.slotId ?: return
         val repo = persistenceRepository ?: return
         _lastCompletedSlotDifficulty.value = difficulty
@@ -575,6 +745,7 @@ object BenchSessionCoordinator {
     }
 
     fun prepareMarkdownImportFromUri(context: Context, uri: Uri) {
+        if (isRecoveryBlocked()) return
         val repo = storyRepository ?: return
         coordinatorScope.launch {
             try {
@@ -609,6 +780,7 @@ object BenchSessionCoordinator {
     }
 
     fun prepareMarkdownImportBytes(rawBytes: ByteArray, fileName: String) {
+        if (isRecoveryBlocked()) return
         val repo = storyRepository ?: return
         coordinatorScope.launch {
             _storyState.value = repo.prepareImportPreview(rawBytes = rawBytes, fileName = fileName)
@@ -616,6 +788,7 @@ object BenchSessionCoordinator {
     }
 
     fun updateImportPreviewHeadingLevels(actHeadingLevel: Int, chapterHeadingLevel: Int) {
+        if (isRecoveryBlocked()) return
         val repo = storyRepository ?: return
         coordinatorScope.launch {
             _storyState.value = repo.updatePreviewHeadingLevels(actHeadingLevel, chapterHeadingLevel)
@@ -623,6 +796,7 @@ object BenchSessionCoordinator {
     }
 
     fun confirmPendingMarkdownImport() {
+        if (isRecoveryBlocked()) return
         val repo = storyRepository ?: return
         coordinatorScope.launch {
             val state = repo.confirmPendingImport()
@@ -644,6 +818,7 @@ object BenchSessionCoordinator {
     }
 
     fun importNeutralTestMarkdown() {
+        if (isRecoveryBlocked()) return
         val repo = storyRepository ?: return
         coordinatorScope.launch {
             val state = repo.importNeutralTestSample()
@@ -705,6 +880,7 @@ object BenchSessionCoordinator {
     }
 
     fun removeImportedBook() {
+        if (isRecoveryBlocked()) return
         val repo = storyRepository ?: return
         coordinatorScope.launch {
             _storyState.value = repo.removeImportedBook()
@@ -715,6 +891,7 @@ object BenchSessionCoordinator {
     // --- Резервное копирование и атомарное восстановление данных (v1.2 + этап 4.3) ---
 
     private fun backupOperationBlockedMessage(): String? = when {
+        isRecoveryBlocked() -> recoveryBlockedReason()
         phaseEngine.currentSnapshot().isActiveOrPaused ->
             "Нельзя выполнять операции с копией во время активной или приостановленной тренировки. Завершите или остановите подход."
         _dataOperationInProgress.value -> "Дождитесь завершения операции с личными данными."
@@ -833,6 +1010,10 @@ object BenchSessionCoordinator {
     }
 
     fun submitBackupPassword(password: CharArray) {
+        recoveryBlockedReason()?.let {
+            _backupErrorMessage.value = it
+            return
+        }
         val uri = pendingInspectUri ?: return
         if (_backupOperationInProgress.value) return
         val manager = backupRestoreManager ?: return
@@ -894,6 +1075,10 @@ object BenchSessionCoordinator {
     }
 
     fun confirmPendingRestore(context: Context) {
+        recoveryBlockedReason()?.let {
+            _backupErrorMessage.value = it
+            return
+        }
         if (phaseEngine.currentSnapshot().isActiveOrPaused) {
             _backupErrorMessage.value = "Нельзя восстанавливать данные во время активной тренировки."
             return
@@ -974,6 +1159,7 @@ object BenchSessionCoordinator {
         outputStream: OutputStream,
         options: BackupCreationOptions = BackupCreationOptions(),
     ): Result<BackupManifest> {
+        recoveryBlockedReason()?.let { return Result.failure(IllegalStateException(it)) }
         val manager = backupRestoreManager ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
         return manager.createBackup(outputStream, options = options)
     }
@@ -983,6 +1169,7 @@ object BenchSessionCoordinator {
         sizeBytes: Long = 0L,
         password: CharArray? = null,
     ): Result<BackupPreviewInfo> {
+        recoveryBlockedReason()?.let { return Result.failure(IllegalStateException(it)) }
         val manager = backupRestoreManager ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
         return manager.inspectBackup(inputStream, sizeBytes, password)
     }
@@ -991,6 +1178,7 @@ object BenchSessionCoordinator {
         inputStream: InputStream,
         password: CharArray? = null,
     ): Result<BackupManifest> {
+        recoveryBlockedReason()?.let { return Result.failure(IllegalStateException(it)) }
         val manager = backupRestoreManager ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
         val active = phaseEngine.currentSnapshot().isActiveOrPaused
         val res = manager.restoreBackup(inputStream, isWorkoutActiveOrPaused = active, password = password)
@@ -1000,9 +1188,25 @@ object BenchSessionCoordinator {
         return res
     }
 
+    /** Проверка запуска восстановления в изолированном тесте без перезапуска процесса. */
+    internal suspend fun runStartupRecoveryForTests(): Boolean {
+        val ready = performStartupRecovery()
+        if (ready && !userDataInitialized) {
+            val repo = persistenceRepository
+            val story = storyRepository
+            if (repo != null && story != null) loadInitialUserData(repo, story)
+        }
+        return ready
+    }
+
     // --- Управление личными данными (этап 4.3) ---
 
     fun deleteUserData(category: DataCategory, authorized: Boolean) {
+        recoveryBlockedReason()?.let {
+            _dataOperationError.value = it
+            _dataOperationMessage.value = null
+            return
+        }
         if (!authorized) {
             _dataOperationError.value = "Для удаления данных требуется системное подтверждение личности."
             _dataOperationMessage.value = null
@@ -1103,6 +1307,7 @@ object BenchSessionCoordinator {
 
     @Synchronized
     private fun persistCheckpointAsync(snapshot: PhaseEngineSnapshot, trigger: CheckpointTrigger) {
+        if (isRecoveryBlocked()) return
         val repo = persistenceRepository ?: return
         if (trigger == CheckpointTrigger.COMPLETE) {
             _lastCompletedSlotDifficulty.value = null
@@ -1277,6 +1482,7 @@ object BenchSessionCoordinator {
     }
 
     fun updateSettings(transform: (BenchSignalSettings) -> BenchSignalSettings) {
+        if (isRecoveryBlocked()) return
         val previous = _settings.value
         val updated = normalizeUpdatedSettings(previous, transform(previous))
         if (previous.isRealProgramEnabled != updated.isRealProgramEnabled &&
@@ -1462,6 +1668,7 @@ object BenchSessionCoordinator {
         newRestBetweenSetsMs: Long = 15_000L,
         scope: com.example.data.MandatoryRepetitionsSaveScope
     ) {
+        if (isRecoveryBlocked()) return
         val repo = persistenceRepository ?: return
         val clampedContractionMs = newContractionMs.coerceIn(1_000L, 120_000L)
         val clampedRelaxationMs = newRelaxationMs.coerceIn(1_000L, 120_000L)
@@ -1557,6 +1764,7 @@ object BenchSessionCoordinator {
 
     @Synchronized
     fun startDemoSession(series: Boolean = false): Boolean {
+        if (isRecoveryBlocked()) return false
         if (phaseEngine.currentSnapshot().isActiveOrPaused) return false
         val statusBeforeStart = phaseEngine.currentSnapshot().status
         val autoNextCandidate = _periodAutoAdvanceState.value.nextSlot
@@ -1631,6 +1839,7 @@ object BenchSessionCoordinator {
     // --- Продвинутый конструктор тренировок (управление и запуск) ---
 
     fun saveCustomProgram(program: com.example.domain.CustomWorkoutProgram) {
+        if (isRecoveryBlocked()) return
         val repo = persistenceRepository ?: return
         coordinatorScope.launch {
             repo.saveCustomProgram(program)
@@ -1641,6 +1850,7 @@ object BenchSessionCoordinator {
     }
 
     fun deleteCustomProgram(id: String) {
+        if (isRecoveryBlocked()) return
         val repo = persistenceRepository ?: return
         coordinatorScope.launch {
             repo.deleteCustomProgram(id)
@@ -1661,6 +1871,7 @@ object BenchSessionCoordinator {
     }
 
     fun reorderCustomPrograms(reordered: List<com.example.domain.CustomWorkoutProgram>) {
+        if (isRecoveryBlocked()) return
         val repo = persistenceRepository ?: return
         coordinatorScope.launch {
             reordered.forEachIndexed { index, prog ->
@@ -1673,6 +1884,7 @@ object BenchSessionCoordinator {
 
     @Synchronized
     fun startCustomProgramSession(program: com.example.domain.CustomWorkoutProgram): Boolean {
+        if (isRecoveryBlocked()) return false
         clearPeriodAutoAdvanceState()
         val currentStatus = phaseEngine.currentSnapshot().status
         if (currentStatus == RunStatus.COMPLETED || currentStatus == RunStatus.STOPPED) {
@@ -1723,6 +1935,7 @@ object BenchSessionCoordinator {
     }
 
     fun saveFreeTemplate(template: FreeIntervalTemplateEntity) {
+        if (isRecoveryBlocked()) return
         val repo = persistenceRepository ?: return
         coordinatorScope.launch {
             repo.saveFreeTemplate(template)
@@ -1741,6 +1954,7 @@ object BenchSessionCoordinator {
         setsCountOverride: Int? = null,
         restBetweenSetsMsOverride: Long? = null
     ): Boolean {
+        if (isRecoveryBlocked()) return false
         clearPeriodAutoAdvanceState()
         val currentStatus = phaseEngine.currentSnapshot().status
         if (currentStatus == RunStatus.COMPLETED || currentStatus == RunStatus.STOPPED) {
@@ -1827,6 +2041,7 @@ object BenchSessionCoordinator {
      */
     @Synchronized
     fun startStreakRescueBlitzSession(): Boolean {
+        if (isRecoveryBlocked()) return false
         clearPeriodAutoAdvanceState()
         val currentStatus = phaseEngine.currentSnapshot().status
         if (currentStatus == RunStatus.COMPLETED || currentStatus == RunStatus.STOPPED) {

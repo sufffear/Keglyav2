@@ -53,6 +53,7 @@ internal object OporaReminder {
 /** Старый будильник «Опоры»: доставка при срабатывании и перепланирование по системным событиям. */
 class OporaReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (com.example.data.RestoreRecoveryGate.hasPendingRecoveryOrCleanup(context)) return
         if (intent.action == null) OporaReminder.deliver(context)
         else OporaReminder.schedule(context)
     }

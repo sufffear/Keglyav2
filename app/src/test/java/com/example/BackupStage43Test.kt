@@ -454,7 +454,7 @@ class BackupStage43Test {
         // До восстановления на следующем запуске часть внешних хранилищ могла уже измениться.
         // Восстанавливаем согласованное состояние и проверяем данные устройства.
         val recovered = manager().recoverInterruptedRestore()
-        assertTrue(recovered)
+        assertEquals(BackupRestoreManager.JournalRecoveryStatus.RECOVERED, recovered.status)
         assertFalse(File(context.filesDir, "restore_journal/journal.json").exists())
         assertEquals(listOf("device_plan"), dao.getRealTrainingPlans().map { it.id })
         assertTrue(prefs.signalSettingsFlow.first().soundEnabled)

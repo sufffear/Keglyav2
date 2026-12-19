@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.BackupCreationOptions
+import com.example.data.BackupRestoreManager
 import com.example.data.BenchSignalSettings
 import com.example.data.CustomProgramEntity
 import com.example.data.DataCategory
@@ -49,6 +51,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -76,6 +80,8 @@ class DataManagementTest {
         context.getSharedPreferences("opora_week", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences(ReminderStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences(AppSecurityStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        context.getSharedPreferences("velaris_data_cleanup", Context.MODE_PRIVATE).edit().clear().commit()
+        File(context.filesDir, "restore_journal").deleteRecursively()
         AppSecurityStore.resetInMemoryForTests()
         AppLockSession.resetProcessForTests()
     }
@@ -210,7 +216,8 @@ class DataManagementTest {
         AppSecurityStore.setBlockScreenshots(true)
         assertTrue(File(context.filesDir, "imported_books/active_novel_source.md").exists())
 
-        assertTrue(manager.deleteCategory(DataCategory.ALL_LOCAL_DATA).isSuccess)
+        val allDeleted = manager.deleteCategory(DataCategory.ALL_LOCAL_DATA)
+        assertTrue("Полное удаление должно завершиться: ${allDeleted.exceptionOrNull()}", allDeleted.isSuccess)
         val dao = db.velarisDao()
         assertTrue(dao.getRealTrainingPlans().isEmpty())
         assertTrue(dao.getRealPlanAssignments().isEmpty())
@@ -260,5 +267,102 @@ class DataManagementTest {
         assertEquals(60, AppSecurityStore.current().autoLockTimeoutSeconds)
         AppLockSession.resetForTests(AppSecuritySettings(lockEnabled = true))
         assertTrue("Новый процесс с включённой защитой стартует заблокированным", AppLockSession.locked.value)
+    }
+
+    @Test fun fullDeletionRemovesStaleJournalAndCacheSoOldDataCannotReturn() = runBlocking {
+        seedAll()
+        val clock = SystemTimeProvider()
+        val backupManager = BackupRestoreManager(context, db.velarisDao(), prefs, storyRepo, clock)
+        val archive = ByteArrayOutputStream().also { out ->
+            backupManager.createBackup(out, options = BackupCreationOptions()).getOrThrow()
+        }.toByteArray()
+        val crashing = BackupRestoreManager(context, db.velarisDao(), prefs, storyRepo, clock)
+        crashing.afterExternalWritesHookForTests = { throw Error("simulated process death") }
+        try {
+            crashing.restoreBackup(ByteArrayInputStream(archive), false)
+        } catch (_: Error) {
+            // Журнал с прежними личными данными остался на диске.
+        } finally {
+            crashing.afterExternalWritesHookForTests = null
+        }
+        val journalFile = File(context.filesDir, "restore_journal/journal.json")
+        assertTrue("Журнал восстановления создан до удаления данных", journalFile.isFile)
+        val tempDir = File(context.cacheDir, "velaris_restore_work_stale")
+        tempDir.mkdirs()
+        File(tempDir, "book_source.md").writeText("временная копия книги")
+        val cacheTemp = File(context.cacheDir, "velaris_decrypted_stale.zip")
+        cacheTemp.writeText("временный расшифрованный архив")
+
+        AppSecurityStore.init(context)
+        AppSecurityStore.setLockEnabled(true)
+        AppSecurityStore.setHideRecentApps(true)
+        val deleted = manager.deleteCategory(DataCategory.ALL_LOCAL_DATA)
+        assertTrue("Удаление: ${deleted.exceptionOrNull()}", deleted.isSuccess)
+
+        assertFalse("Устаревший журнал не должен пережить полное удаление", journalFile.exists())
+        assertFalse(File(context.filesDir, "restore_journal").exists())
+        assertFalse(tempDir.exists())
+        assertFalse(cacheTemp.exists())
+        assertFalse(DataManagementManager.isFullDeletionPending(context))
+        val recovery = backupManager.recoverInterruptedRestore()
+        assertEquals(BackupRestoreManager.JournalRecoveryStatus.NONE, recovery.status)
+        assertTrue("Старые данные не восстанавливаются из устаревшего журнала",
+            db.velarisDao().getRealTrainingPlans().isEmpty())
+        assertTrue(db.velarisDao().getRealWorkoutCompletions().isEmpty())
+        assertNull(db.velarisDao().getActiveNovel())
+        assertNull(context.getSharedPreferences("opora_week", Context.MODE_PRIVATE).getString("note_opora-5", null))
+        assertTrue(AppSecurityStore.current().lockEnabled)
+    }
+
+    @Test fun fullDeletionPartialFailureKeepsMarkerAndResumesAfterRestart() = runBlocking {
+        seedAll()
+        AppSecurityStore.init(context)
+        AppSecurityStore.setBlockScreenshots(true)
+        val booksDir = File(context.filesDir, "imported_books")
+        val extra = File(booksDir, "extra.tmp").apply { writeText("остаток") }
+        val blocked = manager
+        blocked.fileDeleteHookForTests = { file -> file.name != "extra.tmp" }
+        val first = blocked.deleteCategory(DataCategory.ALL_LOCAL_DATA)
+        blocked.fileDeleteHookForTests = null
+        assertTrue("Частичный сбой должен быть возвращён как ошибка", first.isFailure)
+        assertTrue("Признак незавершённой очистки сохранён", DataManagementManager.isFullDeletionPending(context))
+        assertTrue("Неудалённый остаток ещё существует", extra.exists())
+        assertTrue("Данные, которые удалось удалить, не остаются",
+            db.velarisDao().getRealTrainingPlans().isEmpty())
+        assertTrue(context.getSharedPreferences("opora_week", Context.MODE_PRIVATE).all.isEmpty())
+        assertTrue("Защита входа сохраняется при частичном удалении", AppSecurityStore.current().blockScreenshots)
+
+        // Имитация нового процесса: новый экземпляр менеджера продолжает безопасную очистку.
+        val resumed = DataManagementManager(context, db.velarisDao(), prefs, storyRepo)
+            .resumePendingFullDeletionIfNeeded()
+        assertNotNull(resumed)
+        assertTrue("Повтор после перезапуска: ${resumed?.exceptionOrNull()}", resumed?.isSuccess == true)
+        assertFalse(extra.exists())
+        assertFalse(booksDir.exists())
+        assertFalse(DataManagementManager.isFullDeletionPending(context))
+        assertTrue(AppSecurityStore.current().blockScreenshots)
+    }
+
+    @Test fun fullDeletionReportsImportedBookFailureAndCanBeRetried() = runBlocking {
+        seedAll()
+        val novel = db.velarisDao().getActiveNovel()!!
+        val blockedDir = File(context.filesDir, "blocked_book_dir").apply { mkdirs() }
+        val inside = File(blockedDir, "non_empty.txt").apply { writeText("незавершённая книга") }
+        db.velarisDao().upsertImportedNovel(novel.copy(internalFilePath = blockedDir.absolutePath))
+
+        val failed = manager.deleteCategory(DataCategory.ALL_LOCAL_DATA)
+        assertTrue(failed.isFailure)
+        assertTrue("Ошибка книги не потеряна: ${failed.exceptionOrNull()?.message}",
+            failed.exceptionOrNull()?.message.orEmpty().contains("импортированная книга"))
+        assertTrue(DataManagementManager.isFullDeletionPending(context))
+
+        // Убираем причину сбоя и повторяем очистку через новый запуск.
+        inside.delete()
+        blockedDir.delete()
+        val resumed = DataManagementManager(context, db.velarisDao(), prefs, storyRepo)
+            .resumePendingFullDeletionIfNeeded()
+        assertTrue("Повторное удаление: ${resumed?.exceptionOrNull()}", resumed?.isSuccess == true)
+        assertFalse(DataManagementManager.isFullDeletionPending(context))
+        assertNull(db.velarisDao().getActiveNovel())
     }
 }

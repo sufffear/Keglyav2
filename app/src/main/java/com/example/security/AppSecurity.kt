@@ -228,9 +228,11 @@ object AppLockSession {
         fromAuthDialog: Boolean = isAuthDialogActive(),
     ) {
         synchronized(lock) {
-            if (isChangingConfigurations || fromAuthDialog) return
+            if (isChangingConfigurations) return
             if (!settings.lockEnabled) return
-            backgroundedAtElapsedMs = nowElapsedMs
+            // Время в фоне учитывается и при открытом системном диалоге: сворачивание
+            // приложения во время подтверждения не должно пропускать автоматическую блокировку.
+            if (backgroundedAtElapsedMs == null) backgroundedAtElapsedMs = nowElapsedMs
         }
     }
 
@@ -255,6 +257,7 @@ object AppLockSession {
         if (!settings.lockEnabled) return
         synchronized(lock) {
             unlockedInProcess = false
+            backgroundedAtElapsedMs = null
             _locked.value = true
         }
     }

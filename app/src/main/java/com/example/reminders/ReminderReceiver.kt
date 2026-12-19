@@ -10,6 +10,10 @@ import kotlinx.coroutines.launch
 /** Приём будильников напоминаний, действий уведомлений и системных событий перепланирования. */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        if (com.example.data.RestoreRecoveryGate.hasPendingRecoveryOrCleanup(context)) {
+            // Журнал восстановления или незавершённая очистка обрабатываются при следующем запуске приложения.
+            return
+        }
         val action = intent?.action.orEmpty()
         if (action.startsWith(REMINDER_ACTION_FIRE) ||
             action == REMINDER_ACTION_SNOOZE ||

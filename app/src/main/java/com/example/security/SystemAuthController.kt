@@ -1,5 +1,6 @@
 package com.example.security
 
+import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
@@ -10,6 +11,8 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import com.example.R
 
 /** Доступные на устройстве системные способы подтверждения личности. */
@@ -49,8 +52,12 @@ fun describeSystemAuth(context: Context): SystemAuthInfo {
 
 /**
  * Единая обёртка системного подтверждения личности без хранения биометрии или PIN-кодов.
- * Использует AndroidX Biometric на поддерживаемых версиях и системный Keyguard-диалог
- * для PIN/графического ключа/пароля и старых версий Android (24–27).
+ *
+ * Владение запросом привязано к жизненному циклу Activity. При пересоздании окна или
+ * уничтожении Activity ожидающий запрос безопасно отменяется: ссылки на старые callback
+ * очищаются, системный диалог биометрии отменяется, authDialogActive сбрасывается.
+ * AndroidX ActivityResult для Keyguard восстанавливает доставку результата, но без
+ * подтверждённого активного запроса устаревший результат игнорируется.
  */
 class SystemAuthController(private val activity: FragmentActivity) {
     private var pendingSuccess: (() -> Unit)? = null
@@ -58,23 +65,67 @@ class SystemAuthController(private val activity: FragmentActivity) {
     private var pendingForceCredential = false
     private var biometricPromptActive = false
     private var keyguardPending = false
+    private var activeBiometricPrompt: BiometricPrompt? = null
+
+    @Volatile
+    private var released = false
+
+    private val lifecycleObserver = object : DefaultLifecycleObserver {
+        override fun onDestroy(owner: LifecycleOwner) {
+            release()
+        }
+    }
 
     private val credentialLauncher: ActivityResultLauncher<Intent> =
         activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (!keyguardPending) return@registerForActivityResult
-            keyguardPending = false
-            if (result.resultCode == android.app.Activity.RESULT_OK) {
-                finishSuccess()
-            } else {
-                finishFailure("Подтверждение отменено.")
-            }
+            handleKeyguardResult(result.resultCode)
         }
+
+    internal fun handleKeyguardResultForTests(resultCode: Int) {
+        handleKeyguardResult(resultCode)
+    }
+
+    private fun handleKeyguardResult(resultCode: Int) {
+        if (released) return
+        if (!keyguardPending) {
+            // Результат отменённого пересозданием запроса не должен считаться успехом.
+            AppLockSession.setAuthDialogActive(false)
+            return
+        }
+        keyguardPending = false
+        if (resultCode == Activity.RESULT_OK) {
+            finishSuccess()
+        } else {
+            finishFailure("Подтверждение отменено. Повторите попытку.")
+        }
+    }
+
+    init {
+        activity.lifecycle.addObserver(lifecycleObserver)
+    }
+
+    fun hasPendingRequest(): Boolean =
+        pendingSuccess != null || pendingFailure != null || biometricPromptActive || keyguardPending
+
+    internal fun isBiometricPromptActiveForTests(): Boolean = biometricPromptActive
+
+    /** Тестовый хук для подмены системного Intent подтверждения в Robolectric. */
+    @Volatile
+    internal var credentialIntentFactoryForTests: (() -> Intent?)? = null
+
+    /** Тестовый хук запуска Intent подтверждения (обходит ограничение requestCode Robolectric). */
+    @Volatile
+    internal var credentialLaunchOverrideForTests: ((Intent) -> Unit)? = null
 
     fun request(
         forceDeviceCredential: Boolean = false,
         onSuccess: () -> Unit,
         onFailure: (String) -> Unit,
     ) {
+        if (released || activity.isFinishing || activity.isDestroyed) {
+            onFailure("Системное подтверждение недоступно: экран приложения пересоздаётся. Повторите попытку.")
+            return
+        }
         if (biometricPromptActive || keyguardPending) {
             onFailure("Системное подтверждение уже запрошено.")
             return
@@ -99,18 +150,26 @@ class SystemAuthController(private val activity: FragmentActivity) {
     }
 
     private fun launchBiometricPrompt(useDeviceCredentialCombo: Boolean) {
+        if (released || activity.isFinishing || activity.isDestroyed) {
+            finishFailure("Системное подтверждение отменено: экран приложения пересоздаётся. Повторите попытку.")
+            return
+        }
         try {
             val prompt = BiometricPrompt(
                 activity,
                 ContextCompat.getMainExecutor(activity),
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        if (released || !biometricPromptActive) return
                         biometricPromptActive = false
+                        activeBiometricPrompt = null
                         finishSuccess()
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        if (released || !biometricPromptActive) return
                         biometricPromptActive = false
+                        activeBiometricPrompt = null
                         if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
                             val info = describeSystemAuth(activity)
                             if (info.hasDeviceCredential) {
@@ -144,12 +203,14 @@ class SystemAuthController(private val activity: FragmentActivity) {
                     builder.setNegativeButtonText("Отмена")
                 }
             }
+            activeBiometricPrompt = prompt
             biometricPromptActive = true
             prompt.authenticate(builder.build())
         } catch (e: Exception) {
+            activeBiometricPrompt = null
             biometricPromptActive = false
             val info = describeSystemAuth(activity)
-            if (pendingForceCredential.not() && info.hasDeviceCredential && !useDeviceCredentialCombo) {
+            if (!pendingForceCredential && info.hasDeviceCredential && !useDeviceCredentialCombo) {
                 launchDeviceCredential(info)
             } else {
                 finishFailure("Не удалось открыть системное подтверждение: ${e.message ?: "ошибка"}")
@@ -158,12 +219,16 @@ class SystemAuthController(private val activity: FragmentActivity) {
     }
 
     private fun launchDeviceCredential(info: SystemAuthInfo) {
+        if (released || activity.isFinishing || activity.isDestroyed) {
+            finishFailure("Системное подтверждение отменено: экран приложения пересоздаётся. Повторите попытку.")
+            return
+        }
         if (!info.hasDeviceCredential) {
             finishFailure("На устройстве не настроен PIN-код, графический ключ или пароль.")
             return
         }
         val keyguard = activity.getSystemService(KeyguardManager::class.java)
-        val intent = runCatching {
+        val intent = credentialIntentFactoryForTests?.invoke() ?: runCatching {
             keyguard?.createConfirmDeviceCredentialIntent(
                 activity.getString(R.string.app_name),
                 "Подтвердите личность",
@@ -175,7 +240,12 @@ class SystemAuthController(private val activity: FragmentActivity) {
         }
         keyguardPending = true
         try {
-            credentialLauncher.launch(intent)
+            val launchOverride = credentialLaunchOverrideForTests
+            if (launchOverride != null) {
+                launchOverride(intent)
+            } else {
+                credentialLauncher.launch(intent)
+            }
         } catch (e: Exception) {
             keyguardPending = false
             val fallbackInfo = describeSystemAuth(activity)
@@ -207,12 +277,20 @@ class SystemAuthController(private val activity: FragmentActivity) {
     }
 
     private fun finishSuccess() {
+        if (released) {
+            clearPending()
+            return
+        }
         val callback = pendingSuccess
         clearPending()
         callback?.invoke()
     }
 
     private fun finishFailure(message: String) {
+        if (released) {
+            clearPending()
+            return
+        }
         val callback = pendingFailure
         clearPending()
         callback?.invoke(message)
@@ -224,6 +302,25 @@ class SystemAuthController(private val activity: FragmentActivity) {
         pendingForceCredential = false
         biometricPromptActive = false
         keyguardPending = false
+        activeBiometricPrompt = null
         AppLockSession.setAuthDialogActive(false)
+    }
+
+    private fun release() {
+        if (released) return
+        released = true
+        val prompt = activeBiometricPrompt
+        activeBiometricPrompt = null
+        // Сначала очищаем состояние и authDialogActive, чтобы запоздавшие callback не
+        // считались успехом и не оставляли блокировку автоблокировки зависшей.
+        pendingSuccess = null
+        pendingFailure = null
+        pendingForceCredential = false
+        biometricPromptActive = false
+        keyguardPending = false
+        AppLockSession.setAuthDialogActive(false)
+        if (prompt != null) {
+            runCatching { prompt.cancelAuthentication() }
+        }
     }
 }

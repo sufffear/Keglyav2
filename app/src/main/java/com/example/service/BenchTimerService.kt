@@ -100,6 +100,13 @@ class BenchTimerService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         BenchSessionCoordinator.ensureInitialized(applicationContext)
+        if (com.example.data.RestoreRecoveryGate.hasPendingRecoveryOrCleanup(applicationContext) ||
+            BenchSessionCoordinator.isRestoreRecoveryPending()
+        ) {
+            // До разрешения прерванного восстановления/очистки не запускаем и не меняем тренировки.
+            if (!BenchSessionCoordinator.engineSnapshot.value.isActiveOrPaused) stopSelf()
+            return START_NOT_STICKY
+        }
 
         val actionRunId = intent?.getStringExtra(EXTRA_RUN_ID)
         val action = intent?.action?.substringBefore('#')

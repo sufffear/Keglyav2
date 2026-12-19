@@ -71,6 +71,13 @@ class BackupRestoreManager(
     @Volatile
     internal var afterExternalWritesHookForTests: (() -> Unit)? = null
 
+    @Volatile
+    internal var beforeRollbackHookForTests: (() -> Unit)? = null
+
+    /** Тестовый хук: возврат false имитирует ошибку удаления файла/каталога. */
+    @Volatile
+    internal var deleteFileHookForTests: ((File) -> Boolean)? = null
+
     private val validOporaIds: Set<String> by lazy {
         appContext.assets.open("opora-course.tsv").bufferedReader().useLines { lines ->
             readOporaCourse(lines).map { it.id }.toSet()
@@ -247,7 +254,9 @@ class BackupRestoreManager(
             try {
                 validated.preview.copy(archiveSizeBytes = archiveSizeBytes)
             } finally {
-                cleanupWorkDir(validated.workDir)
+                if (!cleanupWorkDir(validated.workDir)) {
+                    throw IllegalStateException("Не удалось удалить временные файлы проверки резервной копии.")
+                }
             }
         }
     }
@@ -333,45 +342,67 @@ class BackupRestoreManager(
                 ReminderScheduler.cancelAllNotifications(appContext)
                 ReminderScheduler.rescheduleAll(appContext)
             }
-            deleteJournal()
+            // Фиксируем завершение восстановления до очистки: сбой удаления журнала не должен
+            // запускать повторный ошибочный откат уже успешно восстановленных данных.
+            markJournalCompleted()
             journalWritten = false
+            cleanupJournalDir()
             Result.success(archive.manifest)
         } catch (e: Exception) {
+            var recoveryOutcome: JournalRecoveryOutcome? = null
             var recoveryFailure: Throwable? = null
             if (journalWritten) {
                 withContext(NonCancellable) {
-                    runCatching { recoverJournalLocked() }
-                        .onFailure { recoveryFailure = it }
+                    try {
+                        recoveryOutcome = recoverJournalLocked()
+                    } catch (t: Throwable) {
+                        recoveryFailure = t
+                        if (t is Error) throw t
+                    }
                 }
             }
             if (e is CancellationException) throw e
-            val failure = when {
-                recoveryFailure != null -> IllegalStateException(
-                    "Восстановление не завершено, аварийный откат отложен до следующего запуска. Сохраните исходный архив.",
-                    e,
-                ).apply { addSuppressed(recoveryFailure!!) }
-                else -> e
-            }
+            val requiresAttention = recoveryFailure != null ||
+                recoveryOutcome?.status == JournalRecoveryStatus.REQUIRES_ATTENTION
+            val failure = if (requiresAttention) {
+                val message = recoveryOutcome?.messageRu
+                    ?: "Аварийный откат восстановления не завершён. Данные и журнал сохранены для повторной попытки."
+                IllegalStateException(message, e).apply {
+                    recoveryFailure?.let(::addSuppressed)
+                }
+            } else e
             Result.failure(failure)
         } finally {
-            validated?.let { cleanupWorkDir(it.workDir) }
+            validated?.let {
+                if (!cleanupWorkDir(it.workDir)) {
+                    // Временный каталог будет очищен при следующем запуске cleanupTemporaryFiles.
+                }
+            }
         }
     }
 
+    fun hasPendingJournalOnDisk(): Boolean {
+        if (!journalDir.exists()) return false
+        val children = journalDir.listFiles() ?: return true
+        return children.isNotEmpty()
+    }
+
     /** Восстанавливает согласованное состояние, если прошлый процесс был завершён во время восстановления. */
-    suspend fun recoverInterruptedRestore(): Boolean = serialized {
+    suspend fun recoverInterruptedRestore(): JournalRecoveryOutcome = serialized {
         recoverJournalLocked()
     }
 
-    fun cleanupTemporaryFiles() {
+    fun cleanupTemporaryFiles(): Boolean {
+        var allDeleted = true
         cacheDir.listFiles()?.forEach { file ->
             if (file.name.startsWith("velaris_backup_plain_") ||
                 file.name.startsWith("velaris_decrypted_") ||
                 file.name.startsWith("velaris_restore_work_")
             ) {
-                runCatching { cleanupWorkDir(file) }
+                if (!cleanupWorkDir(file)) allDeleted = false
             }
         }
+        return allDeleted
     }
 
     private fun prefsSnapshotFrom(settings: BenchSignalSettings): BackupPreferencesSnapshot =
@@ -535,6 +566,7 @@ class BackupRestoreManager(
         val format = BackupCrypto.detectFormat(buffered)
         var encryptedTemp: File? = null
         val workDir = File(cacheDir, "velaris_restore_work_${UUID.randomUUID()}")
+        var primaryFailure: Throwable? = null
         try {
             val zipInput: InputStream = when (format) {
                 BackupContainerFormat.ZIP -> buffered
@@ -553,10 +585,18 @@ class BackupRestoreManager(
                 extractAndValidateZip(stream, workDir, isEncrypted)
             }
         } catch (e: Exception) {
-            cleanupWorkDir(workDir)
+            primaryFailure = e
+            if (!cleanupWorkDir(workDir)) {
+                e.addSuppressed(IllegalStateException("Не удалось удалить временный каталог проверки копии."))
+            }
             throw e
         } finally {
-            encryptedTemp?.delete()
+            encryptedTemp?.let { temp ->
+                if (temp.exists() && !temp.delete()) {
+                    val failure = IllegalStateException("Не удалось удалить временный расшифрованный файл копии.")
+                    if (primaryFailure != null) primaryFailure.addSuppressed(failure) else throw failure
+                }
+            }
         }
     }
 
@@ -793,107 +833,318 @@ class BackupRestoreManager(
     }
 
     private suspend fun writeJournal() {
-        cleanupWorkDir(journalDir)
-        check(journalDir.mkdirs()) { "Не удалось создать журнал восстановления." }
-
-        val settings = preferencesRepository.signalSettingsFlow.first()
-        val prefsJson = prefsSnapshotFrom(settings).toJson()
-        val activeNovel = dao.getActiveNovel()
-        val dbSnapshot = BackupDatabaseSnapshot(
-            plans = dao.getRealTrainingPlans(),
-            assignments = dao.getRealPlanAssignments(),
-            dailyPlans = dao.getRealDailyPlans(),
-            slots = dao.getRealDailySlots(),
-            runs = dao.getRealWorkoutRuns(),
-            completions = dao.getRealWorkoutCompletions(),
-            novel = activeNovel,
-            novelChapters = activeNovel?.let { dao.getNovelChapters(it.bookId) } ?: emptyList(),
-            novelBlocks = activeNovel?.let { dao.getNovelBlocksForBook(it.bookId) } ?: emptyList(),
-            novelReadingProgress = activeNovel?.let { dao.getNovelReadingProgress(it.bookId) },
-            freeTemplates = dao.getAllFreeTemplates(),
-            customPrograms = dao.getAllCustomPrograms(),
-        )
-        val oldBookExisted = targetBookFile.exists()
-        if (oldBookExisted) {
-            targetBookFile.copyTo(File(journalDir, JOURNAL_BOOK_FILE), overwrite = true)
+        // Не затираем предыдущий незавершённый или не очищенный журнал.
+        if (journalDir.exists()) {
+            val existing = journalDir.listFiles()
+            if (existing == null || existing.isNotEmpty()) {
+                throw IllegalStateException(
+                    "Найдена незавершённая предыдущая операция восстановления. Сначала завершите или проверьте её."
+                )
+            }
+            check(journalDir.delete()) { "Не удалось очистить пустой каталог журнала восстановления." }
         }
-        val oporaPrefs = appContext.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
-        val root = JSONObject()
-            .put("dbSnapshot", dbSnapshot.toJson())
-            .put("prefsSnapshot", prefsJson)
-            .put("oporaPrefs", encodePreferences(oporaPrefs))
-            .put("remindersState", ReminderStore.snapshotState(appContext))
-            .put("oldBookExisted", oldBookExisted)
-        val text = root.toString()
-        val temp = File(journalDir, "journal.json.tmp")
+        check(journalDir.mkdirs()) { "Не удалось создать журнал восстановления." }
+        try {
+            val settings = preferencesRepository.signalSettingsFlow.first()
+            val prefsJson = prefsSnapshotFrom(settings).toJson()
+            val activeNovel = dao.getActiveNovel()
+            val dbSnapshot = BackupDatabaseSnapshot(
+                plans = dao.getRealTrainingPlans(),
+                assignments = dao.getRealPlanAssignments(),
+                dailyPlans = dao.getRealDailyPlans(),
+                slots = dao.getRealDailySlots(),
+                runs = dao.getRealWorkoutRuns(),
+                completions = dao.getRealWorkoutCompletions(),
+                novel = activeNovel,
+                novelChapters = activeNovel?.let { dao.getNovelChapters(it.bookId) } ?: emptyList(),
+                novelBlocks = activeNovel?.let { dao.getNovelBlocksForBook(it.bookId) } ?: emptyList(),
+                novelReadingProgress = activeNovel?.let { dao.getNovelReadingProgress(it.bookId) },
+                freeTemplates = dao.getAllFreeTemplates(),
+                customPrograms = dao.getAllCustomPrograms(),
+            )
+            val dbJson = dbSnapshot.toJson()
+            val oldBookExisted = targetBookFile.exists()
+            var oldBookSize = 0L
+            var oldBookSha = ""
+            if (oldBookExisted) {
+                val journalBookFile = File(journalDir, JOURNAL_BOOK_FILE)
+                targetBookFile.copyTo(journalBookFile, overwrite = true)
+                val copiedBytes = journalBookFile.readBytes()
+                oldBookSize = copiedBytes.size.toLong()
+                oldBookSha = MarkdownNovelParser.computeSha256Hex(copiedBytes)
+                check(oldBookSize == targetBookFile.length()) {
+                    "Сохранённая копия книги в журнале не совпадает с исходным файлом."
+                }
+            }
+            val oporaPrefs = appContext.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
+            val oporaRaw = encodePreferences(oporaPrefs)
+            val remindersRaw = ReminderStore.snapshotState(appContext)
+            val root = JSONObject()
+                .put("journalVersion", JOURNAL_VERSION)
+                .put("dbSnapshot", dbJson)
+                .put("dbSnapshotSha256", MarkdownNovelParser.computeSha256Hex(dbJson.toByteArray(Charsets.UTF_8)))
+                .put("prefsSnapshot", prefsJson)
+                .put("prefsSnapshotSha256", MarkdownNovelParser.computeSha256Hex(prefsJson.toByteArray(Charsets.UTF_8)))
+                .put("oporaPrefs", oporaRaw)
+                .put("oporaPrefsSha256", MarkdownNovelParser.computeSha256Hex(oporaRaw.toByteArray(Charsets.UTF_8)))
+                .put("remindersState", remindersRaw)
+                .put("remindersStateSha256", MarkdownNovelParser.computeSha256Hex(remindersRaw.toByteArray(Charsets.UTF_8)))
+                .put("oldBookExisted", oldBookExisted)
+                .put("oldBookByteSize", oldBookSize)
+                .put("oldBookSha256", oldBookSha)
+            val text = root.toString()
+            val temp = File(journalDir, "journal.json.tmp")
+            FileOutputStream(temp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.flush()
+                out.fd.sync()
+            }
+            check(temp.renameTo(File(journalDir, JOURNAL_FILE_NAME))) {
+                "Не удалось зафиксировать журнал восстановления."
+            }
+            val writtenJournal = File(journalDir, JOURNAL_FILE_NAME)
+            check(writtenJournal.isFile && writtenJournal.length() > 0L) {
+                "Журнал восстановления записан не полностью."
+            }
+            if (oldBookExisted) {
+                val journalBookFile = File(journalDir, JOURNAL_BOOK_FILE)
+                check(journalBookFile.isFile && journalBookFile.length() == oldBookSize) {
+                    "Сохранённая копия книги в журнале недоступна."
+                }
+            }
+        } catch (e: Throwable) {
+            cleanupJournalDir()
+            throw e
+        }
+    }
+
+    enum class JournalRecoveryStatus {
+        /** Журнала нет, изменять данные не требуется. */
+        NONE,
+        /** Прерванное восстановление откатано. */
+        RECOVERED,
+        /** Восстановление уже было успешно завершено, остатки журнала очищены. */
+        COMPLETED,
+        /** Журнал неполный или повреждён: данные и материалы сохранены для повторной попытки. */
+        REQUIRES_ATTENTION,
+    }
+
+    data class JournalRecoveryOutcome(
+        val status: JournalRecoveryStatus,
+        val messageRu: String? = null,
+    )
+
+    private data class ParsedJournal(
+        val dbSnapshot: BackupDatabaseSnapshot,
+        val prefsSnapshot: BackupPreferencesSnapshot,
+        val oporaPrefsRaw: String,
+        val remindersStateRaw: String,
+        val oldBookExisted: Boolean,
+        val oldBookByteSize: Long,
+        val oldBookSha256: String,
+    )
+
+    private fun parseAndValidateJournal(root: JSONObject): ParsedJournal? = runCatching {
+        require(root.optInt("journalVersion", -1) == JOURNAL_VERSION) { "Неизвестная версия журнала." }
+        fun requiredString(key: String): String = root.getString(key)
+        fun verifyDigest(key: String, raw: String) {
+            val expected = root.getString("${key}Sha256")
+            val actual = MarkdownNovelParser.computeSha256Hex(raw.toByteArray(Charsets.UTF_8))
+            require(actual.equals(expected, ignoreCase = true)) { "Повреждён снимок журнала: $key" }
+        }
+        val dbJson = requiredString("dbSnapshot")
+        verifyDigest("dbSnapshot", dbJson)
+        val prefsJson = requiredString("prefsSnapshot")
+        verifyDigest("prefsSnapshot", prefsJson)
+        val oporaRaw = requiredString("oporaPrefs")
+        verifyDigest("oporaPrefs", oporaRaw)
+        val remindersRaw = requiredString("remindersState")
+        verifyDigest("remindersState", remindersRaw)
+        val oldBookExisted = root.getBoolean("oldBookExisted")
+        val oldBookByteSize = root.getLong("oldBookByteSize")
+        val oldBookSha256 = root.getString("oldBookSha256")
+        val dbSnapshot = BackupDatabaseSnapshot.fromJson(dbJson)
+        val prefsSnapshot = BackupPreferencesSnapshot.fromJson(prefsJson)
+        JSONArray(oporaRaw)
+        val remindersJson = JSONObject(remindersRaw)
+        require(remindersJson.has("reminders") && remindersJson.has("quiet_enabled")) {
+            "Повреждён снимок напоминаний."
+        }
+        if (oldBookExisted) {
+            require(oldBookByteSize >= 0L && oldBookSha256.isNotBlank()) {
+                "Отсутствуют сведения о сохранённой книге."
+            }
+        }
+        ParsedJournal(
+            dbSnapshot = dbSnapshot,
+            prefsSnapshot = prefsSnapshot,
+            oporaPrefsRaw = oporaRaw,
+            remindersStateRaw = remindersRaw,
+            oldBookExisted = oldBookExisted,
+            oldBookByteSize = oldBookByteSize,
+            oldBookSha256 = oldBookSha256,
+        )
+    }.getOrNull()
+
+    private suspend fun recoverJournalLocked(): JournalRecoveryOutcome {
+        if (!journalDir.exists()) return JournalRecoveryOutcome(JournalRecoveryStatus.NONE)
+        val completedMarker = File(journalDir, JOURNAL_COMPLETED_MARKER)
+        val journalFile = File(journalDir, JOURNAL_FILE_NAME)
+        if (completedMarker.exists()) {
+            return if (cleanupJournalDir()) {
+                JournalRecoveryOutcome(JournalRecoveryStatus.COMPLETED)
+            } else {
+                JournalRecoveryOutcome(
+                    JournalRecoveryStatus.REQUIRES_ATTENTION,
+                    "Предыдущее восстановление завершено, но не удалось очистить временные файлы журнала. Повторите попытку."
+                )
+            }
+        }
+        if (!journalFile.isFile) {
+            // Журнал ещё не был зафиксирован: пользовательские данные не изменялись.
+            return if (cleanupJournalDir()) {
+                JournalRecoveryOutcome(JournalRecoveryStatus.NONE)
+            } else {
+                JournalRecoveryOutcome(
+                    JournalRecoveryStatus.REQUIRES_ATTENTION,
+                    "Не удалось очистить неполный журнал восстановления. Повторите попытку."
+                )
+            }
+        }
+        val root = try {
+            JSONObject(journalFile.readText(Charsets.UTF_8))
+        } catch (e: Exception) {
+            return JournalRecoveryOutcome(
+                JournalRecoveryStatus.REQUIRES_ATTENTION,
+                "Журнал восстановления повреждён. Текущие данные и файл книги сохранены без изменений; повторите восстановление или проверьте резервную копию."
+            )
+        }
+        val parsed = parseAndValidateJournal(root)
+            ?: return JournalRecoveryOutcome(
+                JournalRecoveryStatus.REQUIRES_ATTENTION,
+                "Журнал восстановления неполный или повреждён. Текущие данные и материалы сохранены без изменений для повторного восстановления."
+            )
+        val journalBookFile = File(journalDir, JOURNAL_BOOK_FILE)
+        if (parsed.oldBookExisted) {
+            if (!journalBookFile.isFile) {
+                // Не удаляем существующий файл книги при отсутствии обязательного файла отката.
+                return JournalRecoveryOutcome(
+                    JournalRecoveryStatus.REQUIRES_ATTENTION,
+                    "В журнале отсутствует сохранённая копия книги. Текущие данные и файл книги сохранены без изменений."
+                )
+            }
+            val bookIntegrityOk = runCatching {
+                val bytes = journalBookFile.readBytes()
+                bytes.size.toLong() == parsed.oldBookByteSize &&
+                    MarkdownNovelParser.computeSha256Hex(bytes).equals(parsed.oldBookSha256, ignoreCase = true)
+            }.getOrDefault(false)
+            if (!bookIntegrityOk) {
+                return JournalRecoveryOutcome(
+                    JournalRecoveryStatus.REQUIRES_ATTENTION,
+                    "Сохранённая копия книги в журнале повреждена. Текущие данные и файл книги сохранены без изменений."
+                )
+            }
+        }
+        try {
+            val currentSettings = preferencesRepository.signalSettingsFlow.first()
+            val oldNovel = parsed.dbSnapshot.novel?.copy(
+                internalFilePath = targetBookFile.absolutePath,
+                byteSize = if (parsed.oldBookExisted) {
+                    parsed.oldBookByteSize.toInt()
+                } else parsed.dbSnapshot.novel.byteSize,
+            )
+            beforeRollbackHookForTests?.invoke()
+            dao.restoreUserDataAtomically(
+                plans = parsed.dbSnapshot.plans,
+                assignments = parsed.dbSnapshot.assignments,
+                dailyPlans = parsed.dbSnapshot.dailyPlans,
+                slots = parsed.dbSnapshot.slots,
+                runs = parsed.dbSnapshot.runs,
+                completions = parsed.dbSnapshot.completions,
+                novel = oldNovel,
+                chapters = parsed.dbSnapshot.novelChapters,
+                blocks = parsed.dbSnapshot.novelBlocks,
+                progress = parsed.dbSnapshot.novelReadingProgress,
+                freeTemplates = parsed.dbSnapshot.freeTemplates,
+                customPrograms = parsed.dbSnapshot.customPrograms ?: emptyList(),
+                beforeCommit = {
+                    preferencesRepository.updateSettings(parsed.prefsSnapshot.applyTo(currentSettings))
+                    val oporaPrefs = appContext.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
+                    restorePreferences(oporaPrefs, parsed.oporaPrefsRaw)
+                    ReminderStore.restoreSnapshot(appContext, parsed.remindersStateRaw)
+                    if (parsed.oldBookExisted) {
+                        check(targetBooksDir.isDirectory || targetBooksDir.mkdirs()) {
+                            "Не удалось открыть каталог книги при откате"
+                        }
+                        val restoredBookBytes = journalBookFile.readBytes()
+                        targetBookFile.writeBytes(restoredBookBytes)
+                        check(targetBookFile.length() == parsed.oldBookByteSize &&
+                            MarkdownNovelParser.computeSha256Hex(targetBookFile.readBytes())
+                                .equals(parsed.oldBookSha256, ignoreCase = true)
+                        ) { "Не удалось проверить сохранённую книгу после отката." }
+                    } else if (targetBookFile.exists()) {
+                        check(targetBookFile.delete()) { "Не удалось восстановить отсутствие файла книги при откате" }
+                        check(!targetBookFile.exists()) { "Файл книги не удалён при откате." }
+                    }
+                },
+            )
+            runCatching { ReminderScheduler.rescheduleAll(appContext) }
+            // Сначала фиксируем завершение отката, затем очищаем файлы: сбой очистки не должен
+            // приводить к повторному откату уже согласованных данных.
+            markJournalCompleted()
+            val cleaned = cleanupJournalDir()
+            return JournalRecoveryOutcome(
+                JournalRecoveryStatus.RECOVERED,
+                if (cleaned) null else "Данные восстановлены; временные файлы журнала будут очищены при следующей проверке.",
+            )
+        } catch (e: Error) {
+            throw e
+        } catch (e: Exception) {
+            return JournalRecoveryOutcome(
+                JournalRecoveryStatus.REQUIRES_ATTENTION,
+                "Не удалось завершить аварийное восстановление: ${e.message ?: "неизвестный сбой"}. Данные и журнал сохранены для повторной попытки."
+            )
+        }
+    }
+
+    private fun markJournalCompleted() {
+        check(journalDir.isDirectory || journalDir.mkdirs()) { "Не удалось открыть журнал восстановления." }
+        val marker = File(journalDir, JOURNAL_COMPLETED_MARKER)
+        val temp = File(journalDir, "$JOURNAL_COMPLETED_MARKER.tmp")
         FileOutputStream(temp).use { out ->
-            out.write(text.toByteArray(Charsets.UTF_8))
+            out.write("completed".toByteArray(Charsets.US_ASCII))
             out.flush()
             out.fd.sync()
         }
-        check(temp.renameTo(File(journalDir, JOURNAL_FILE_NAME))) {
-            "Не удалось зафиксировать журнал восстановления."
-        }
+        check(temp.renameTo(marker)) { "Не удалось зафиксировать завершение восстановления." }
+        check(marker.isFile) { "Не удалось зафиксировать завершение восстановления." }
     }
 
-    private suspend fun recoverJournalLocked(): Boolean {
-        val journalFile = File(journalDir, JOURNAL_FILE_NAME)
-        if (!journalFile.isFile) {
-            if (journalDir.exists()) cleanupWorkDir(journalDir)
-            return false
+    private fun cleanupJournalDir(): Boolean {
+        if (!journalDir.exists()) return true
+        val marker = File(journalDir, JOURNAL_COMPLETED_MARKER)
+        val journal = File(journalDir, JOURNAL_FILE_NAME)
+        val entries = journalDir.listFiles() ?: return false
+        var ok = true
+        // Сначала удаляем книгу, временные файлы и journal.json, и только затем маркер завершения.
+        val ordered = entries.filter { it != marker }.sortedBy { file ->
+            when {
+                file == journal -> 2
+                file.isDirectory -> 0
+                else -> 1
+            }
         }
-        val root = JSONObject(journalFile.readText(Charsets.UTF_8))
-        val dbSnapshot = BackupDatabaseSnapshot.fromJson(root.getString("dbSnapshot"))
-        val oldPrefs = BackupPreferencesSnapshot.fromJson(root.getString("prefsSnapshot"))
-        val oldOporaRaw = root.getString("oporaPrefs")
-        val oldRemindersRaw = root.getString("remindersState")
-        val oldBookExisted = root.getBoolean("oldBookExisted")
-        val journalBookFile = File(journalDir, JOURNAL_BOOK_FILE)
-
-        val currentSettings = preferencesRepository.signalSettingsFlow.first()
-        val currentNovelBookPath = targetBookFile.absolutePath
-        val oldNovel = dbSnapshot.novel?.copy(
-            internalFilePath = currentNovelBookPath,
-            byteSize = if (oldBookExisted && journalBookFile.exists()) {
-                journalBookFile.length().toInt()
-            } else dbSnapshot.novel.byteSize,
-        )
-        val oldBookBytes = if (oldBookExisted && journalBookFile.exists()) journalBookFile.readBytes() else null
-        dao.restoreUserDataAtomically(
-            plans = dbSnapshot.plans,
-            assignments = dbSnapshot.assignments,
-            dailyPlans = dbSnapshot.dailyPlans,
-            slots = dbSnapshot.slots,
-            runs = dbSnapshot.runs,
-            completions = dbSnapshot.completions,
-            novel = oldNovel,
-            chapters = dbSnapshot.novelChapters,
-            blocks = dbSnapshot.novelBlocks,
-            progress = dbSnapshot.novelReadingProgress,
-            freeTemplates = dbSnapshot.freeTemplates,
-            customPrograms = dbSnapshot.customPrograms ?: emptyList(),
-            beforeCommit = {
-                preferencesRepository.updateSettings(oldPrefs.applyTo(currentSettings))
-                val oporaPrefs = appContext.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
-                restorePreferences(oporaPrefs, oldOporaRaw)
-                ReminderStore.restoreSnapshot(appContext, oldRemindersRaw)
-                if (oldBookBytes != null) {
-                    check(targetBooksDir.isDirectory || targetBooksDir.mkdirs()) {
-                        "Не удалось открыть каталог книги при откате"
-                    }
-                    targetBookFile.writeBytes(oldBookBytes)
-                } else if (targetBookFile.exists()) {
-                    check(targetBookFile.delete()) { "Не удалось восстановить файл книги при откате" }
-                }
-            },
-        )
-        runCatching { ReminderScheduler.rescheduleAll(appContext) }
-        cleanupWorkDir(journalDir)
-        return true
-    }
-
-    private fun deleteJournal() {
-        cleanupWorkDir(journalDir)
+        for (file in ordered) {
+            if (file.isDirectory) {
+                if (!cleanupWorkDir(file)) ok = false
+            } else if (file.exists() && !deleteFileChecked(file)) {
+                ok = false
+            }
+        }
+        if (!ok) return false
+        if (marker.exists() && !deleteFileChecked(marker)) return false
+        if (journalDir.exists() && !deleteFileChecked(journalDir)) return false
+        return !journalDir.exists()
     }
 
     private fun encodePreferences(prefs: SharedPreferences): String {
@@ -940,14 +1191,29 @@ class BackupRestoreManager(
         check(editor.commit()) { "Не удалось восстановить локальные настройки при откате." }
     }
 
-    private fun cleanupWorkDir(dir: File) {
-        if (dir.exists()) {
-            dir.listFiles()?.forEach { file ->
-                if (file.isDirectory) cleanupWorkDir(file)
-                file.delete()
+    private fun cleanupWorkDir(dir: File): Boolean {
+        if (!dir.exists()) return true
+        val children = dir.listFiles()
+        if (children == null) return false
+        var ok = true
+        for (file in children) {
+            if (file.isDirectory) {
+                if (!cleanupWorkDir(file)) ok = false
+            } else if (file.exists() && !deleteFileChecked(file)) {
+                ok = false
             }
-            dir.delete()
         }
+        if (dir.exists() && !deleteFileChecked(dir)) ok = false
+        if (dir.exists()) ok = false
+        return ok
+    }
+
+    private fun deleteFileChecked(file: File): Boolean {
+        if (!file.exists()) return true
+        val hook = deleteFileHookForTests
+        if (hook != null && !hook(file)) return false
+        val deleted = file.delete()
+        return deleted && !file.exists()
     }
 
     private suspend fun <T> serialized(block: suspend () -> T): T = withContext(Dispatchers.IO) {
@@ -969,8 +1235,10 @@ class BackupRestoreManager(
         private const val OPORA_KEY_FAVORITES = "favorites"
         private const val OPORA_KEY_TRIED = "tried"
 
+        private const val JOURNAL_VERSION = 2
         private const val JOURNAL_FILE_NAME = "journal.json"
         private const val JOURNAL_BOOK_FILE = "book_source.bin"
+        private const val JOURNAL_COMPLETED_MARKER = "restore_completed.marker"
 
         val ALLOWED_BACKUP_ENTRY_NAMES = setOf(
             BackupManifest.MANIFEST_FILE_NAME,

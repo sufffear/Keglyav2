@@ -20,6 +20,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppBuildInfoRepository
+import com.example.data.RestoreRecoveryGate
 import com.example.reminders.OPEN_PLAN
 import com.example.reminders.ReminderScheduler
 import com.example.security.AppLockSession
@@ -27,8 +28,11 @@ import com.example.security.AppSecuritySettings
 import com.example.security.AppSecurityStore
 import com.example.security.SystemAuthController
 import com.example.security.computeVisibilityProtection
+import com.example.service.BenchSessionCoordinator
+import com.example.service.RestoreRecoveryState
 import com.example.ui.AppLockScreen
 import com.example.ui.OPEN_OPORA
+import com.example.ui.RestoreRecoveryScreen
 import com.example.ui.TechCheckScreen
 import com.example.ui.TechCheckViewModel
 import com.example.ui.theme.VelarisTheme
@@ -38,6 +42,7 @@ class MainActivity : FragmentActivity() {
     private val oporaRequests = mutableIntStateOf(0)
     private val planRequests = mutableIntStateOf(0)
     private lateinit var authController: SystemAuthController
+    private var authInterruptedOnRecreate = false
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -50,10 +55,21 @@ class MainActivity : FragmentActivity() {
         AppSecurityStore.init(applicationContext)
         val initialSecurity = AppSecurityStore.current()
         AppLockSession.initialize(initialSecurity)
+        authInterruptedOnRecreate = savedInstanceState?.getBoolean(KEY_AUTH_PENDING_ON_SAVE, false) == true
         authController = SystemAuthController(this)
+        BenchSessionCoordinator.ensureInitialized(applicationContext)
         applyVisibilityProtection(initialSecurity)
 
-        ReminderScheduler.rescheduleAll(applicationContext)
+        if (!RestoreRecoveryGate.hasPendingRecoveryOrCleanup(applicationContext)) {
+            ReminderScheduler.rescheduleAll(applicationContext)
+        }
+        if (authInterruptedOnRecreate) {
+            android.widget.Toast.makeText(
+                this,
+                "Системное подтверждение было прервано при пересоздании экрана. Повторите действие.",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
         if (savedInstanceState == null && intent.action == OPEN_OPORA) oporaRequests.intValue += 1
         if (savedInstanceState == null && intent.action == OPEN_PLAN) planRequests.intValue += 1
         enableEdgeToEdge(
@@ -72,13 +88,21 @@ class MainActivity : FragmentActivity() {
         setContent {
             val securitySettings by AppSecurityStore.settings.collectAsStateWithLifecycle()
             val locked by AppLockSession.locked.collectAsStateWithLifecycle()
+            val recoveryState by BenchSessionCoordinator.restoreRecoveryState.collectAsStateWithLifecycle()
+            val recoveryMessage by BenchSessionCoordinator.restoreRecoveryMessage.collectAsStateWithLifecycle()
             SideEffect {
                 applyVisibilityProtection(securitySettings)
             }
 
             if (securitySettings.lockEnabled && locked) {
                 var authBusy by remember { mutableStateOf(false) }
-                var authMessage by remember { mutableStateOf<String?>(null) }
+                var authMessage by remember {
+                    mutableStateOf<String?>(
+                        if (authInterruptedOnRecreate) {
+                            "Системное подтверждение было прервано. Повторите попытку."
+                        } else null
+                    )
+                }
                 var canUseDeviceCredential by remember { mutableStateOf(false) }
 
                 fun requestUnlock(forceDeviceCredential: Boolean) {
@@ -109,6 +133,14 @@ class MainActivity : FragmentActivity() {
                         onAuthInfoChanged = { info ->
                             canUseDeviceCredential = info.available && info.hasDeviceCredential
                         },
+                    )
+                }
+            } else if (recoveryState != RestoreRecoveryState.COMPLETED) {
+                VelarisTheme(themeId = VelarisThemeId.DAWN) {
+                    RestoreRecoveryScreen(
+                        state = recoveryState,
+                        message = recoveryMessage,
+                        onRetry = { BenchSessionCoordinator.retryRestoreRecovery() },
                     )
                 }
             } else {
@@ -152,6 +184,13 @@ class MainActivity : FragmentActivity() {
         AppLockSession.onAppForegrounded(SystemClock.elapsedRealtime(), settings)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::authController.isInitialized) {
+            outState.putBoolean(KEY_AUTH_PENDING_ON_SAVE, authController.hasPendingRequest())
+        }
+    }
+
     override fun onStop() {
         val settings = AppSecurityStore.current()
         AppLockSession.onAppBackgrounded(
@@ -173,5 +212,9 @@ class MainActivity : FragmentActivity() {
             @Suppress("NewApi")
             setRecentsScreenshotEnabled(!protection.hideRecents)
         }
+    }
+
+    companion object {
+        const val KEY_AUTH_PENDING_ON_SAVE = "velaris_auth_pending_on_save"
     }
 }
