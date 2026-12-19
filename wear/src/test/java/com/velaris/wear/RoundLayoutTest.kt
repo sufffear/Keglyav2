@@ -43,6 +43,7 @@ class RoundLayoutTest {
         var edited: String? = null
         var historyOpened = false
         var settingsOpened = false
+        var notificationsOpened = false
         compose.setContent {
             Box(Modifier.size(192.dp).clip(CircleShape)) {
                 MaterialTheme {
@@ -50,7 +51,8 @@ class RoundLayoutTest {
                         onProgram = { selected = it },
                         onEdit = { edited = it },
                         onHistory = { historyOpened = true },
-                        onSettings = { settingsOpened = true }
+                        onSettings = { settingsOpened = true },
+                        onNotifications = { notificationsOpened = true }
                     )
                 }
             }
@@ -76,6 +78,9 @@ class RoundLayoutTest {
         list.performScrollToIndex(5)
         compose.onNodeWithText("Настройки").assertIsDisplayed().performClick()
         compose.runOnIdle { assertTrue(settingsOpened) }
+        list.performScrollToIndex(6)
+        compose.onNodeWithText("Уведомления").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(notificationsOpened) }
     }
 
     @Test

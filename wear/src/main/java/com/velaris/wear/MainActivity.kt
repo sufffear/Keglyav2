@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
                         onProgram = ::startProgram,
                         onHistory = { showingHistory = true },
                         onSettings = { showingSettings = true },
+                        onNotifications = ::configureNotifications,
                         lastProgramId = lastProgram
                     )
                 }
@@ -145,6 +146,36 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(WorkoutTileService.EXTRA_TILE_TOKEN)
     }
 
+    private val requestNotifications = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            android.widget.Toast.makeText(
+                this, "Тренировка доступна. Уведомления можно включить в настройках часов.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun configureNotifications() {
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            (!prefs.getBoolean("notificationsRequested", false) || shouldShowRequestPermissionRationale(permission))
+        ) {
+            prefs.edit().putBoolean("notificationsRequested", true).apply()
+            requestNotifications.launch(permission)
+            return
+        }
+        val settings = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+        try {
+            startActivity(settings)
+        } catch (_: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, "Откройте настройки уведомлений на часах", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun startProgram(programId: String) {
         ContextCompat.startForegroundService(
             this,
@@ -172,6 +203,7 @@ internal fun ProgramsScreen(
     onSettings: () -> Unit,
     programs: List<com.example.domain.DemoProtocolConfig> = watchPrograms,
     onEdit: (String) -> Unit = onProgram,
+    onNotifications: (() -> Unit)? = null,
     lastProgramId: String? = null
 ) {
     val listState = rememberScalingLazyListState()
@@ -211,6 +243,9 @@ internal fun ProgramsScreen(
             }
             item { ActionChip("История", onHistory) }
             item { ActionChip("Настройки", onSettings) }
+            onNotifications?.let { configure ->
+                item { ActionChip("Уведомления", configure) }
+            }
         }
     }
 }

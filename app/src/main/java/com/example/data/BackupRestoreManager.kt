@@ -1180,7 +1180,13 @@ class BackupRestoreManager(
         val journalFile = File(journalDir, JOURNAL_FILE_NAME)
         if (completedMarker.exists()) {
             val markerValue = runCatching { completedMarker.readText(Charsets.US_ASCII) }
-                .getOrDefault(MARKER_COMPLETED)
+                .getOrNull()
+            if (markerValue != MARKER_COMPLETED && markerValue != MARKER_ROLLED_BACK) {
+                return JournalRecoveryOutcome(
+                    JournalRecoveryStatus.REQUIRES_ATTENTION,
+                    "Статус восстановления прочитать не удалось. Журналы сохранены. Повторите попытку или выберите другую копию."
+                )
+            }
             if (markerValue == MARKER_ROLLED_BACK && hasArchived) {
                 // Новое восстановление было отменено откатом; основная часть журнала уже не нужна,
                 // предыдущий аварийный журнал возвращается в работу.

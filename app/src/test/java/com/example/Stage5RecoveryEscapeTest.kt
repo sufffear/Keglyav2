@@ -146,6 +146,27 @@ class Stage5RecoveryEscapeTest {
         return journalFile.readText()
     }
 
+    @Test fun invalidCompletionMarkerPreservesBothJournals() = runBlocking {
+        journalDir.mkdirs()
+        val current = File(journalDir, "journal.json").apply { writeText("current") }
+        val previous = File(journalDir.parentFile, "restore_journal_previous/saved/journal.json")
+        previous.parentFile!!.mkdirs()
+        previous.writeText("previous")
+        val marker = File(journalDir, "restore_completed.marker")
+        for (value in listOf("", "unknown", null)) {
+            if (value == null) {
+                check(marker.delete())
+                check(marker.mkdir())
+            } else {
+                marker.writeText(value)
+            }
+            val result = manager().recoverInterruptedRestore()
+            assertEquals(BackupRestoreManager.JournalRecoveryStatus.REQUIRES_ATTENTION, result.status)
+            assertEquals("current", current.readText())
+            assertEquals("previous", previous.readText())
+        }
+    }
+
     @Test fun chooseAnotherBackupReplacesDamagedJournalAndDoesNotResurrectOld() = runBlocking {
         seedDevice("device_plan", bookText = "книга устройства")
         val archiveOld = createArchive("old_archive", includeBook = true, soundEnabled = true)
