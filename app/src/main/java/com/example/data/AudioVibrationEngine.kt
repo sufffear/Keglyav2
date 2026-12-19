@@ -285,6 +285,7 @@ class AudioVibrationEngine(
     }
 
     fun abandonSessionAudioFocus() {
+        val hadFocusRequest = hasAudioFocus || currentFocusRequest != null
         try {
             // Останавливаем немедленно только фоновый тик метронома; сигналу PAUSED даём спокойно доиграть
             if (activePlayingSignal == SignalType.METRONOME_TICK) {
@@ -299,7 +300,11 @@ class AudioVibrationEngine(
             }
         } catch (_: Exception) {
         }
+        currentFocusRequest = null
         hasAudioFocus = false
+        if (hadFocusRequest) {
+            onLog("AUDIO_FOCUS", "Аудиофокус освобождён")
+        }
     }
 
     private fun stopActiveTrackImmediate() {

@@ -11,13 +11,13 @@ import java.io.File
 object RestoreRecoveryGate {
     fun hasPendingRecoveryOrCleanup(context: Context): Boolean {
         val app = context.applicationContext
-        val journalDir = File(app.filesDir, "restore_journal")
-        val journalPending = if (journalDir.exists()) {
-            val children = journalDir.listFiles()
-            children == null || children.isNotEmpty()
-        } else {
-            false
+        fun hasEntries(dir: File): Boolean {
+            if (!dir.exists()) return false
+            val children = dir.listFiles()
+            return children == null || children.isNotEmpty()
         }
+        val journalPending = hasEntries(File(app.filesDir, "restore_journal")) ||
+            hasEntries(File(app.filesDir, "restore_journal_previous"))
         return journalPending || DataManagementManager.isFullDeletionPending(app)
     }
 }

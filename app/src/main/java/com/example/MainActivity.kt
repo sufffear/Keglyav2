@@ -90,6 +90,7 @@ class MainActivity : FragmentActivity() {
             val locked by AppLockSession.locked.collectAsStateWithLifecycle()
             val recoveryState by BenchSessionCoordinator.restoreRecoveryState.collectAsStateWithLifecycle()
             val recoveryMessage by BenchSessionCoordinator.restoreRecoveryMessage.collectAsStateWithLifecycle()
+            val recoveryIssue by BenchSessionCoordinator.restoreRecoveryIssue.collectAsStateWithLifecycle()
             SideEffect {
                 applyVisibilityProtection(securitySettings)
             }
@@ -141,6 +142,39 @@ class MainActivity : FragmentActivity() {
                         state = recoveryState,
                         message = recoveryMessage,
                         onRetry = { BenchSessionCoordinator.retryRestoreRecovery() },
+                        issue = recoveryIssue,
+                        lockEnabled = securitySettings.lockEnabled,
+                        onRequestAuth = { onSuccess, onFailure ->
+                            authController.request(
+                                forceDeviceCredential = false,
+                                onSuccess = onSuccess,
+                                onFailure = onFailure,
+                            )
+                        },
+                        onInspectBackup = { uri, password ->
+                            BenchSessionCoordinator.inspectRecoveryBackup(
+                                applicationContext,
+                                uri,
+                                password,
+                            )
+                        },
+                        onRestoreBackup = { uri, password ->
+                            BenchSessionCoordinator.restoreRecoveryBackup(
+                                applicationContext,
+                                uri,
+                                password,
+                            )
+                        },
+                        onCreateBackup = { uri, options ->
+                            BenchSessionCoordinator.createRecoveryBackup(
+                                applicationContext,
+                                uri,
+                                options,
+                            )
+                        },
+                        onResetAll = { authorized ->
+                            BenchSessionCoordinator.deleteAllDataAfterRecovery(authorized)
+                        },
                     )
                 }
             } else {

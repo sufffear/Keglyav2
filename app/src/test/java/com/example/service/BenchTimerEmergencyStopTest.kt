@@ -3,11 +3,15 @@ package com.example.service
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.FreeIntervalTemplateEntity
 import com.example.domain.RunStatus
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -240,6 +244,89 @@ class BenchTimerEmergencyStopTest {
             controller.destroy()
             BenchSessionCoordinator.updateSettings {
                 it.copy(pocketModeEnabled = previousSettings.pocketModeEnabled)
+            }
+        }
+    }
+
+    @Test
+    fun naturalCompletionReleasesAudioFocusAndServiceResources() {
+        val audioManager = context.getSystemService(AudioManager::class.java)
+        val previousSettings = BenchSessionCoordinator.settings.value
+        val prefsRepository = com.example.data.PreferencesRepository(context)
+        kotlinx.coroutines.runBlocking {
+            prefsRepository.updateSettings(
+                previousSettings.copy(soundEnabled = true, duckOtherApps = true)
+            )
+        }
+        BenchSessionCoordinator.updateSettings { it.copy(soundEnabled = true, duckOtherApps = true) }
+        val settingsDeadline = System.currentTimeMillis() + 3_000L
+        while (System.currentTimeMillis() < settingsDeadline &&
+            !(BenchSessionCoordinator.settings.value.soundEnabled && BenchSessionCoordinator.settings.value.duckOtherApps)
+        ) {
+            Thread.sleep(20)
+        }
+        runCatching { audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL }
+        val template = FreeIntervalTemplateEntity(
+            slotIndex = 4,
+            name = "Короткий тест",
+            targetDurationMinutes = 0,
+            targetDurationSeconds = 2,
+            contractionSec = 1,
+            relaxationSec = 1,
+            isConfigured = true,
+        )
+        assertTrue(template.isValid)
+        val started = BenchSessionCoordinator.startFreeSession(template)
+        assertTrue("Свободная тренировка должна запуститься", started)
+        assertEquals(RunStatus.PREPARING, BenchSessionCoordinator.engineSnapshot.value.status)
+        val controller = Robolectric.buildService(BenchTimerService::class.java).create()
+        try {
+            val service = controller.get()
+            sendAction(service, BenchTimerService.ACTION_START_FREE)
+            assertTrue(BenchSessionCoordinator.isServiceForeground.value)
+            assertTrue(BenchSessionCoordinator.isWakeLockHeld.value)
+            val focusLogs = BenchSessionCoordinator.eventLog.value
+            assertTrue(
+                "Аудиофокус должен быть получен при старте: ${focusLogs.take(5).map { it.message }}",
+                focusLogs.any { it.category == "AUDIO_FOCUS" && it.message.contains("Аудиофокус получен") }
+            )
+            val releasesBefore = focusLogs.count { it.message.contains("Аудиофокус освобождён") }
+
+            var guard = 0
+            while (BenchSessionCoordinator.engineSnapshot.value.status != RunStatus.COMPLETED && guard < 600) {
+                ShadowSystemClock.advanceBy(Duration.ofMillis(50))
+                BenchSessionCoordinator.onServiceTick()
+                guard++
+            }
+            assertEquals("Тренировка должна завершиться естественно",
+                RunStatus.COMPLETED, BenchSessionCoordinator.engineSnapshot.value.status)
+            val releasesAfter = BenchSessionCoordinator.eventLog.value
+                .count { it.message.contains("Аудиофокус освобождён") }
+            assertTrue(
+                "Естественное завершение освобождает аудиофокус (было $releasesBefore, стало $releasesAfter)",
+                releasesAfter > releasesBefore
+            )
+
+            // Фоновый цикл службы замечает COMPLETED, снимает WakeLock и уведомление, затем останавливается.
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            assertFalse("WakeLock освобождён после завершения", BenchSessionCoordinator.isWakeLockHeld.value)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2000))
+            assertFalse("Foreground-уведомление снято после завершения", BenchSessionCoordinator.isServiceForeground.value)
+        } finally {
+            controller.destroy()
+            BenchSessionCoordinator.updateSettings {
+                it.copy(
+                    soundEnabled = previousSettings.soundEnabled,
+                    duckOtherApps = previousSettings.duckOtherApps,
+                )
+            }
+            kotlinx.coroutines.runBlocking {
+                prefsRepository.updateSettings(
+                    previousSettings.copy(
+                        soundEnabled = previousSettings.soundEnabled,
+                        duckOtherApps = previousSettings.duckOtherApps,
+                    )
+                )
             }
         }
     }

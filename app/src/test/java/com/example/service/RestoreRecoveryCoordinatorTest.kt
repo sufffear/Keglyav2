@@ -180,6 +180,112 @@ class RestoreRecoveryCoordinatorTest {
         assertTrue(withContext(Dispatchers.IO) { dao.getRealTrainingPlans().isEmpty() })
         assertTrue(context.getSharedPreferences("opora_week", Context.MODE_PRIVATE).all.isEmpty())
         assertFalse(com.example.data.DataManagementManager.isFullDeletionPending(context))
+
+        // --- Этап 5.1: выбор другой копии, аварийное сохранение и полный сброс из состояния внимания ---
+        val prefsRepository = PreferencesRepository(context)
+        val storyRepository = StoryRepository(context, dao, SystemTimeProvider())
+        val localManager = BackupRestoreManager(
+            context, dao, prefsRepository, storyRepository, SystemTimeProvider()
+        )
+        suspend fun writeDamagedJournal() {
+            journalDir.deleteRecursively()
+            journalDir.mkdirs()
+            File(journalDir, "journal.json").writeText("{повреждённый журнал")
+        }
+        suspend fun enterAttention() {
+            writeDamagedJournal()
+            val ready = withContext(Dispatchers.IO) { BenchSessionCoordinator.runStartupRecoveryForTests() }
+            assertFalse("Повреждённый журнал должен требовать внимания", ready)
+            assertEquals(RestoreRecoveryState.REQUIRES_ATTENTION, BenchSessionCoordinator.restoreRecoveryState.value)
+            assertEquals(RestoreRecoveryIssue.RESTORE_JOURNAL, BenchSessionCoordinator.restoreRecoveryIssue.value)
+        }
+        enterAttention()
+        val emergencyOut = ByteArrayOutputStream()
+        val emergencyResult = BenchSessionCoordinator.createRecoveryBackupDirect(emergencyOut)
+        assertTrue("${emergencyResult.exceptionOrNull()}", emergencyResult.isSuccess)
+        assertTrue("Аварийная копия должна быть явно помечена неполной", emergencyResult.getOrThrow().isEmergency)
+        assertTrue(emergencyResult.getOrThrow().emergencyIncomplete)
+        assertTrue(emergencyResult.getOrThrow().emergencyWarnings.isNotEmpty())
+
+        // Проверяем выбранную копию до изменения данных, затем заменяем повреждённый журнал.
+        withContext(Dispatchers.IO) {
+            dao.clearAllDataAtomically()
+            dao.insertTrainingPlans(listOf(
+                TrainingPlanEntity("alternative_plan", 1, "Выбранная", "Личный", "2026-11-07", false)
+            ))
+        }
+        val alternativeOut = ByteArrayOutputStream()
+        localManager.createBackup(alternativeOut, options = BackupCreationOptions()).getOrThrow()
+        val alternativeArchive = alternativeOut.toByteArray()
+        withContext(Dispatchers.IO) {
+            dao.clearAllDataAtomically()
+            dao.insertTrainingPlans(listOf(
+                TrainingPlanEntity("device_plan_before_alt", 1, "Устройство", "Личный", "2026-11-07", false)
+            ))
+        }
+        // Повреждённый журнал всё ещё на месте (createBackup его не меняет).
+        assertTrue(File(journalDir, "journal.json").isFile)
+        val preview = BenchSessionCoordinator.inspectRecoveryBackupDirect(ByteArrayInputStream(alternativeArchive))
+        assertTrue("${preview.exceptionOrNull()}", preview.isSuccess)
+        val restoredAlternative = BenchSessionCoordinator.restoreRecoveryBackupDirect(
+            ByteArrayInputStream(alternativeArchive)
+        )
+        assertTrue("${restoredAlternative.exceptionOrNull()}", restoredAlternative.isSuccess)
+        assertEquals(RestoreRecoveryState.COMPLETED, BenchSessionCoordinator.restoreRecoveryState.value)
+        assertEquals(RestoreRecoveryIssue.NONE, BenchSessionCoordinator.restoreRecoveryIssue.value)
+        assertFalse(journalDir.exists())
+        assertFalse(File(context.filesDir, "restore_journal_previous").exists())
+        val altPlans = withContext(Dispatchers.IO) { dao.getRealTrainingPlans().map { it.id } }
+        assertTrue("Восстановлен выбранный план: $altPlans", altPlans.contains("alternative_plan"))
+        assertFalse("Данные устройства до выбора копии заменены", altPlans.contains("device_plan_before_alt"))
+        // После успешного выбора другой копии старый журнал не может откатить новые данные.
+        assertEquals(BackupRestoreManager.JournalRecoveryStatus.NONE, localManager.recoverInterruptedRestore().status)
+        val altPlansAfter = withContext(Dispatchers.IO) { dao.getRealTrainingPlans().map { it.id } }
+        assertTrue(altPlansAfter.contains("alternative_plan"))
+        assertFalse(altPlansAfter.contains("device_plan_before_alt"))
+
+        // Незавершённое полное удаление важнее повреждённого журнала и не возрождает данные.
+        withContext(Dispatchers.IO) {
+            dao.clearAllDataAtomically()
+            dao.insertTrainingPlans(listOf(
+                TrainingPlanEntity("delete_me", 1, "Удалить", "Личный", "2026-11-07", false)
+            ))
+        }
+        writeDamagedJournal()
+        context.getSharedPreferences("velaris_data_cleanup", Context.MODE_PRIVATE).edit()
+            .putBoolean("full_delete_pending", true).commit()
+        val deletionReady = withContext(Dispatchers.IO) { BenchSessionCoordinator.runStartupRecoveryForTests() }
+        assertTrue("message=${BenchSessionCoordinator.restoreRecoveryMessage.value}", deletionReady)
+        assertEquals(RestoreRecoveryState.COMPLETED, BenchSessionCoordinator.restoreRecoveryState.value)
+        assertTrue(withContext(Dispatchers.IO) { dao.getRealTrainingPlans().isEmpty() })
+        assertFalse(journalDir.exists())
+        assertFalse(com.example.data.DataManagementManager.isFullDeletionPending(context))
+
+        // Полный сброс через экран восстановления: запрет без подтверждения и успешный сброс с сохранением защиты.
+        withContext(Dispatchers.IO) {
+            dao.clearAllDataAtomically()
+            dao.insertTrainingPlans(listOf(
+                TrainingPlanEntity("reset_me", 1, "Сброс", "Личный", "2026-11-07", false)
+            ))
+        }
+        context.getSharedPreferences("opora_week", Context.MODE_PRIVATE).edit()
+            .putString("note_opora-5", "удаляемая заметка").commit()
+        enterAttention()
+        val deniedReset = BenchSessionCoordinator.deleteAllDataAfterRecovery(authorized = false)
+        assertTrue(deniedReset.isFailure)
+        assertEquals(RestoreRecoveryState.REQUIRES_ATTENTION, BenchSessionCoordinator.restoreRecoveryState.value)
+        assertTrue(withContext(Dispatchers.IO) { dao.getRealTrainingPlans().isNotEmpty() })
+        val allowedReset = BenchSessionCoordinator.deleteAllDataAfterRecovery(authorized = true)
+        assertTrue("${allowedReset.exceptionOrNull()}", allowedReset.isSuccess)
+        assertEquals(RestoreRecoveryState.COMPLETED, BenchSessionCoordinator.restoreRecoveryState.value)
+        assertEquals(RestoreRecoveryIssue.NONE, BenchSessionCoordinator.restoreRecoveryIssue.value)
+        val plansAfterReset = withContext(Dispatchers.IO) { dao.getRealTrainingPlans().map { it.id } }
+        assertFalse("Пользовательский план удалён: $plansAfterReset", plansAfterReset.contains("reset_me"))
+        assertTrue(withContext(Dispatchers.IO) { dao.getActiveNovel() == null })
+        assertFalse(journalDir.exists())
+        assertFalse(File(context.filesDir, "restore_journal_previous").exists())
+        assertTrue(context.getSharedPreferences("opora_week", Context.MODE_PRIVATE).all.isEmpty())
+        assertFalse(com.example.data.DataManagementManager.isFullDeletionPending(context))
     }
 
     @Test fun reminderReceiverDoesNotWriteWhileRecoveryJournalPending() {

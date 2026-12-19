@@ -64,6 +64,7 @@ class BackupRestoreManager(
     private val targetBooksDir = File(appContext.filesDir, "imported_books")
     private val targetBookFile = File(targetBooksDir, StoryRepository.ACTIVE_SOURCE_FILE_NAME)
     private val journalDir = File(appContext.filesDir, "restore_journal")
+    private val previousJournalDir = File(appContext.filesDir, "restore_journal_previous")
     private val cacheDir = appContext.cacheDir
     @Volatile
     internal var beforeApplyHookForTests: (() -> Unit)? = null
@@ -89,6 +90,30 @@ class BackupRestoreManager(
         appVersion: String = APP_VERSION,
         appVersionCode: Int = APP_VERSION_CODE,
         options: BackupCreationOptions = BackupCreationOptions(),
+    ): Result<BackupManifest> = createBackupInternal(
+        outputStream, appVersion, appVersionCode, options, emergency = false
+    )
+
+    /**
+     * Аварийная копия доступных данных из состояния после прерванного восстановления.
+     * Всегда помечается как неполная; недоступные категории пропускаются с явным предупреждением,
+     * повреждённые данные не маскируются под полноценную копию.
+     */
+    suspend fun createEmergencyBackup(
+        outputStream: OutputStream,
+        appVersion: String = APP_VERSION,
+        appVersionCode: Int = APP_VERSION_CODE,
+        options: BackupCreationOptions = BackupCreationOptions(),
+    ): Result<BackupManifest> = createBackupInternal(
+        outputStream, appVersion, appVersionCode, options, emergency = true
+    )
+
+    private suspend fun createBackupInternal(
+        outputStream: OutputStream,
+        appVersion: String,
+        appVersionCode: Int,
+        options: BackupCreationOptions,
+        emergency: Boolean,
     ): Result<BackupManifest> = serialized {
         runCatching {
             if (options.isEncrypted && (options.password == null || options.password.isEmpty())) {
@@ -96,6 +121,10 @@ class BackupRestoreManager(
             }
             val nowEpochMs = timeProvider.currentWallTimeMs()
             val dateRu = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(nowEpochMs))
+            val warnings = mutableListOf<String>()
+            if (emergency) {
+                warnings += "Аварийная копия создана после прерванного восстановления и может быть неполной."
+            }
 
             // 1. Реальные данные Room (демо-записи не экспортируются).
             val plans = dao.getRealTrainingPlans()
@@ -104,17 +133,33 @@ class BackupRestoreManager(
             val slots = dao.getRealDailySlots()
             val runs = dao.getRealWorkoutRuns()
             val completions = dao.getRealWorkoutCompletions()
-            val activeNovel = dao.getActiveNovel()
-            val chapters = if (activeNovel != null) dao.getNovelChapters(activeNovel.bookId) else emptyList()
-            val blocks = if (activeNovel != null) dao.getNovelBlocksForBook(activeNovel.bookId) else emptyList()
-            val progress = if (activeNovel != null) dao.getNovelReadingProgress(activeNovel.bookId) else null
             val freeTemplates = dao.getAllFreeTemplates()
             val customPrograms = dao.getAllCustomPrograms()
-            val novelSourceBytes = if (activeNovel != null) {
-                requireNotNull(storyRepository.readStoredOriginalBytes()) {
-                    "Файл импортированной книги недоступен для резервного копирования."
+
+            var activeNovel = dao.getActiveNovel()
+            var chapters: List<NovelChapterEntity> = emptyList()
+            var blocks: List<NovelBlockEntity> = emptyList()
+            var progress: NovelReadingProgressEntity? = null
+            var novelSourceBytes: ByteArray? = null
+            if (activeNovel != null) {
+                try {
+                    val novelId = activeNovel!!.bookId
+                    chapters = dao.getNovelChapters(novelId)
+                    blocks = dao.getNovelBlocksForBook(novelId)
+                    progress = dao.getNovelReadingProgress(novelId)
+                    novelSourceBytes = requireNotNull(storyRepository.readStoredOriginalBytes()) {
+                        "Файл импортированной книги недоступен для резервного копирования."
+                    }
+                } catch (e: Exception) {
+                    if (!emergency) throw e
+                    warnings += "Книга недоступна для безопасного извлечения и не включена в аварийную копию."
+                    activeNovel = null
+                    chapters = emptyList()
+                    blocks = emptyList()
+                    progress = null
+                    novelSourceBytes = null
                 }
-            } else null
+            }
 
             // 2. Пользовательские настройки DataStore.
             val currentSettings = preferencesRepository.signalSettingsFlow.first()
@@ -122,32 +167,55 @@ class BackupRestoreManager(
 
             // 3. Прогресс и (по согласию/в защищённой копии) личные заметки «Опоры».
             val oporaPrefs = appContext.getSharedPreferences(OPORA_PREFS_NAME, Context.MODE_PRIVATE)
-            val oporaProgress = readOporaProgress(oporaPrefs)
+            val oporaProgress = try {
+                readOporaProgress(oporaPrefs)
+            } catch (e: Exception) {
+                if (!emergency) throw e
+                warnings += "Прогресс «Опоры» недоступен и не включён в аварийную копию."
+                null
+            }
             val includeNotes = options.isEncrypted || options.includeOporaNotes
-            val oporaNotes = if (includeNotes) BackupOporaNotesSnapshot(readOporaNotes(oporaPrefs)) else null
+            val oporaNotes = if (includeNotes) {
+                try {
+                    BackupOporaNotesSnapshot(readOporaNotes(oporaPrefs))
+                } catch (e: Exception) {
+                    if (!emergency) throw e
+                    warnings += "Личные заметки «Опоры» недоступны и не включены в аварийную копию."
+                    null
+                }
+            } else null
+            if (emergency && !includeNotes) {
+                warnings += "Личные заметки «Опоры» не включены в обычную аварийную копию."
+            }
 
             // 4. Настройки и расписания напоминаний без активных будильников и истории событий.
-            val reminderState = ReminderStore.preferencesSnapshot(appContext)
-            val remindersSnapshot = BackupRemindersSnapshot(
-                configs = ReminderKind.entries.map { kind ->
-                    val cfg = reminderState.config(kind)
-                    BackupReminderConfig(
-                        kindId = kind.id,
-                        enabled = cfg.enabled,
-                        hour = cfg.hour,
-                        minute = cfg.minute,
-                        daysMask = cfg.daysMask and ALL_DAYS_MASK,
-                        repeatMinutes = cfg.repeatMinutes,
-                    )
-                },
-                quiet = BackupQuietHours(
-                    enabled = reminderState.quiet.enabled,
-                    startHour = reminderState.quiet.startHour,
-                    startMinute = reminderState.quiet.startMinute,
-                    endHour = reminderState.quiet.endHour,
-                    endMinute = reminderState.quiet.endMinute,
-                ),
-            )
+            val remindersSnapshot: BackupRemindersSnapshot? = try {
+                val reminderState = ReminderStore.preferencesSnapshot(appContext)
+                BackupRemindersSnapshot(
+                    configs = ReminderKind.entries.map { kind ->
+                        val cfg = reminderState.config(kind)
+                        BackupReminderConfig(
+                            kindId = kind.id,
+                            enabled = cfg.enabled,
+                            hour = cfg.hour,
+                            minute = cfg.minute,
+                            daysMask = cfg.daysMask and ALL_DAYS_MASK,
+                            repeatMinutes = cfg.repeatMinutes,
+                        )
+                    },
+                    quiet = BackupQuietHours(
+                        enabled = reminderState.quiet.enabled,
+                        startHour = reminderState.quiet.startHour,
+                        startMinute = reminderState.quiet.startMinute,
+                        endHour = reminderState.quiet.endHour,
+                        endMinute = reminderState.quiet.endMinute,
+                    ),
+                )
+            } catch (e: Exception) {
+                if (!emergency) throw e
+                warnings += "Настройки напоминаний недоступны и не включены в аварийную копию."
+                null
+            }
 
             val dbSnapshot = BackupDatabaseSnapshot(
                 plans = plans,
@@ -167,12 +235,16 @@ class BackupRestoreManager(
             val entries = linkedMapOf<String, ByteArray>()
             val dbBytes = dbSnapshot.toJson().toByteArray(Charsets.UTF_8)
             val prefsBytes = prefsSnapshot.toJson().toByteArray(Charsets.UTF_8)
-            val oporaProgressBytes = oporaProgress.toJson().toByteArray(Charsets.UTF_8)
-            val remindersBytes = remindersSnapshot.toJson().toByteArray(Charsets.UTF_8)
             entries[BackupManifest.DATABASE_EXPORT_FILE_NAME] = dbBytes
             entries[BackupManifest.PREFERENCES_FILE_NAME] = prefsBytes
-            entries[BackupManifest.OPORA_PROGRESS_FILE_NAME] = oporaProgressBytes
-            entries[BackupManifest.REMINDERS_FILE_NAME] = remindersBytes
+            val oporaProgressBytes = oporaProgress?.toJson()?.toByteArray(Charsets.UTF_8)
+            if (oporaProgressBytes != null) {
+                entries[BackupManifest.OPORA_PROGRESS_FILE_NAME] = oporaProgressBytes
+            }
+            val remindersBytes = remindersSnapshot?.toJson()?.toByteArray(Charsets.UTF_8)
+            if (remindersBytes != null) {
+                entries[BackupManifest.REMINDERS_FILE_NAME] = remindersBytes
+            }
             if (oporaNotes != null) {
                 entries[BackupManifest.OPORA_NOTES_FILE_NAME] = oporaNotes.toJson().toByteArray(Charsets.UTF_8)
             }
@@ -187,9 +259,9 @@ class BackupRestoreManager(
                 add(BackupManifest.CATEGORY_TRAINING)
                 add(BackupManifest.CATEGORY_PREFERENCES)
                 if (activeNovel != null) add(BackupManifest.CATEGORY_BOOK)
-                add(BackupManifest.CATEGORY_OPORA_PROGRESS)
+                if (oporaProgress != null) add(BackupManifest.CATEGORY_OPORA_PROGRESS)
                 if (oporaNotes != null) add(BackupManifest.CATEGORY_OPORA_NOTES)
-                add(BackupManifest.CATEGORY_REMINDERS)
+                if (remindersSnapshot != null) add(BackupManifest.CATEGORY_REMINDERS)
             }
             val manifest = BackupManifest(
                 formatVersion = BackupManifest.CURRENT_FORMAT_VERSION,
@@ -206,10 +278,13 @@ class BackupRestoreManager(
                 actCount = activeNovel?.actCount ?: 0,
                 files = filesMap,
                 customProgramCount = customPrograms.size,
-                hasOporaProgress = true,
+                hasOporaProgress = oporaProgress != null,
                 hasOporaNotes = oporaNotes != null,
-                hasReminderSettings = true,
+                hasReminderSettings = remindersSnapshot != null,
                 categories = categories,
+                isEmergency = emergency,
+                emergencyIncomplete = emergency,
+                emergencyWarnings = warnings.toList(),
             )
             val manifestBytes = manifest.toJson().toByteArray(Charsets.UTF_8)
 
@@ -265,6 +340,7 @@ class BackupRestoreManager(
         inputStream: InputStream,
         isWorkoutActiveOrPaused: Boolean,
         password: CharArray? = null,
+        replacePendingJournal: Boolean = false,
     ): Result<BackupManifest> = serialized {
         if (isWorkoutActiveOrPaused) {
             @Suppress("UNUSED_VARIABLE")
@@ -275,6 +351,7 @@ class BackupRestoreManager(
         }
         var validated: ValidatedArchive? = null
         var journalWritten = false
+        var archivedPreviousJournal = false
         try {
             val archive = validateContainer(inputStream, password)
             validated = archive
@@ -288,8 +365,24 @@ class BackupRestoreManager(
                 throw IllegalStateException("Недостаточно свободного места для безопасного восстановления данных.")
             }
             // Журнал отката создаётся до первого изменения пользовательских данных.
-            writeJournal()
-            journalWritten = true
+            // При выборе другой копии предыдущий аварийный журнал сохраняется отдельно
+            // до успешной фиксации нового результата и не теряется при сбое подготовки.
+            if (replacePendingJournal) {
+                archivedPreviousJournal = archiveCurrentJournalForReplacement()
+            }
+            try {
+                writeJournal()
+                journalWritten = true
+            } catch (e: Exception) {
+                if (archivedPreviousJournal) {
+                    withContext(NonCancellable) {
+                        runCatching { restorePreviousJournalAfterPrepareFailure() }
+                            .onFailure { e.addSuppressed(it) }
+                    }
+                    archivedPreviousJournal = false
+                }
+                throw e
+            }
             beforeApplyHookForTests?.invoke()
 
             val preparedNovel = archive.dbSnapshot.novel?.let { novel ->
@@ -382,9 +475,80 @@ class BackupRestoreManager(
     }
 
     fun hasPendingJournalOnDisk(): Boolean {
-        if (!journalDir.exists()) return false
-        val children = journalDir.listFiles() ?: return true
+        return dirHasEntries(journalDir) || dirHasEntries(previousJournalDir)
+    }
+
+    private fun dirHasEntries(dir: File): Boolean {
+        if (!dir.exists()) return false
+        val children = dir.listFiles() ?: return true
         return children.isNotEmpty()
+    }
+
+    private fun archivedJournalEntries(): List<File> {
+        if (!previousJournalDir.isDirectory) return emptyList()
+        return previousJournalDir.listFiles().orEmpty()
+            .sortedWith(compareBy<File>({ it.lastModified() }, { it.name }))
+    }
+
+    /** Переносит текущий аварийный журнал в отдельное хранилище перед новой попыткой восстановления. */
+    private fun archiveCurrentJournalForReplacement(): Boolean {
+        if (!journalDir.exists()) return false
+        val entries = journalDir.listFiles()
+            ?: throw IllegalStateException("Не удалось прочитать предыдущий журнал восстановления.")
+        if (entries.isEmpty()) {
+            check(journalDir.delete()) { "Не удалось очистить пустой каталог журнала восстановления." }
+            return false
+        }
+        check(previousJournalDir.isDirectory || previousJournalDir.mkdirs()) {
+            "Не удалось создать хранилище предыдущего журнала восстановления."
+        }
+        val target = File(
+            previousJournalDir,
+            "journal_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+        )
+        check(journalDir.renameTo(target)) {
+            "Не удалось сохранить предыдущий журнал восстановления до завершения нового восстановления."
+        }
+        return true
+    }
+
+    /** Возвращает сохранённый предыдущий журнал в работу, если новый журнал не успел записаться. */
+    private fun restorePreviousJournalAfterPrepareFailure(): Boolean {
+        if (journalDir.exists()) {
+            if (!cleanupCurrentJournalDir()) return false
+        }
+        return promoteLatestArchivedJournal()
+    }
+
+    private fun cleanupCurrentJournalDir(): Boolean {
+        if (!journalDir.exists()) return true
+        val ok = cleanupWorkDir(journalDir)
+        return ok && !journalDir.exists()
+    }
+
+    private fun cleanupPreviousJournalDir(): Boolean {
+        if (!previousJournalDir.exists()) return true
+        val ok = cleanupWorkDir(previousJournalDir)
+        return ok && !previousJournalDir.exists()
+    }
+
+    private fun promoteLatestArchivedJournal(): Boolean {
+        val entries = archivedJournalEntries()
+        val latest = entries.lastOrNull()
+        if (latest == null) {
+            cleanupPreviousJournalDir()
+            return false
+        }
+        if (journalDir.exists() && !cleanupCurrentJournalDir()) return false
+        for (older in entries.dropLast(1)) {
+            cleanupWorkDir(older)
+        }
+        if (!latest.exists()) return false
+        if (!latest.renameTo(journalDir)) return false
+        val remaining = previousJournalDir.listFiles().orEmpty()
+        for (item in remaining) cleanupWorkDir(item)
+        cleanupPreviousJournalDir()
+        return journalDir.exists()
     }
 
     /** Восстанавливает согласованное состояние, если прошлый процесс был завершён во время восстановления. */
@@ -797,6 +961,9 @@ class BackupRestoreManager(
             hasReminderSettings = BackupManifest.CATEGORY_REMINDERS in effectiveCategories,
             categories = effectiveCategories.toList(),
             isEncrypted = isEncrypted,
+            isEmergency = manifest.isEmergency,
+            emergencyIncomplete = manifest.emergencyIncomplete,
+            emergencyWarnings = manifest.emergencyWarnings,
         )
         return ValidatedArchive(
             manifest = manifest,
@@ -987,11 +1154,58 @@ class BackupRestoreManager(
     }.getOrNull()
 
     private suspend fun recoverJournalLocked(): JournalRecoveryOutcome {
-        if (!journalDir.exists()) return JournalRecoveryOutcome(JournalRecoveryStatus.NONE)
+        val hasMain = dirHasEntries(journalDir)
+        val hasArchived = archivedJournalEntries().isNotEmpty()
+        if (!hasMain && !hasArchived) {
+            if (journalDir.exists()) cleanupCurrentJournalDir()
+            if (previousJournalDir.exists()) cleanupPreviousJournalDir()
+            return JournalRecoveryOutcome(JournalRecoveryStatus.NONE)
+        }
+        if (!hasMain && hasArchived) {
+            // Процесс был прерван между сохранением предыдущего журнала и записью нового.
+            return if (promoteLatestArchivedJournal()) {
+                JournalRecoveryOutcome(
+                    JournalRecoveryStatus.REQUIRES_ATTENTION,
+                    "Предыдущий аварийный журнал восстановления сохранён: подготовка нового восстановления была прервана. " +
+                        "Повторите восстановление, выберите другую копию или выполните полный сброс."
+                )
+            } else {
+                JournalRecoveryOutcome(
+                    JournalRecoveryStatus.REQUIRES_ATTENTION,
+                    "Предыдущий журнал восстановления сохранён, но его не удалось вернуть в работу. Повторите попытку."
+                )
+            }
+        }
         val completedMarker = File(journalDir, JOURNAL_COMPLETED_MARKER)
         val journalFile = File(journalDir, JOURNAL_FILE_NAME)
         if (completedMarker.exists()) {
-            return if (cleanupJournalDir()) {
+            val markerValue = runCatching { completedMarker.readText(Charsets.US_ASCII) }
+                .getOrDefault(MARKER_COMPLETED)
+            if (markerValue == MARKER_ROLLED_BACK && hasArchived) {
+                // Новое восстановление было отменено откатом; основная часть журнала уже не нужна,
+                // предыдущий аварийный журнал возвращается в работу.
+                if (!cleanupCurrentJournalDir()) {
+                    return JournalRecoveryOutcome(
+                        JournalRecoveryStatus.REQUIRES_ATTENTION,
+                        "Не удалось очистить журнал отменённого восстановления. Повторите попытку."
+                    )
+                }
+                return if (promoteLatestArchivedJournal()) {
+                    JournalRecoveryOutcome(
+                        JournalRecoveryStatus.REQUIRES_ATTENTION,
+                        "Новое восстановление было прервано и отменено; данные возвращены к состоянию до попытки. " +
+                            "Сохранён предыдущий аварийный журнал — повторите восстановление, выберите другую копию или выполните полный сброс."
+                    )
+                } else {
+                    JournalRecoveryOutcome(
+                        JournalRecoveryStatus.REQUIRES_ATTENTION,
+                        "Новое восстановление отменено, но предыдущий журнал не удалось вернуть в работу. Повторите попытку."
+                    )
+                }
+            }
+            // Успешное восстановление уже зафиксировано маркером: старый журнал нельзя применять поверх него.
+            val cleaned = cleanupJournalDir()
+            return if (cleaned) {
                 JournalRecoveryOutcome(JournalRecoveryStatus.COMPLETED)
             } else {
                 JournalRecoveryOutcome(
@@ -1001,6 +1215,26 @@ class BackupRestoreManager(
             }
         }
         if (!journalFile.isFile) {
+            if (hasArchived) {
+                if (!cleanupCurrentJournalDir()) {
+                    return JournalRecoveryOutcome(
+                        JournalRecoveryStatus.REQUIRES_ATTENTION,
+                        "Не удалось очистить неполный журнал нового восстановления. Повторите попытку."
+                    )
+                }
+                return if (promoteLatestArchivedJournal()) {
+                    JournalRecoveryOutcome(
+                        JournalRecoveryStatus.REQUIRES_ATTENTION,
+                        "Подготовка нового восстановления была прервана; предыдущий аварийный журнал сохранён. " +
+                            "Повторите восстановление, выберите другую копию или выполните полный сброс."
+                    )
+                } else {
+                    JournalRecoveryOutcome(
+                        JournalRecoveryStatus.REQUIRES_ATTENTION,
+                        "Предыдущий журнал восстановления сохранён, но его не удалось вернуть в работу. Повторите попытку."
+                    )
+                }
+            }
             // Журнал ещё не был зафиксирован: пользовательские данные не изменялись.
             return if (cleanupJournalDir()) {
                 JournalRecoveryOutcome(JournalRecoveryStatus.NONE)
@@ -1089,6 +1323,30 @@ class BackupRestoreManager(
                 },
             )
             runCatching { ReminderScheduler.rescheduleAll(appContext) }
+            val hasArchivedNow = archivedJournalEntries().isNotEmpty()
+            if (hasArchivedNow) {
+                // Сначала фиксируем отмену нового восстановления, затем возвращаем предыдущий
+                // аварийный журнал: повторное прерывание процесса не приведёт к повторному откату.
+                markJournalRolledBack()
+                if (!cleanupCurrentJournalDir()) {
+                    return JournalRecoveryOutcome(
+                        JournalRecoveryStatus.REQUIRES_ATTENTION,
+                        "Данные возвращены к состоянию до попытки, но журнал отменённого восстановления не удалён. Повторите попытку."
+                    )
+                }
+                return if (promoteLatestArchivedJournal()) {
+                    JournalRecoveryOutcome(
+                        JournalRecoveryStatus.REQUIRES_ATTENTION,
+                        "Новое восстановление было прервано и отменено; данные возвращены к состоянию до попытки. " +
+                            "Сохранён предыдущий аварийный журнал — повторите восстановление, выберите другую копию или выполните полный сброс."
+                    )
+                } else {
+                    JournalRecoveryOutcome(
+                        JournalRecoveryStatus.REQUIRES_ATTENTION,
+                        "Данные возвращены к состоянию до попытки, но предыдущий журнал не удалось вернуть в работу. Повторите попытку."
+                    )
+                }
+            }
             // Сначала фиксируем завершение отката, затем очищаем файлы: сбой очистки не должен
             // приводить к повторному откату уже согласованных данных.
             markJournalCompleted()
@@ -1107,12 +1365,16 @@ class BackupRestoreManager(
         }
     }
 
-    private fun markJournalCompleted() {
+    private fun markJournalCompleted() = writeJournalMarker(MARKER_COMPLETED)
+
+    private fun markJournalRolledBack() = writeJournalMarker(MARKER_ROLLED_BACK)
+
+    private fun writeJournalMarker(value: String) {
         check(journalDir.isDirectory || journalDir.mkdirs()) { "Не удалось открыть журнал восстановления." }
         val marker = File(journalDir, JOURNAL_COMPLETED_MARKER)
         val temp = File(journalDir, "$JOURNAL_COMPLETED_MARKER.tmp")
         FileOutputStream(temp).use { out ->
-            out.write("completed".toByteArray(Charsets.US_ASCII))
+            out.write(value.toByteArray(Charsets.US_ASCII))
             out.flush()
             out.fd.sync()
         }
@@ -1121,12 +1383,14 @@ class BackupRestoreManager(
     }
 
     private fun cleanupJournalDir(): Boolean {
-        if (!journalDir.exists()) return true
+        if (!journalDir.exists()) return cleanupPreviousJournalDir()
         val marker = File(journalDir, JOURNAL_COMPLETED_MARKER)
         val journal = File(journalDir, JOURNAL_FILE_NAME)
         val entries = journalDir.listFiles() ?: return false
         var ok = true
-        // Сначала удаляем книгу, временные файлы и journal.json, и только затем маркер завершения.
+        // Сначала удаляем книгу, временные файлы и journal.json, оставляя маркер завершения
+        // до удаления сохранённого предыдущего журнала: сбой очистки не должен позволить
+        // применить старый журнал поверх успешно восстановленных данных.
         val ordered = entries.filter { it != marker }.sortedBy { file ->
             when {
                 file == journal -> 2
@@ -1142,6 +1406,7 @@ class BackupRestoreManager(
             }
         }
         if (!ok) return false
+        if (!cleanupPreviousJournalDir()) return false
         if (marker.exists() && !deleteFileChecked(marker)) return false
         if (journalDir.exists() && !deleteFileChecked(journalDir)) return false
         return !journalDir.exists()
@@ -1239,6 +1504,8 @@ class BackupRestoreManager(
         private const val JOURNAL_FILE_NAME = "journal.json"
         private const val JOURNAL_BOOK_FILE = "book_source.bin"
         private const val JOURNAL_COMPLETED_MARKER = "restore_completed.marker"
+        private const val MARKER_COMPLETED = "completed"
+        private const val MARKER_ROLLED_BACK = "rolled_back"
 
         val ALLOWED_BACKUP_ENTRY_NAMES = setOf(
             BackupManifest.MANIFEST_FILE_NAME,

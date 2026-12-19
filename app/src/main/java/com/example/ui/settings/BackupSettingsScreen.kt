@@ -1067,6 +1067,18 @@ private fun RestorePreviewDialog(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(previewText, style = MaterialTheme.typography.bodyMedium)
+                if (preview.isEmergency || preview.emergencyIncomplete) {
+                    Text(
+                        text = "Это аварийная копия: она может быть неполной (создана после прерванного восстановления). " +
+                            preview.emergencyWarnings
+                                .filterNot { it.contains("создана после прерванного восстановления", ignoreCase = true) }
+                                .joinToString(" "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.warningAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("restore_preview_emergency_warning"),
+                    )
+                }
                 Text(
                     text = "Дата копии: ${preview.createdAtRu}",
                     style = MaterialTheme.typography.bodySmall,

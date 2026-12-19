@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import android.os.Build
 import android.animation.ValueAnimator
 import android.app.Activity
 import androidx.compose.animation.animateColorAsState
@@ -36,7 +37,7 @@ fun VelarisTheme(
 ) {
     val targetPalette = remember(themeId) { paletteForTheme(themeId) }
     val animatorsEnabled = remember {
-        runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true) else true
     }
 
     val backgroundTop = animatePaletteColor(targetPalette.backgroundTop, animatorsEnabled)

@@ -690,7 +690,7 @@ internal object ReminderScheduler {
                     else -> "Время для тренировки"
                 }
             )
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(openPending)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)

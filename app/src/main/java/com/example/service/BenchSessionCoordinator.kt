@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -76,6 +77,13 @@ enum class RestoreRecoveryState {
     IN_PROGRESS,
     COMPLETED,
     REQUIRES_ATTENTION,
+}
+
+/** Тип незавершённой операции, требующей внимания пользователя. */
+enum class RestoreRecoveryIssue {
+    NONE,
+    RESTORE_JOURNAL,
+    FULL_DELETION,
 }
 
 /**
@@ -192,6 +200,9 @@ object BenchSessionCoordinator {
     private val _restoreRecoveryMessage = MutableStateFlow<String?>(null)
     val restoreRecoveryMessage: StateFlow<String?> = _restoreRecoveryMessage.asStateFlow()
 
+    private val _restoreRecoveryIssue = MutableStateFlow(RestoreRecoveryIssue.NONE)
+    val restoreRecoveryIssue: StateFlow<RestoreRecoveryIssue> = _restoreRecoveryIssue.asStateFlow()
+
     @Volatile
     private var userDataInitialized = false
     @Volatile
@@ -265,6 +276,10 @@ object BenchSessionCoordinator {
         },
         onCheckpoint = { snapshot, trigger ->
             _engineSnapshot.value = snapshot
+            if (snapshot.status == RunStatus.COMPLETED || snapshot.status == RunStatus.STOPPED) {
+                // Завершение/остановка (в том числе естественное завершение в фоне) освобождает аудиофокус.
+                audioVibrationEngine?.abandonSessionAudioFocus()
+            }
             persistCheckpointAsync(snapshot, trigger)
         }
     )
@@ -384,7 +399,11 @@ object BenchSessionCoordinator {
 
     private fun recoveryBlockedReason(): String? = when (_restoreRecoveryState.value) {
         RestoreRecoveryState.REQUIRES_ATTENTION ->
-            "Прерванное восстановление данных требует внимания. Нажмите «Повторить восстановление»."
+            if (_restoreRecoveryIssue.value == RestoreRecoveryIssue.FULL_DELETION) {
+                "Незавершённое полное удаление данных требует внимания. Нажмите «Повторить удаление данных»."
+            } else {
+                "Прерванное восстановление данных требует внимания. Нажмите «Повторить восстановление»."
+            }
         RestoreRecoveryState.CHECKING,
         RestoreRecoveryState.IN_PROGRESS ->
             "Дождитесь завершения проверки и восстановления данных после прошлого запуска."
@@ -402,7 +421,11 @@ object BenchSessionCoordinator {
         val repo = persistenceRepository ?: return
         val story = storyRepository ?: return
         _restoreRecoveryState.value = RestoreRecoveryState.IN_PROGRESS
-        _restoreRecoveryMessage.value = "Повторная проверка и восстановление данных…"
+        _restoreRecoveryMessage.value = if (_restoreRecoveryIssue.value == RestoreRecoveryIssue.FULL_DELETION) {
+            "Повторное завершение полного удаления данных…"
+        } else {
+            "Повторная проверка и восстановление данных…"
+        }
         restoreRecoveryJob = coordinatorScope.launch {
             if (performStartupRecovery()) {
                 if (!userDataInitialized) {
@@ -432,12 +455,22 @@ object BenchSessionCoordinator {
             val deletionPending = DataManagementManager.isFullDeletionPending(appCtx)
             val journalPending = backupRestoreManager?.hasPendingJournalOnDisk() == true
             if (!deletionPending && !journalPending) {
+                _restoreRecoveryIssue.value = RestoreRecoveryIssue.NONE
                 _restoreRecoveryState.value = RestoreRecoveryState.COMPLETED
                 _restoreRecoveryMessage.value = null
                 return true
             }
+            _restoreRecoveryIssue.value = if (deletionPending) {
+                RestoreRecoveryIssue.FULL_DELETION
+            } else {
+                RestoreRecoveryIssue.RESTORE_JOURNAL
+            }
             _restoreRecoveryState.value = RestoreRecoveryState.IN_PROGRESS
-            _restoreRecoveryMessage.value = "Проверка и восстановление данных…"
+            _restoreRecoveryMessage.value = if (deletionPending) {
+                "Завершение полного удаления данных…"
+            } else {
+                "Проверка и восстановление данных…"
+            }
 
             if (deletionPending) {
                 val manager = dataManagementManager ?: return failRecovery(
@@ -477,6 +510,7 @@ object BenchSessionCoordinator {
                 }
             }
 
+            _restoreRecoveryIssue.value = RestoreRecoveryIssue.NONE
             _restoreRecoveryState.value = RestoreRecoveryState.COMPLETED
             _restoreRecoveryMessage.value = null
             return true
@@ -1186,6 +1220,265 @@ object BenchSessionCoordinator {
             refreshStateAfterExternalDataChange(reseedPlans = false, clearLog = false)
         }
         return res
+    }
+
+    // --- Аварийный выход из незавершённого восстановления (этап 5.1) ---
+
+    private fun recoveryReplacementClosedReason(): String? {
+        if (_restoreRecoveryState.value != RestoreRecoveryState.REQUIRES_ATTENTION) {
+            return "Выбор другой резервной копии доступен только при незавершённом восстановлении, требующем внимания."
+        }
+        if (_restoreRecoveryIssue.value == RestoreRecoveryIssue.FULL_DELETION) {
+            return "Сначала завершите незавершённое полное удаление данных: восстановление копии сейчас недоступно."
+        }
+        return null
+    }
+
+    suspend fun inspectRecoveryBackup(
+        context: Context,
+        uri: Uri,
+        password: CharArray?,
+    ): Result<BackupPreviewInfo> {
+        recoveryReplacementClosedReason()?.let { return Result.failure(IllegalStateException(it)) }
+        val manager = backupRestoreManager
+            ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val stream = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalArgumentException("Не удалось открыть выбранный файл резервной копии.")
+                stream.use { manager.inspectBackup(it, 0L, password).getOrThrow() }
+            }
+        }
+    }
+
+    internal suspend fun inspectRecoveryBackupDirect(
+        inputStream: InputStream,
+        password: CharArray? = null,
+    ): Result<BackupPreviewInfo> {
+        recoveryReplacementClosedReason()?.let { return Result.failure(IllegalStateException(it)) }
+        val manager = backupRestoreManager
+            ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
+        return manager.inspectBackup(inputStream, 0L, password)
+    }
+
+    suspend fun restoreRecoveryBackup(
+        context: Context,
+        uri: Uri,
+        password: CharArray?,
+    ): Result<BackupManifest> {
+        recoveryReplacementClosedReason()?.let { return Result.failure(IllegalStateException(it)) }
+        val manager = backupRestoreManager
+            ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
+        return performRecoveryBackupRestore {
+            withContext(Dispatchers.IO) {
+                val stream = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalArgumentException("Не удалось открыть выбранный файл резервной копии.")
+                stream.use {
+                    manager.restoreBackup(
+                        inputStream = it,
+                        isWorkoutActiveOrPaused = false,
+                        password = password,
+                        replacePendingJournal = true,
+                    )
+                }
+            }
+        }
+    }
+
+    internal suspend fun restoreRecoveryBackupDirect(
+        inputStream: InputStream,
+        password: CharArray? = null,
+    ): Result<BackupManifest> {
+        recoveryReplacementClosedReason()?.let { return Result.failure(IllegalStateException(it)) }
+        val manager = backupRestoreManager
+            ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
+        return performRecoveryBackupRestore {
+            manager.restoreBackup(
+                inputStream = inputStream,
+                isWorkoutActiveOrPaused = false,
+                password = password,
+                replacePendingJournal = true,
+            )
+        }
+    }
+
+    private suspend fun performRecoveryBackupRestore(
+        action: suspend () -> Result<BackupManifest>,
+    ): Result<BackupManifest> {
+        if (phaseEngine.currentSnapshot().isActiveOrPaused) {
+            return Result.failure(
+                IllegalStateException("Завершите или остановите тренировку перед восстановлением данных.")
+            )
+        }
+        if (restoreRecoveryJob?.isActive == true) {
+            return Result.failure(IllegalStateException("Дождитесь завершения текущей операции восстановления."))
+        }
+        _restoreRecoveryState.value = RestoreRecoveryState.IN_PROGRESS
+        _restoreRecoveryMessage.value = "Восстановление из выбранной резервной копии…"
+        val result = try {
+            action()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        if (result.isSuccess) {
+            val manifest = result.getOrThrow()
+            pendingRestoreUri = null
+            pendingInspectUri = null
+            pendingInspectSizeBytes = 0L
+            pendingRestorePassword?.fill('\u0000')
+            pendingRestorePassword = null
+            _pendingRestorePreview.value = null
+            _pendingBackupPasswordRequest.value = false
+            _backupErrorMessage.value = null
+            _restoreRecoveryIssue.value = RestoreRecoveryIssue.NONE
+            _restoreRecoveryState.value = RestoreRecoveryState.COMPLETED
+            _restoreRecoveryMessage.value = null
+            val repo = persistenceRepository
+            val story = storyRepository
+            if (repo != null && story != null) {
+                if (!userDataInitialized) {
+                    loadInitialUserData(repo, story)
+                } else {
+                    refreshStateAfterExternalDataChange(reseedPlans = false, clearLog = false)
+                }
+            }
+            val bookInfo = if (manifest.hasBook) ", с книгой" else ""
+            _backupOperationBanner.value =
+                "Данные восстановлены из выбранной копии от ${manifest.createdAtRu} (${manifest.workoutCount} тренировок$bookInfo)."
+            appendLog(
+                "RESTORE",
+                "Данные восстановлены из выбранной резервной копии: тренировок=${manifest.workoutCount}, " +
+                    "книга=${if (manifest.hasBook) "да" else "нет"}, аварийная=${if (manifest.isEmergency) "да" else "нет"}"
+            )
+        } else {
+            val err = result.exceptionOrNull()
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            appendLog("RESTORE_ERROR", "Ошибка восстановления выбранной копии: ${err?.javaClass?.simpleName}")
+            // Приводим состояние к фактическому содержимому журналов после отката или сохранения прежнего журнала.
+            val ready = try {
+                performStartupRecovery()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                failRecovery(
+                    "Не удалось проверить состояние журнала после неудачного восстановления: ${e.message ?: "неизвестный сбой"}."
+                )
+            }
+            if (ready) {
+                val repo = persistenceRepository
+                val story = storyRepository
+                if (repo != null && story != null && !userDataInitialized) {
+                    loadInitialUserData(repo, story)
+                }
+                if (_restoreRecoveryState.value == RestoreRecoveryState.COMPLETED) {
+                    _backupOperationBanner.value =
+                        "Выбранную копию восстановить не удалось; прежнее состояние данных сохранено."
+                }
+            }
+        }
+        return result
+    }
+
+    suspend fun createRecoveryBackup(
+        context: Context,
+        uri: Uri,
+        options: BackupCreationOptions,
+    ): Result<BackupManifest> {
+        if (_restoreRecoveryState.value != RestoreRecoveryState.REQUIRES_ATTENTION) {
+            return Result.failure(IllegalStateException("Аварийное сохранение доступно только при восстановлении, требующем внимания."))
+        }
+        val manager = backupRestoreManager
+            ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val output = context.contentResolver.openOutputStream(uri, "w")
+                    ?: throw IllegalArgumentException("Не удалось открыть выбранный файл для сохранения копии.")
+                output.use { manager.createEmergencyBackup(it, options = options).getOrThrow() }
+            }
+        }
+    }
+
+    internal suspend fun createRecoveryBackupDirect(
+        outputStream: OutputStream,
+        options: BackupCreationOptions = BackupCreationOptions(),
+    ): Result<BackupManifest> {
+        if (_restoreRecoveryState.value != RestoreRecoveryState.REQUIRES_ATTENTION) {
+            return Result.failure(IllegalStateException("Аварийное сохранение доступно только при восстановлении, требующем внимания."))
+        }
+        val manager = backupRestoreManager
+            ?: return Result.failure(IllegalStateException("Менеджер резервного копирования не инициализирован"))
+        return manager.createEmergencyBackup(outputStream, options = options)
+    }
+
+    /**
+     * Полный сброс из состояния незавершённого восстановления. Использует существующий
+     * возобновляемый механизм полного удаления и сохраняет локальную защиту входа.
+     */
+    suspend fun deleteAllDataAfterRecovery(authorized: Boolean): Result<String> {
+        if (!authorized) {
+            return Result.failure(IllegalStateException("Для полного сброса требуется системное подтверждение личности."))
+        }
+        if (_restoreRecoveryState.value != RestoreRecoveryState.REQUIRES_ATTENTION) {
+            return Result.failure(IllegalStateException("Полный сброс доступен только при незавершённом восстановлении, требующем внимания."))
+        }
+        if (phaseEngine.currentSnapshot().isActiveOrPaused) {
+            return Result.failure(IllegalStateException("Нельзя удалять данные во время активной или приостановленной тренировки."))
+        }
+        if (restoreRecoveryJob?.isActive == true) {
+            return Result.failure(IllegalStateException("Дождитесь завершения текущей операции."))
+        }
+        val manager = dataManagementManager
+            ?: return Result.failure(IllegalStateException("Хранилище данных ещё не готово."))
+        _restoreRecoveryState.value = RestoreRecoveryState.IN_PROGRESS
+        _restoreRecoveryMessage.value = "Полное удаление локальных данных…"
+        val result = try {
+            manager.deleteCategory(DataCategory.ALL_LOCAL_DATA)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        if (result.isSuccess) {
+            pendingRestoreUri = null
+            pendingInspectUri = null
+            pendingInspectSizeBytes = 0L
+            pendingRestorePassword?.fill('\u0000')
+            pendingRestorePassword = null
+            _pendingRestorePreview.value = null
+            _pendingBackupPasswordRequest.value = false
+            dismissBackupBanners()
+            backupRestoreManager?.cleanupTemporaryFiles()
+            _restoreRecoveryIssue.value = RestoreRecoveryIssue.NONE
+            _restoreRecoveryState.value = RestoreRecoveryState.COMPLETED
+            _restoreRecoveryMessage.value = null
+            _dataOperationMessage.value = result.getOrThrow()
+            _dataOperationError.value = null
+            appendLog("DATA_DELETE", "Полный сброс после аварийного восстановления завершён")
+            val repo = persistenceRepository
+            val story = storyRepository
+            if (repo != null && story != null) {
+                runCatching { refreshStateAfterExternalDataChange(reseedPlans = true, clearLog = true) }
+                if (!userDataInitialized) {
+                    runCatching { loadInitialUserData(repo, story) }
+                }
+            }
+        } else {
+            val err = result.exceptionOrNull()
+            _restoreRecoveryIssue.value = RestoreRecoveryIssue.FULL_DELETION
+            _restoreRecoveryState.value = RestoreRecoveryState.REQUIRES_ATTENTION
+            _restoreRecoveryMessage.value =
+                "Полное удаление данных выполнено не полностью: ${err?.message ?: "неизвестный сбой"}. " +
+                    "Признак незавершённой очистки сохранён; повторите удаление данных."
+            appendLog("DATA_DELETE_ERROR", "Ошибка полного сброса после аварийного восстановления: ${err?.javaClass?.simpleName}")
+            val repo = persistenceRepository
+            val story = storyRepository
+            if (repo != null && story != null) {
+                runCatching { refreshStateAfterExternalDataChange(reseedPlans = false, clearLog = false) }
+            }
+        }
+        return result
     }
 
     /** Проверка запуска восстановления в изолированном тесте без перезапуска процесса. */

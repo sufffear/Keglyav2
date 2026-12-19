@@ -209,6 +209,8 @@ class DataManagementManager(
         }
         val journalDir = File(appContext.filesDir, "restore_journal")
         check(!journalDir.exists()) { "Журнал восстановления остался на диске." }
+        val previousJournalDir = File(appContext.filesDir, "restore_journal_previous")
+        check(!previousJournalDir.exists()) { "Сохранённый предыдущий журнал восстановления остался на диске." }
         val leftoverCache = appContext.cacheDir.listFiles()?.filter { isTemporaryBackupFile(it) }.orEmpty()
         check(leftoverCache.isEmpty()) { "Временные файлы резервного копирования остались на диске." }
     }
@@ -229,6 +231,11 @@ class DataManagementManager(
             check(deleteDirChecked(journalDir)) { "Не удалось удалить устаревший журнал восстановления." }
         }
         check(!journalDir.exists()) { "Журнал восстановления остался на диске." }
+        val previousJournalDir = File(appContext.filesDir, "restore_journal_previous")
+        if (previousJournalDir.exists()) {
+            check(deleteDirChecked(previousJournalDir)) { "Не удалось удалить сохранённый предыдущий журнал восстановления." }
+        }
+        check(!previousJournalDir.exists()) { "Сохранённый предыдущий журнал восстановления остался на диске." }
         val cacheChildren = appContext.cacheDir.listFiles().orEmpty()
         var deletedAll = true
         for (file in cacheChildren) {

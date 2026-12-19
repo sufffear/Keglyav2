@@ -33,6 +33,9 @@ data class BackupManifest(
     val hasOporaNotes: Boolean = false,
     val hasReminderSettings: Boolean = false,
     val categories: List<String> = emptyList(),
+    val isEmergency: Boolean = false,
+    val emergencyIncomplete: Boolean = false,
+    val emergencyWarnings: List<String> = emptyList(),
 ) {
     companion object {
         const val CURRENT_FORMAT_VERSION = 3
@@ -72,6 +75,9 @@ data class BackupManifest(
             val categories = root.optJSONArray("categories")?.let { array ->
                 (0 until array.length()).map { array.getString(it) }
             } ?: emptyList()
+            val emergencyWarnings = root.optJSONArray("emergencyWarnings")?.let { array ->
+                (0 until array.length()).map { array.getString(it) }
+            } ?: emptyList()
             return BackupManifest(
                 formatVersion = root.getInt("formatVersion"),
                 appVersion = root.optString("appVersion", "0.5.0-v1.2"),
@@ -91,6 +97,9 @@ data class BackupManifest(
                 hasOporaNotes = root.optBoolean("hasOporaNotes", false),
                 hasReminderSettings = root.optBoolean("hasReminderSettings", false),
                 categories = categories,
+                isEmergency = root.optBoolean("isEmergency", false),
+                emergencyIncomplete = root.optBoolean("emergencyIncomplete", false),
+                emergencyWarnings = emergencyWarnings,
             )
         }
     }
@@ -114,6 +123,9 @@ data class BackupManifest(
         root.put("hasOporaNotes", hasOporaNotes)
         root.put("hasReminderSettings", hasReminderSettings)
         root.put("categories", JSONArray(categories))
+        if (isEmergency) root.put("isEmergency", true)
+        if (emergencyIncomplete) root.put("emergencyIncomplete", true)
+        if (emergencyWarnings.isNotEmpty()) root.put("emergencyWarnings", JSONArray(emergencyWarnings))
 
         val filesObj = JSONObject()
         for ((k, v) in files) {
@@ -144,6 +156,9 @@ data class BackupPreviewInfo(
     val hasReminderSettings: Boolean = false,
     val categories: List<String> = emptyList(),
     val isEncrypted: Boolean = false,
+    val isEmergency: Boolean = false,
+    val emergencyIncomplete: Boolean = false,
+    val emergencyWarnings: List<String> = emptyList(),
 )
 
 /**
