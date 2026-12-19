@@ -8,6 +8,8 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val parallelRelease = providers.gradleProperty("velarisParallel").orNull == "true"
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -24,7 +26,20 @@ android {
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
+  if (parallelRelease) {
+    sourceSets.getByName("release").res.srcDir("src/parallel/res")
+  }
+
   signingConfigs {
+    if (parallelRelease) {
+      create("parallelRelease") {
+        val signingDir = File(System.getProperty("user.home"), ".velaris-signing")
+        storeFile = signingDir.resolve("velaris.p12")
+        storePassword = signingDir.resolve("password").readText().trim()
+        keyAlias = "upload"
+        keyPassword = storePassword
+      }
+    }
     create("release") {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
@@ -47,7 +62,12 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+      if (parallelRelease) {
+        applicationIdSuffix = ".next"
+        signingConfig = signingConfigs.getByName("parallelRelease")
+      } else {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
