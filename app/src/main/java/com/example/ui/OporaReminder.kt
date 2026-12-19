@@ -25,6 +25,16 @@ internal object OporaReminder {
 
     fun enabled(context: Context): Boolean = preferences(context).getBoolean("evening_reminder", false)
 
+    fun notificationsAllowed(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return false
+        return Build.VERSION.SDK_INT < 26 ||
+            manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     fun setEnabled(context: Context, enabled: Boolean) {
         preferences(context).edit().putBoolean("evening_reminder", enabled).apply()
         schedule(context)
@@ -47,9 +57,7 @@ internal object OporaReminder {
     fun deliver(context: Context) {
         if (!enabled(context)) return
         schedule(context)
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        if (!notificationsAllowed(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(

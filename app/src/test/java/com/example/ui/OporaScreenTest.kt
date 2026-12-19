@@ -7,6 +7,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import org.robolectric.RuntimeEnvironment
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import com.example.data.BenchSignalSettings
@@ -24,6 +26,31 @@ import org.robolectric.annotation.Config
 class OporaScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    private val course by lazy {
+        RuntimeEnvironment.getApplication().assets.open("opora-course.tsv")
+            .bufferedReader().useLines(::readOporaCourse)
+    }
+
+    @Test fun draftSurvivesRecreationAndStaysWithItsLesson() {
+        val restore = StateRestorationTester(compose)
+        restore.setContent {
+            VelarisTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    OporaSection(BenchSignalSettings(), {}, {}, {}) {}
+                }
+            }
+        }
+        fun tap(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+        tap("Продолжить")
+        tap("Добавить заметку")
+        compose.onNode(hasSetTextAction()).performTextInput("Черновик")
+        restore.emulateSavedInstanceStateRestore()
+        compose.onNode(hasSetTextAction()).assertTextContains("Черновик")
+        tap("Сохранить")
+        tap("Следующий день")
+        compose.onNodeWithText("Черновик").assertDoesNotExist()
+    }
+
     @Test fun largeTextAndLegacyFavorite() {
         var legacyFavorite = 0
         val settings = BenchSignalSettings(favoritePsychologyTiles = setOf(42))
@@ -40,11 +67,12 @@ class OporaScreenTest {
         tap("По ситуации")
         tap("Боюсь спросить")
         tap("Как это устроено")
-        compose.onNodeWithText(week.first().insight).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(course.first().insight).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(course.first().example).performScrollTo().assertIsDisplayed()
         tap("Хочу вернуться")
         compose.onNodeWithText("Закрыть").performClick()
         tap("Сохранённое")
-        compose.onNodeWithText("День 1 · ${week.first().title}").assertExists()
+        compose.onNodeWithText("День 1 · ${course.first().title}").assertExists()
         tap(PsychologyTilesCatalog.getTileByNumber(42).titleRu)
         compose.onNodeWithTag("psychology_book_reader_dialog").assertExists()
         compose.onNodeWithTag("btn_psych_reader_favorite").performClick()
