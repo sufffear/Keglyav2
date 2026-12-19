@@ -49,6 +49,17 @@ class OporaReminderTest {
         assertEquals(1, alarms.scheduledAlarms.size)
     }
 
+    @Test fun blockedNotificationsDoNotPost() {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        OporaReminder.setEnabled(context, true)
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertFalse(OporaReminder.notificationsAllowed(context))
+        OporaReminder.deliver(context)
+        assertNull(shadowOf(manager).getNotification(1901))
+        shadowOf(manager).setNotificationsEnabled(true)
+        assertTrue(OporaReminder.notificationsAllowed(context))
+    }
+
     @Test fun deliverWhenEnabledPostsNeutralId1901() {
         OporaReminder.setEnabled(context, true)
         OporaReminder.deliver(context)

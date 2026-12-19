@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -72,10 +73,16 @@ internal fun OporaSection(
     val readingDay = course.indexOfFirst { it.id == previewId }.takeIf { it >= 0 } ?: day
     val readingLesson = course[readingDay]
     val reviewDay = (readingDay / OPORA_WEEK_LENGTH + 1) * OPORA_WEEK_LENGTH - 1
-    fun dismiss() { previewId = null }
+    // Keep unsaved input in the screen registry, outside the dialog's separate window.
+    val draft = rememberSaveable(readingLesson.id) { mutableStateOf<String?>(null) }
+    fun dismiss() {
+        draft.value = null
+        previewId = null
+    }
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
     var showArchive by rememberSaveable { mutableStateOf(false) }
     fun open(id: String, preview: Boolean = false) {
+        draft.value = null
         previewId = id.takeIf { preview }
         if (!preview) store.open(id)
         page = Page.READ
@@ -128,7 +135,7 @@ internal fun OporaSection(
                     ) {
                         when (current) {
                             Page.READ, Page.EVENING -> OporaReading(
-                                readingLesson, store, current == Page.EVENING,
+                                readingLesson, store, current == Page.EVENING, draft,
                                 nextLabel = when {
                                     previewId != null -> null
                                     readingDay == course.lastIndex -> "Все недели"
@@ -136,6 +143,7 @@ internal fun OporaSection(
                                     else -> "Следующий день"
                                 }
                             ) {
+                                draft.value = null
                                 if (readingDay == course.lastIndex) page = Page.WEEKS
                                 else open(course[readingDay + 1].id)
                             }
@@ -200,13 +208,25 @@ internal fun OporaSection(
 private fun ReminderOption(context: Context) {
     var enabled by remember(context) { mutableStateOf(OporaReminder.enabled(context)) }
     var denied by rememberSaveable { mutableStateOf(false) }
+    LifecycleResumeEffect(context) {
+        enabled = OporaReminder.enabled(context)
+        if (enabled && !OporaReminder.notificationsAllowed(context)) {
+            OporaReminder.setEnabled(context, false)
+            enabled = false
+            denied = true
+        } else if (OporaReminder.notificationsAllowed(context)) {
+            denied = false
+        }
+        onPauseOrDispose { }
+    }
     fun update(value: Boolean) {
-        enabled = value
-        OporaReminder.setEnabled(context, value)
+        denied = value && !OporaReminder.notificationsAllowed(context)
+        enabled = value && !denied
+        OporaReminder.setEnabled(context, enabled)
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        denied = !granted
         update(granted)
+        denied = denied || !granted
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -227,6 +247,6 @@ private fun ReminderOption(context: Context) {
                 modifier = Modifier.testTag("opora_reminder_switch")
             )
         }
-        if (denied) Text("Разреши уведомления в настройках Android, чтобы включить напоминание.")
+        if (denied) Text("Разреши уведомления Velaris и канал «Вечерние напоминания» в настройках Android, затем включи напоминание здесь.")
     }
 }

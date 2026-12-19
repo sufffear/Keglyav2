@@ -14,8 +14,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,7 +43,8 @@ internal fun WorkoutDial(state: WorkoutScreenState, session: WorkoutSession) {
     val palette = if (!running) neutral else if (contraction) warm else cool
     val duration = state.phaseDurationMs.coerceAtLeast(1)
     val deadline = state.snapshotTimeMs + state.phaseRemainingMs
-    val progress = remember { mutableFloatStateOf(1f) }
+    val seconds = remember(deadline) { androidx.compose.runtime.mutableLongStateOf(state.seconds) }
+    val progress = remember(deadline) { mutableFloatStateOf(state.phaseRemainingMs.toFloat() / duration) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, running, deadline, duration, state.cycle, state.phase) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -53,7 +52,8 @@ internal fun WorkoutDial(state: WorkoutScreenState, session: WorkoutSession) {
                 do {
                     val left = (deadline - SystemClock.elapsedRealtime()).coerceIn(0, duration)
                     progress.floatValue = left.toFloat() / duration
-                    if (left > 0) withFrameNanos { }
+                    seconds.longValue = (left + 999L) / 1000L
+                    if (left > 0) androidx.compose.animation.core.withInfiniteAnimationFrameMillis { }
                 } while (left > 0)
             } else {
                 progress.floatValue = state.phaseRemainingMs.coerceIn(0, duration).toFloat() / duration
@@ -86,21 +86,11 @@ internal fun WorkoutDial(state: WorkoutScreenState, session: WorkoutSession) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
             if (running) {
-                Canvas(Modifier.size(32.dp, 13.dp).semantics {
-                    contentDescription = if (contraction) "Сжатие" else "Отдых"
-                }) {
-                    val elapsed = ((1f - progress.floatValue) * duration).toLong()
-                    val pulse = (1f - (elapsed % 5000) / 300f).coerceIn(0f, 1f)
-                    val radius = (2.8f + pulse).dp.toPx()
-                    if (contraction) {
-                        drawCircle(palette.first(), radius, center.copy(x = center.x - 6.dp.toPx()))
-                        drawCircle(palette[2], radius, center.copy(x = center.x + 6.dp.toPx()))
-                    } else drawCircle(palette.first(), radius)
-                }
+                Text(if (contraction) "Сжатие" else "Расслабление", color = Color.White, fontSize = 13.sp)
             } else Text(if (preparing) "Приготовьтесь" else "Пауза", fontSize = 13.sp)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(state.seconds.toString(), color = Color.White,
+                Text(if (running) seconds.longValue.toString() else state.seconds.toString(), color = Color.White,
                     style = TextStyle(fontSize = 43.sp, lineHeight = 45.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
                 val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as VelarisApplication
                 val options by app.setOptions.collectAsStateWithLifecycle()

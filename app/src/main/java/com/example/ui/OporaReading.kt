@@ -3,6 +3,8 @@ package com.example.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -12,11 +14,12 @@ internal fun OporaReading(
     lesson: Lesson,
     store: OporaStore,
     eveningOnly: Boolean,
+    draftState: MutableState<String?>,
     nextLabel: String?,
     onNext: () -> Unit,
 ) {
-    var expanded by remember(lesson.id) { mutableStateOf(false) }
-    var draft by remember(lesson.id) { mutableStateOf<String?>(null) }
+    var expanded by rememberSaveable(lesson.id) { mutableStateOf(false) }
+    var draft by draftState
     val saved = store.notes[lesson.id].orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (!eveningOnly) {
@@ -27,14 +30,23 @@ internal fun OporaReading(
             }
             if (expanded) {
                 Text(lesson.insight, style = MaterialTheme.typography.bodyLarge)
-                val day = lesson.id.substringAfterLast('-').toInt()
-                val source = when (day) {
-                    1, 5, in 15..21, in 50..56 -> "CCI · Improving Self-Esteem"
-                    6, in 43..49 -> "ВОЗ · Первая психологическая помощь, раздел «Слушать»"
-                    in 22..42 -> "CCI · Assert Yourself!"
-                    else -> "CCI · From Self-Criticism to Self-Kindness"
-                }
-                Text("Для чтения: $source", style = MaterialTheme.typography.bodyMedium)
+                Section("Пример для размышления", lesson.example)
+                Text("Ситуации и упражнения составлены для «Опоры». В пособии можно подробнее изучить тему.",
+                    style = MaterialTheme.typography.bodyMedium)
+                val links = LocalUriHandler.current
+                var failed by remember { mutableStateOf(false) }
+                TextButton(onClick = {
+                    try {
+                        links.openUri(lesson.source.url)
+                    } catch (_: IllegalArgumentException) {
+                        failed = true
+                    }
+                }) { Text("Открыть пособие ↗ · ${lesson.source.title}") }
+                if (failed) Text(lesson.source.url)
+            }
+            if (lesson.source.firstAid) {
+                Text("При непосредственной угрозе жизни обратись в местную экстренную службу. Позаботься и о своей безопасности.",
+                    style = MaterialTheme.typography.bodyMedium)
             }
             Section("Практика", lesson.practice)
             Section("Что сказать другу", lesson.support)

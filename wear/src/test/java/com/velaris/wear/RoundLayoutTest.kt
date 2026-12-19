@@ -64,7 +64,7 @@ class RoundLayoutTest {
         expected.forEachIndexed { index, (title, duration) ->
             list.performScrollToIndex(index + 1)
             compose.onNodeWithText(title).assertIsDisplayed()
-            compose.onNodeWithText(duration).assertIsDisplayed()
+            compose.onNodeWithText("Изменить · $duration").assertIsDisplayed()
         }
         compose.onNodeWithText(expected.last().first).performClick()
         compose.runOnIdle { assertEquals("long", edited); assertEquals(null, selected) }
@@ -142,6 +142,9 @@ class RoundLayoutTest {
                             status = RunStatus.RUNNING,
                             phase = PhaseType.CONTRACTION,
                             seconds = 45,
+                            phaseDurationMs = 45_000,
+                            phaseRemainingMs = 45_000,
+                            snapshotTimeMs = android.os.SystemClock.elapsedRealtime(),
                             cycle = 100,
                             cycles = 100,
                             remainingSeconds = 120
@@ -157,7 +160,7 @@ class RoundLayoutTest {
         val radius = (screen.right.value - screen.left.value) / 2
         assertEquals(96f, radius, 0.5f)
         val elements = listOf(
-            compose.onNodeWithContentDescription("Сжатие"),
+            compose.onNodeWithText("Сжатие"),
             compose.onNodeWithText("45"),
             compose.onNodeWithText("100/100"),
             compose.onNodeWithText("До конца 2:00"),
