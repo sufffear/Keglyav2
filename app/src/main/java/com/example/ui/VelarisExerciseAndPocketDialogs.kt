@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,18 +101,14 @@ internal fun WorkoutMetricMiniTile(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = palette.textSecondary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center
         )
         Text(
             text = value,
             style = MaterialTheme.typography.labelLarge,
             color = palette.textPrimary,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -755,20 +752,22 @@ internal fun ExtraWorkoutsSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(badgeBg)
-                            .border(1.5.dp, badgeBorder, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = iconSymbol,
-                            fontSize = if (iconSymbol == "∞") 20.sp else 17.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (isCompletedInTriad) palette.successAccent else palette.secondaryAccent
-                        )
+                    if (!compactWorkoutLayout()) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(badgeBg)
+                                .border(1.5.dp, badgeBorder, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = iconSymbol,
+                                fontSize = if (iconSymbol == "∞") 20.sp else 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isCompletedInTriad) palette.successAccent else palette.secondaryAccent
+                            )
+                        }
                     }
 
                     Column(
@@ -779,9 +778,7 @@ internal fun ExtraWorkoutsSection(
                             text = template.name,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = palette.textPrimary
                         )
                         Text(
                             text = if (isCompletedInTriad) {
@@ -791,10 +788,7 @@ internal fun ExtraWorkoutsSection(
                             },
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isCompletedInTriad) palette.successAccent else palette.primaryAccent,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            color = if (isCompletedInTriad) palette.successAccent else palette.primaryAccent
                         )
                     }
 

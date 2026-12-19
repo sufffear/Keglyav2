@@ -411,31 +411,26 @@ private fun MasteryRankHeroCard(
                             text = mastery.titleRu,
                             style = MaterialTheme.typography.titleLarge,
                             color = palette.textPrimary,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontWeight = FontWeight.ExtraBold
                         )
                         Text(
                             text = mastery.subtitleRu,
                             style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            color = palette.textSecondary
                         )
                     }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                val progressLabel: @Composable () -> Unit = {
                     Text(
                         text = "Прогресс ступени",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary
                     )
+                }
+                val progressValue: @Composable () -> Unit = {
                     Text(
                         text = if (mastery.level >= mastery.maxLevel && mastery.currentPoints >= mastery.nextLevelPoints) {
                             "${mastery.currentPoints} ед. ритма · МАКСИМУМ ★"
@@ -446,6 +441,20 @@ private fun MasteryRankHeroCard(
                         color = palette.primaryAccent,
                         fontWeight = FontWeight.Bold
                     )
+                }
+                if (compactWorkoutLayout()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        progressLabel()
+                        progressValue()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        progressLabel()
+                        progressValue()
+                    }
                 }
                 LinearProgressIndicator(
                     progress = { mastery.progressFraction },
@@ -459,28 +468,37 @@ private fun MasteryRankHeroCard(
             }
 
             // 3 показателя: Гармония · Золотые дни · Щит серии
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            val masteryPills: @Composable (Boolean) -> Unit = { fullWidth ->
+                val pillModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier.weight(1f)
                 MasteryStatPill(
                     label = "Индекс гармонии",
                     value = "$harmonyIndex%",
                     accent = palette.primaryAccent,
-                    modifier = Modifier.weight(1f)
+                    modifier = pillModifier
                 )
                 MasteryStatPill(
                     label = "Золотые дни",
                     value = "${mastery.goldenDaysCount}",
                     accent = palette.warningAccent,
-                    modifier = Modifier.weight(1f)
+                    modifier = pillModifier
                 )
                 MasteryStatPill(
                     label = "Щит серии",
                     value = "${mastery.streakShieldCharges}/${mastery.maxShieldCharges} (Серия $currentStreakDays)",
                     accent = palette.successAccent,
-                    modifier = Modifier.weight(1.2f)
+                    modifier = pillModifier
                 )
+            }
+            if (compactWorkoutLayout()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) { masteryPills(true) }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) { masteryPills(false) }
             }
         }
     }
@@ -508,15 +526,13 @@ private fun MasteryStatPill(
             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
             color = accent,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = palette.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -542,12 +558,8 @@ private fun FourAxisMuscleBalanceCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+            val axisTitle: @Composable () -> Unit = {
+                Column {
                     Text(
                         text = "Индекс баланса мышц (4 оси)",
                         style = MaterialTheme.typography.titleMedium,
@@ -560,6 +572,8 @@ private fun FourAxisMuscleBalanceCard(
                         color = palette.textSecondary
                     )
                 }
+            }
+            val leaderBadge: @Composable () -> Unit = {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = palette.secondaryAccent.copy(alpha = 0.16f)
@@ -571,6 +585,25 @@ private fun FourAxisMuscleBalanceCard(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
+                }
+            }
+            if (compactWorkoutLayout()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    axisTitle()
+                    leaderBadge()
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f)) { axisTitle() }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    leaderBadge()
                 }
             }
 
@@ -820,10 +853,7 @@ private fun SmartLoadAdaptationCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            val actionPresetButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 FilledTonalButton(
                     onClick = { onStartPreset(adaptation.targetPresetSlotIndex) },
                     enabled = !isSessionLocked,
@@ -832,8 +862,7 @@ private fun SmartLoadAdaptationCard(
                         contentColor = palette.primaryAccent
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1.3f)
+                    modifier = buttonModifier
                         .heightIn(min = 44.dp)
                         .testTag("btn_adaptation_preset")
                 ) {
@@ -841,15 +870,15 @@ private fun SmartLoadAdaptationCard(
                         text = adaptation.actionLabelRu,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        textAlign = TextAlign.Center
                     )
                 }
+            }
+            val openPlanButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 OutlinedButton(
                     onClick = onOpenPlan,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(0.9f)
+                    modifier = buttonModifier
                         .heightIn(min = 44.dp)
                         .testTag("btn_adaptation_open_plan")
                 ) {
@@ -858,8 +887,25 @@ private fun SmartLoadAdaptationCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.textPrimary,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        textAlign = TextAlign.Center
                     )
+                }
+            }
+            if (compactWorkoutLayout()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    actionPresetButton(Modifier.fillMaxWidth())
+                    openPlanButton(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    actionPresetButton(Modifier.weight(1.3f))
+                    openPlanButton(Modifier.weight(0.9f))
                 }
             }
         }
@@ -1006,8 +1052,7 @@ private fun AchievementFilterTab(
             style = MaterialTheme.typography.labelSmall,
             color = if (selected) palette.onPrimaryAccent else palette.textSecondary,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center
         )
     }
 }

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.os.Build
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.os.SystemClock
@@ -210,7 +211,7 @@ fun ActiveWorkoutTimerRing(
             }
 
             Column(
-                modifier = Modifier.padding(horizontal = 24.dp),
+                modifier = Modifier.padding(horizontal = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -251,17 +252,18 @@ fun ActiveWorkoutTimerRing(
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = ringColor.copy(alpha = 0.14f)
+                        color = ringColor.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth(0.92f)
                     ) {
                         Text(
                             text = breathingCue,
                             style = MaterialTheme.typography.labelSmall,
                             color = ringColor,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
                             modifier = Modifier
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .padding(horizontal = 4.dp, vertical = 3.dp)
                                 .testTag("timer_breathing_cue")
                         )
                     }
@@ -286,105 +288,96 @@ fun ActiveWorkoutTimerRing(
             }
         }
 
-        // Компактная 2-колоночная сетка показателей под кольцом таймера без перекрытия дуги
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        // Сетка показателей под кольцом таймера: на узком экране/крупном шрифте — вертикально
+        val setsTile: @Composable (Modifier) -> Unit = { tileModifier ->
             if (snapshot.totalSets > 1) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = palette.surfaceElevated,
-                    modifier = Modifier
-                        .weight(0.85f)
-                        .border(1.dp, palette.primaryAccent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Подход",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = "${snapshot.currentSet} из ${snapshot.totalSets}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            color = palette.primaryAccent,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("timer_current_set_text")
-                        )
-                    }
-                }
+                TimerMetricTile(
+                    label = "Подход",
+                    value = "${snapshot.currentSet} из ${snapshot.totalSets}",
+                    labelColor = palette.textSecondary,
+                    valueColor = palette.primaryAccent,
+                    borderColor = palette.primaryAccent.copy(alpha = 0.28f),
+                    valueTag = "timer_current_set_text",
+                    modifier = tileModifier
+                )
             }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = palette.surfaceElevated,
-                modifier = Modifier
-                    .weight(1f)
-                    .border(1.dp, palette.secondaryAccent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+        }
+        val repetitionTile: @Composable (Modifier) -> Unit = { tileModifier ->
+            TimerMetricTile(
+                label = "Повторение",
+                value = "Цикл ${snapshot.currentRepetition} из ${snapshot.totalRepetitions}",
+                labelColor = palette.textSecondary,
+                valueColor = palette.secondaryAccent,
+                borderColor = palette.secondaryAccent.copy(alpha = 0.28f),
+                modifier = tileModifier
+            )
+        }
+        val remainingTile: @Composable (Modifier) -> Unit = { tileModifier ->
+            TimerMetricTile(
+                label = "Осталось всего",
+                value = formatDurationCompact(snapshot.remainingActiveMs),
+                labelColor = palette.textSecondary,
+                valueColor = palette.textPrimary,
+                borderColor = palette.outline.copy(alpha = 0.25f),
+                modifier = tileModifier
+            )
+        }
+        if (compactWorkoutLayout()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Повторение",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = "Цикл ${snapshot.currentRepetition} из ${snapshot.totalRepetitions}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = palette.secondaryAccent,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                setsTile(Modifier.fillMaxWidth())
+                repetitionTile(Modifier.fillMaxWidth())
+                remainingTile(Modifier.fillMaxWidth())
             }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = palette.surfaceElevated,
-                modifier = Modifier
-                    .weight(1f)
-                    .border(1.dp, palette.outline.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Осталось всего",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = formatDurationCompact(snapshot.remainingActiveMs),
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                setsTile(Modifier.weight(0.85f))
+                repetitionTile(Modifier.weight(1f))
+                remainingTile(Modifier.weight(1f))
             }
+        }
+    }
+}
+
+@Composable
+private fun TimerMetricTile(
+    label: String,
+    value: String,
+    labelColor: Color,
+    valueColor: Color,
+    borderColor: Color,
+    modifier: Modifier = Modifier,
+    valueTag: String? = null,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = LocalVelarisPalette.current.surfaceElevated,
+        modifier = modifier.border(1.dp, borderColor, RoundedCornerShape(12.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = labelColor,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                color = valueColor,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = if (valueTag != null) Modifier.testTag(valueTag) else Modifier
+            )
         }
     }
 }
@@ -485,7 +478,7 @@ fun TechCheckScreen(
 
     val palette = LocalVelarisPalette.current
     val animatorsEnabled = remember {
-        runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true) else true
     }
 
     // Стабилизированный срез состояния таймера (обновляется не чаще 1 раза в секунду вместо 20 Гц / каждые 50 мс)
@@ -948,8 +941,7 @@ fun CompactActiveWorkoutBar(
                         style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                         color = palette.textPrimary,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2
                     )
                     val setCompactPrefix = if (snapshot.totalSets > 1) {
                         "Подход ${snapshot.currentSet}/${snapshot.totalSets} · "
@@ -960,8 +952,7 @@ fun CompactActiveWorkoutBar(
                         text = "${setCompactPrefix}Цикл ${snapshot.currentRepetition}/${snapshot.totalRepetitions} · Осталось ${formatDurationCompact(snapshot.remainingActiveMs)}",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2
                     )
                 }
             }
@@ -1271,27 +1262,21 @@ fun VelarisActiveWorkoutScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    val protocolTitle: @Composable () -> Unit = {
                         Text(
                             text = snapshot.protocol.titleRu,
                             style = MaterialTheme.typography.titleSmall,
                             color = palette.textSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            fontWeight = FontWeight.SemiBold
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    val minimizeButton: @Composable () -> Unit = {
                         OutlinedButton(
                             onClick = onNavigateToPlan,
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 44.dp)
                                 .testTag("btn_minimize_workout")
                         ) {
                             Icon(
@@ -1302,10 +1287,27 @@ fun VelarisActiveWorkoutScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "К тренировкам",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false
+                                style = MaterialTheme.typography.labelSmall
                             )
+                        }
+                    }
+                    if (compactWorkoutLayout()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            protocolTitle()
+                            minimizeButton()
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) { protocolTitle() }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            minimizeButton()
                         }
                     }
 
@@ -1474,17 +1476,8 @@ private fun CompactAudioStatusRow(
                 .fillMaxWidth()
                 .testTag("compact_audio_status_chip")
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
+            val routeLine: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = when {
                             !soundEnabled -> Icons.AutoMirrored.Filled.VolumeOff
@@ -1504,21 +1497,41 @@ private fun CompactAudioStatusRow(
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.textPrimary,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Medium
                     )
                 }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Text(
-                    text = hardwareStatus.ringerModeLabelRu,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary,
-                    maxLines = 1,
-                    softWrap = false
-                )
+            }
+            if (compactWorkoutLayout()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    routeLine()
+                    Text(
+                        text = hardwareStatus.ringerModeLabelRu,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary,
+                        modifier = Modifier.padding(start = 24.dp)
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f)) { routeLine() }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = hardwareStatus.ringerModeLabelRu,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary
+                    )
+                }
             }
         }
 
@@ -1667,8 +1680,6 @@ private fun WorkoutCompletionRewardCard(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = palette.primaryAccent,
                                 fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                             if (isAutoCountdown) {
@@ -1677,9 +1688,7 @@ private fun WorkoutCompletionRewardCard(
                                     text = "через ${periodAutoAdvanceState.remainingSeconds} с",
                                     style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                                     color = palette.textPrimary,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    fontWeight = FontWeight.ExtraBold
                                 )
                             }
                         }
@@ -1688,9 +1697,7 @@ private fun WorkoutCompletionRewardCard(
                             text = "Следующее: ${nextAutoSlot.slot.titleRu} · ${nextAutoSlot.slot.repetitions} × (${cSec}с / ${rSec}с)",
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = palette.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontWeight = FontWeight.SemiBold
                         )
 
                         Row(
@@ -1720,8 +1727,7 @@ private fun WorkoutCompletionRewardCard(
                                     text = if (isAutoCountdown) "Запустить сейчас" else "Запустить следующее",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    textAlign = TextAlign.Center
                                 )
                             }
 
@@ -1739,9 +1745,7 @@ private fun WorkoutCompletionRewardCard(
                                         text = "Отменить",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = palette.textPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
@@ -1756,30 +1760,45 @@ private fun WorkoutCompletionRewardCard(
                 color = palette.textSecondary
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                WorkoutDifficulty.entries.forEach { diff ->
-                    val isSelected = selectedDifficulty == diff
-                    FilledTonalButton(
-                        onClick = {
-                            onSelectDifficulty(if (isSelected) null else diff)
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (isSelected) palette.primaryAccent else palette.surfaceVariant,
-                            contentColor = if (isSelected) palette.onPrimaryAccent else palette.textPrimary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("difficulty_btn_${diff.code.lowercase(Locale.ROOT)}")
-                    ) {
-                        Text(
-                            text = diff.labelRu,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                        )
+            val difficultyButton: @Composable (WorkoutDifficulty, Modifier) -> Unit = { diff, buttonModifier ->
+                val isSelected = selectedDifficulty == diff
+                FilledTonalButton(
+                    onClick = {
+                        onSelectDifficulty(if (isSelected) null else diff)
+                    },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = if (isSelected) palette.primaryAccent else palette.surfaceVariant,
+                        contentColor = if (isSelected) palette.onPrimaryAccent else palette.textPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = buttonModifier
+                        .heightIn(min = 48.dp)
+                        .testTag("difficulty_btn_${diff.code.lowercase(Locale.ROOT)}")
+                ) {
+                    Text(
+                        text = diff.labelRu,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+            if (compactWorkoutLayout()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WorkoutDifficulty.entries.forEach { diff ->
+                        difficultyButton(diff, Modifier.fillMaxWidth())
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WorkoutDifficulty.entries.forEach { diff ->
+                        difficultyButton(diff, Modifier.weight(1f))
                     }
                 }
             }
@@ -1802,10 +1821,7 @@ private fun WorkoutCompletionRewardCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            val planButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 Button(
                     onClick = onNavigateToPlan,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -1814,8 +1830,7 @@ private fun WorkoutCompletionRewardCard(
                         containerColor = palette.primaryAccent,
                         contentColor = palette.onPrimaryAccent
                     ),
-                    modifier = Modifier
-                        .weight(1.2f)
+                    modifier = buttonModifier
                         .heightIn(min = 48.dp)
                         .testTag("btn_completion_to_plan")
                 ) {
@@ -1829,18 +1844,16 @@ private fun WorkoutCompletionRewardCard(
                         text = "К тренировкам",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        textAlign = TextAlign.Center
                     )
                 }
-
+            }
+            val homeButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 OutlinedButton(
                     onClick = onNavigateToReader,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
+                    modifier = buttonModifier
                         .heightIn(min = 48.dp)
                         .testTag("btn_completion_to_home")
                 ) {
@@ -1849,10 +1862,25 @@ private fun WorkoutCompletionRewardCard(
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.textPrimary,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        textAlign = TextAlign.Center
                     )
+                }
+            }
+            if (compactWorkoutLayout()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    planButton(Modifier.fillMaxWidth())
+                    homeButton(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    planButton(Modifier.weight(1.2f))
+                    homeButton(Modifier.weight(1f))
                 }
             }
         }

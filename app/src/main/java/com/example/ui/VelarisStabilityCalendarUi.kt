@@ -129,80 +129,91 @@ fun WeeklyOverviewCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = "Статистика и ритм",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.textSecondary,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = "Серия ${overview.currentStreakDays} дн.",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.testTag("streak_current_days_text")
-                            )
-                            Text(
-                                text = buildString {
-                                    append(overview.rankTitleRu)
-                                    if (overview.bestStreakDays > 0) {
-                                        append(" · Рекорд ${overview.bestStreakDays} дн.")
-                                    }
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = palette.surface,
-                            modifier = Modifier.testTag("streak_freeze_shields_badge")
-                        ) {
+                        val statsBlock: @Composable () -> Unit = {
                             Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
-                                    text = "❄️ ${overview.availableFreezeShields}/${overview.maxFreezeShields}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = palette.secondaryAccent,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    text = "Статистика и ритм",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = palette.textSecondary,
+                                    fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "Защита серии",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    text = "Серия ${overview.currentStreakDays} дн.",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.testTag("streak_current_days_text")
                                 )
+                                Text(
+                                    text = buildString {
+                                        append(overview.rankTitleRu)
+                                        if (overview.bestStreakDays > 0) {
+                                            append(" · Рекорд ${overview.bestStreakDays} дн.")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+                        val freezeBadge: @Composable () -> Unit = {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = palette.surface,
+                                modifier = Modifier.testTag("streak_freeze_shields_badge")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "❄️ ${overview.availableFreezeShields}/${overview.maxFreezeShields}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = palette.secondaryAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Защита серии",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                        if (compactWorkoutLayout()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                statsBlock()
+                                freezeBadge()
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) { statsBlock() }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                freezeBadge()
                             }
                         }
                     }
 
                     // 3 крупные спокойные плитки ключевых показателей без лишних рамок
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    val kpiTiles: @Composable (Boolean) -> Unit = { fullWidth ->
+                        val tileModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier.weight(1f)
                         StatKpiTile(
                             valueText = overview.totalRealCompletionsInWeek.toString(),
                             labelText = "За 7 дней",
                             accentColor = palette.primaryAccent,
-                            modifier = Modifier.weight(1f)
+                            modifier = tileModifier
                         )
                         StatKpiTile(
                             valueText = formatHoldDurationCompactRu(
@@ -210,14 +221,29 @@ fun WeeklyOverviewCard(
                             ),
                             labelText = "Чистое сжатие",
                             accentColor = palette.secondaryAccent,
-                            modifier = Modifier.weight(1f)
+                            modifier = tileModifier
                         )
                         StatKpiTile(
                             valueText = overview.totalRealCompletionsAllTime.toString(),
                             labelText = "Всего сессий",
                             accentColor = palette.successAccent,
-                            modifier = Modifier.weight(1f)
+                            modifier = tileModifier
                         )
+                    }
+                    if (compactWorkoutLayout()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            kpiTiles(true)
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            kpiTiles(false)
+                        }
                     }
 
                     // Прогресс до следующего рубежа и компактная строка жетонов
@@ -238,8 +264,6 @@ fun WeeklyOverviewCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary,
                                 fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -358,8 +382,6 @@ fun WeeklyOverviewCard(
                                         style = MaterialTheme.typography.titleSmall,
                                         color = palette.textPrimary,
                                         fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -429,32 +451,46 @@ fun WeeklyOverviewCard(
                             .fillMaxWidth()
                             .testTag("daily_motivation_quest_box")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("week_vs_prev_week_banner"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        val questTitle: @Composable () -> Unit = {
                             Text(
                                 text = overview.dailyQuestTitleRu,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.testTag("daily_quest_title")
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        val questDelta: @Composable () -> Unit = {
                             Text(
                                 text = overview.weekDeltaBadgeTextRu,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = palette.secondaryAccent,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
                                 modifier = Modifier.testTag("week_delta_badge")
                             )
+                        }
+                        if (compactWorkoutLayout()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("week_vs_prev_week_banner"),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                questTitle()
+                                questDelta()
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("week_vs_prev_week_banner"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) { questTitle() }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                questDelta()
+                            }
                         }
 
                         if (!isWorkoutActiveOrPaused) {
@@ -488,8 +524,7 @@ fun WeeklyOverviewCard(
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -568,7 +603,7 @@ fun WeeklyOverviewCard(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier.testTag("monthly_calendar_title")
                             )
                             Text(
@@ -579,7 +614,7 @@ fun WeeklyOverviewCard(
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (monthOffset == 0) palette.textSecondary else palette.primaryAccent,
-                                maxLines = 1
+                                textAlign = TextAlign.Center
                             )
                         }
 
@@ -608,91 +643,125 @@ fun WeeklyOverviewCard(
 
                     // Сводная строка месяца + Переключатель 3 слоёв интерактивного Хитмапа
                     var heatmapLayerMode by rememberSaveable { mutableStateOf("STAGES") }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.surface.copy(alpha = 0.85f))
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                            .testTag("monthly_summary_metrics_strip"),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Активных: ${overview.activeDaysInMonth} дн.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = "★ Золотых: ${overview.perfectDaysInMonth}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.warningAccent,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Text(
-                            text = "Сжатие: ${formatHoldDurationCompactRu(overview.totalHoldSecondsInWeek)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.primaryAccent,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.surface)
-                            .padding(4.dp)
-                            .testTag("heatmap_layer_mode_row"),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(
-                            "STAGES" to "Этапы (У·О·В)",
-                            "SECONDS" to "Секунды",
-                            "INTENSITY" to "Интенсивность"
-                        ).forEach { (modeKey, modeLabel) ->
-                            val isModeSelected = heatmapLayerMode == modeKey
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (isModeSelected) palette.primaryAccent else Color.Transparent)
-                                    .clickable { heatmapLayerMode = modeKey }
-                                    .padding(vertical = 6.dp, horizontal = 4.dp)
-                                    .testTag("heatmap_mode_$modeKey"),
-                                contentAlignment = Alignment.Center
-                            ) {
+                    val summaryItems = listOf(
+                        Triple("Активных: ${overview.activeDaysInMonth} дн.", palette.textPrimary, 1.1f),
+                        Triple("★ Золотых: ${overview.perfectDaysInMonth}", palette.warningAccent, 1f),
+                        Triple("Сжатие: ${formatHoldDurationCompactRu(overview.totalHoldSecondsInWeek)}", palette.primaryAccent, 1.1f)
+                    )
+                    if (compactWorkoutLayout()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.surface.copy(alpha = 0.85f))
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("monthly_summary_metrics_strip"),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            summaryItems.forEach { (text, color, _) ->
                                 Text(
-                                    text = modeLabel,
+                                    text = text,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isModeSelected) palette.onPrimaryAccent else palette.textSecondary,
-                                    fontWeight = if (isModeSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = color,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.surface.copy(alpha = 0.85f))
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("monthly_summary_metrics_strip"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            summaryItems.forEach { (text, color, weight) ->
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = color,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(weight)
                                 )
                             }
                         }
                     }
 
+                    val heatmapModes = listOf(
+                        "STAGES" to "Этапы (У·О·В)",
+                        "SECONDS" to "Секунды",
+                        "INTENSITY" to "Интенсивность"
+                    )
+                    val heatmapModeItem: @Composable (Pair<String, String>, Modifier) -> Unit = { (modeKey, modeLabel), itemModifier ->
+                        val isModeSelected = heatmapLayerMode == modeKey
+                        Box(
+                            modifier = itemModifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (isModeSelected) palette.primaryAccent else Color.Transparent)
+                                .clickable { heatmapLayerMode = modeKey }
+                                .padding(vertical = 6.dp, horizontal = 4.dp)
+                                .testTag("heatmap_mode_$modeKey"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = modeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isModeSelected) palette.onPrimaryAccent else palette.textSecondary,
+                                fontWeight = if (isModeSelected) FontWeight.Bold else FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                    if (compactWorkoutLayout()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.surface)
+                                .padding(4.dp)
+                                .testTag("heatmap_layer_mode_row"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            heatmapModes.forEach { heatmapModeItem(it, Modifier.fillMaxWidth()) }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.surface)
+                                .padding(4.dp)
+                                .testTag("heatmap_layer_mode_row"),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            heatmapModes.forEach { heatmapModeItem(it, Modifier.weight(1f)) }
+                        }
+                    }
+
+                    val compactCalendar = compactWorkoutLayout()
+                    val calendarSpacing = if (compactCalendar) 2.dp else 6.dp
                     // Дни недели (Пн .. Вс)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(calendarSpacing)
                     ) {
                         listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEach { dayName ->
                             Text(
                                 text = dayName,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = if (compactCalendar) {
+                                    MaterialTheme.typography.labelSmall
+                                } else {
+                                    MaterialTheme.typography.labelMedium
+                                },
                                 color = palette.textSecondary,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -718,7 +787,7 @@ fun WeeklyOverviewCard(
                         for (weekIdx in 0 until weeksCount) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(calendarSpacing)
                             ) {
                                 for (dayOfWeekIdx in 0 until 7) {
                                     val cellIndex = weekIdx * 7 + dayOfWeekIdx
@@ -727,7 +796,7 @@ fun WeeklyOverviewCard(
                                         Spacer(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(54.dp)
+                                                .height(if (compactCalendar) 68.dp else 54.dp)
                                         )
                                     } else {
                                         val cellDate = displayedYearMonth.atDay(dayNumber)
@@ -809,12 +878,12 @@ fun WeeklyOverviewCard(
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(54.dp)
+                                                .height(if (compactCalendar) 68.dp else 54.dp)
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .background(cellBg)
                                                 .then(borderMod)
                                                 .clickable { onSelectDay(dayData.localDate) }
-                                                .padding(vertical = 5.dp, horizontal = 3.dp)
+                                                .padding(vertical = 5.dp, horizontal = if (compactCalendar) 1.dp else 3.dp)
                                                 .semantics {
                                                     contentDescription = "${dayData.shortLabelRu} ${dayData.dayOfMonthLabel}: сессий ${dayData.completedCount}"
                                                 }
@@ -824,7 +893,11 @@ fun WeeklyOverviewCard(
                                         ) {
                                             Text(
                                                 text = dayData.dayOfMonthLabel,
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                style = if (compactCalendar) {
+                                                    MaterialTheme.typography.labelMedium
+                                                } else {
+                                                    MaterialTheme.typography.bodyMedium
+                                                },
                                                 color = if (isSelected) palette.primaryAccent else palette.textPrimary,
                                                 fontWeight = if (isSelected || dayData.isToday || hasSessions) FontWeight.ExtraBold else FontWeight.Medium,
                                                 maxLines = 1,
@@ -939,28 +1012,20 @@ fun WeeklyOverviewCard(
                             "${selectedSummary.shortLabelRu}, $dateSuffix"
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        val statusColor = when {
+                            selectedSummary.completedCount > 0 -> palette.successAccent
+                            selectedSummary.isFrozen -> palette.secondaryAccent
+                            else -> palette.textSecondary
+                        }
+                        val dayHeaderText: @Composable () -> Unit = {
                             Text(
                                 text = dayHeader,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = palette.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                fontWeight = FontWeight.Bold
                             )
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            val statusColor = when {
-                                selectedSummary.completedCount > 0 -> palette.successAccent
-                                selectedSummary.isFrozen -> palette.secondaryAccent
-                                else -> palette.textSecondary
-                            }
+                        }
+                        val dayStatusText: @Composable () -> Unit = {
                             Text(
                                 text = when {
                                     selectedSummary.completedCount > 0 -> "Сессий: ${selectedSummary.completedCount}"
@@ -969,10 +1034,24 @@ fun WeeklyOverviewCard(
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = statusColor,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
+                                fontWeight = FontWeight.Bold
                             )
+                        }
+                        if (compactWorkoutLayout()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                dayHeaderText()
+                                dayStatusText()
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) { dayHeaderText() }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                dayStatusText()
+                            }
                         }
 
                         val totalDurationSec = if (selectedSummary.totalWorkoutSeconds > 0) {
@@ -982,12 +1061,8 @@ fun WeeklyOverviewCard(
                         }
 
                         // 3 крупных блока краткого итога дня
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("weekly_selected_day_breakdown"),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        val dayMetricBlocks: @Composable (Boolean) -> Unit = { fullWidth ->
+                            val blockModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier.weight(1f)
                             DaySummaryMetricBlock(
                                 label = "Обязательная",
                                 value = "${selectedSummary.plannedCompletedCount} из ${selectedSummary.assignedCount}",
@@ -998,17 +1073,15 @@ fun WeeklyOverviewCard(
                                     else -> "Не начата"
                                 },
                                 accentColor = if (selectedSummary.plannedCompletedCount > 0) palette.successAccent else palette.textSecondary,
-                                modifier = Modifier.weight(1f)
+                                modifier = blockModifier
                             )
-
                             DaySummaryMetricBlock(
                                 label = "Дополнительно",
                                 value = if (selectedSummary.freeCompletedCount > 0) "+${selectedSummary.freeCompletedCount}" else "0",
                                 subtext = if (selectedSummary.freeCompletedCount > 0) "Своб. сессии" else "Без доп.",
                                 accentColor = if (selectedSummary.freeCompletedCount > 0) palette.primaryAccent else palette.textSecondary,
-                                modifier = Modifier.weight(1f)
+                                modifier = blockModifier
                             )
-
                             DaySummaryMetricBlock(
                                 label = "Чистое сжатие",
                                 value = formatHoldDurationCompactRu(selectedSummary.holdSecondsTotal),
@@ -1018,8 +1091,23 @@ fun WeeklyOverviewCard(
                                     "0 с всего"
                                 },
                                 accentColor = if (selectedSummary.holdSecondsTotal > 0) palette.secondaryAccent else palette.textSecondary,
-                                modifier = Modifier.weight(1f)
+                                modifier = blockModifier
                             )
+                        }
+                        if (compactWorkoutLayout()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("weekly_selected_day_breakdown"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) { dayMetricBlocks(true) }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("weekly_selected_day_breakdown"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) { dayMetricBlocks(false) }
                         }
 
                         if (selectedSummary.completedCount == 0 && !selectedSummary.isToday) {
@@ -1042,8 +1130,7 @@ fun WeeklyOverviewCard(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = palette.secondaryAccent,
                                         fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
@@ -1065,21 +1152,8 @@ fun WeeklyOverviewCard(
                 Column(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 54.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { isHistoryExpanded = !isHistoryExpanded }
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("expandable_session_history_header"),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
+                    val historyHeaderText: @Composable () -> Unit = {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "История занятий",
                                 style = MaterialTheme.typography.titleSmall,
@@ -1093,20 +1167,48 @@ fun WeeklyOverviewCard(
                                     "Подробный список выполненных сессий"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = palette.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = palette.textSecondary
                             )
                         }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
+                    }
+                    val historyExpandLabel: @Composable () -> Unit = {
                         Text(
                             text = if (isHistoryExpanded) "Свернуть ▲" else "Развернуть ▼",
                             style = MaterialTheme.typography.labelLarge,
                             color = palette.primaryAccent,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                    if (compactWorkoutLayout()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { isHistoryExpanded = !isHistoryExpanded }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("expandable_session_history_header"),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            historyHeaderText()
+                            historyExpandLabel()
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { isHistoryExpanded = !isHistoryExpanded }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("expandable_session_history_header"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) { historyHeaderText() }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            historyExpandLabel()
+                        }
                     }
 
                     AnimatedVisibility(visible = isHistoryExpanded) {
@@ -1124,17 +1226,15 @@ fun WeeklyOverviewCard(
                                         color = palette.surface,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Row(
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                modifier = Modifier.weight(1f)
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.CheckCircle,
@@ -1142,31 +1242,25 @@ fun WeeklyOverviewCard(
                                                     tint = if (session.isMandatory) palette.successAccent else palette.primaryAccent,
                                                     modifier = Modifier.size(18.dp)
                                                 )
-                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                    Text(
-                                                        text = session.titleRu,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = palette.textPrimary,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = (if (session.isMandatory) "Обязательная программа" else "Дополнительное занятие") +
-                                                            " · Всего с отдыхом: ${formatHoldDurationCompactRu(session.durationSeconds)}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = palette.textSecondary
-                                                    )
-                                                }
+                                                Text(
+                                                    text = session.titleRu,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = palette.textPrimary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                             }
-                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = (if (session.isMandatory) "Обязательная программа" else "Дополнительное занятие") +
+                                                    " · Всего с отдыхом: ${formatHoldDurationCompactRu(session.durationSeconds)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.textSecondary
+                                            )
                                             Text(
                                                 text = "Сжатие ${formatHoldDurationCompactRu(session.holdSeconds)}",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = palette.secondaryAccent,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }
@@ -1196,8 +1290,7 @@ fun WeeklyOverviewCard(
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = palette.textPrimary,
                                                 fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                modifier = Modifier.weight(1f)
                                             )
                                         }
                                     }
@@ -1239,24 +1332,18 @@ private fun DaySummaryMetricBlock(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = palette.textSecondary
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleMedium,
                 color = accentColor,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                softWrap = false
+                fontWeight = FontWeight.ExtraBold
             )
             Text(
                 text = subtext,
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = palette.textSecondary
             )
         }
     }
@@ -1285,16 +1372,13 @@ private fun StatKpiTile(
                 style = MaterialTheme.typography.titleMedium,
                 color = accentColor,
                 fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                softWrap = false
+                textAlign = TextAlign.Center
             )
             Text(
                 text = labelText,
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                textAlign = TextAlign.Center
             )
         }
     }

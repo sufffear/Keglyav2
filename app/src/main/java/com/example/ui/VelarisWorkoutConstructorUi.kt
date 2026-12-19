@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.CustomSequenceStep
@@ -89,28 +90,22 @@ fun WorkoutConstructorTabContent(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Заголовок и кнопка создания
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+        val headerTitles: @Composable () -> Unit = {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Конструктор программ",
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = "4 типа блоков с точным хронометражем",
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = palette.textSecondary
                 )
             }
+        }
+        val createButton: @Composable () -> Unit = {
             Button(
                 onClick = {
                     editingProgram = CustomWorkoutProgram(
@@ -136,12 +131,30 @@ fun WorkoutConstructorTabContent(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = 44.dp)
                     .testTag("btn_create_custom_program")
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Создать", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text("Создать", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (compactWorkoutLayout()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                headerTitles()
+                createButton()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) { headerTitles() }
+                createButton()
             }
         }
 
@@ -307,17 +320,13 @@ fun CustomProgramCard(
                         text = program.title,
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Bold
                     )
                     if (program.description.isNotBlank()) {
                         Text(
                             text = program.description,
                             style = MaterialTheme.typography.labelSmall,
-                            color = palette.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = palette.textSecondary
                         )
                     }
                 }
@@ -450,9 +459,7 @@ fun CustomProgramCard(
                                 text = "${bIdx + 1}. ${block.name}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = palette.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
 
@@ -468,39 +475,38 @@ fun CustomProgramCard(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.textSecondary,
-                            maxLines = 1
+                            textAlign = TextAlign.End
                         )
                     }
                 }
             }
 
             // Нижние кнопки действий: Обзор, Изменить, Начать
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            val previewButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 OutlinedButton(
                     onClick = onPreview,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     shape = RoundedCornerShape(11.dp),
-                    modifier = Modifier.weight(0.95f).heightIn(min = 40.dp)
+                    modifier = buttonModifier.heightIn(min = 44.dp)
                 ) {
                     Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Обзор", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("Обзор", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                 }
-
+            }
+            val editButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 OutlinedButton(
                     onClick = onEdit,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     shape = RoundedCornerShape(11.dp),
-                    modifier = Modifier.weight(1.05f).heightIn(min = 40.dp)
+                    modifier = buttonModifier.heightIn(min = 44.dp)
                 ) {
                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Изменить", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text("Изменить", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                 }
-
+            }
+            val startButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 Button(
                     onClick = onStart,
                     colors = ButtonDefaults.buttonColors(
@@ -509,11 +515,30 @@ fun CustomProgramCard(
                     ),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     shape = RoundedCornerShape(11.dp),
-                    modifier = Modifier.weight(1.15f).heightIn(min = 40.dp).testTag("btn_start_program_${program.id}")
+                    modifier = buttonModifier.heightIn(min = 44.dp).testTag("btn_start_program_${program.id}")
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Начать", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("Начать", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                }
+            }
+            if (compactWorkoutLayout()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    previewButton(Modifier.fillMaxWidth())
+                    editButton(Modifier.fillMaxWidth())
+                    startButton(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    previewButton(Modifier.weight(0.95f))
+                    editButton(Modifier.weight(1.05f))
+                    startButton(Modifier.weight(1.15f))
                 }
             }
         }

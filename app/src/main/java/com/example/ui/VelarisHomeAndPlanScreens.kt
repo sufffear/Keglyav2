@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.os.Build
 import android.animation.ValueAnimator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -244,42 +245,7 @@ fun VelarisHomeScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Шапка карточки
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(palette.primaryAccent.copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.FitnessCenter,
-                                    contentDescription = null,
-                                    tint = palette.primaryAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (snapshot.isActiveOrPaused) "Тренировка" else "План на сегодня",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
+                    val dayStatusBadge: @Composable () -> Unit = {
                         when {
                             snapshot.isRunningOrPreparing -> {
                                 StatusPillBadge(
@@ -299,6 +265,50 @@ fun VelarisHomeScreen(
                                     accentColor = if (completedSlots == totalSlots) palette.successAccent else palette.secondaryAccent
                                 )
                             }
+                        }
+                    }
+                    val headerTitle: @Composable () -> Unit = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.primaryAccent.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FitnessCenter,
+                                    contentDescription = null,
+                                    tint = palette.primaryAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (snapshot.isActiveOrPaused) "Тренировка" else "План на сегодня",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    if (compactWorkoutLayout()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            headerTitle()
+                            dayStatusBadge()
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) { headerTitle() }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            dayStatusBadge()
                         }
                     }
 
@@ -611,9 +621,7 @@ fun VelarisHomeScreen(
                                                                 text = slot.titleRu,
                                                                 style = MaterialTheme.typography.bodyMedium,
                                                                 fontWeight = FontWeight.Bold,
-                                                                color = if (isLockedUntilTriadDone) palette.textSecondary else palette.textPrimary,
-                                                                maxLines = 3,
-                                                                overflow = TextOverflow.Ellipsis
+                                                                color = if (isLockedUntilTriadDone) palette.textSecondary else palette.textPrimary
                                                             )
                                                             val setsPrefix = if (slot.setsCount > 1) "${slot.setsCount} подх. × " else ""
                                                             Text(
@@ -624,19 +632,14 @@ fun VelarisHomeScreen(
                                                                 },
                                                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                                                 color = if (isLockedUntilTriadDone) palette.successAccent else palette.secondaryAccent,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                maxLines = 3,
-                                                                overflow = TextOverflow.Ellipsis
+                                                                fontWeight = FontWeight.SemiBold
                                                             )
                                                         }
                                                     }
 
                                                     Spacer(modifier = Modifier.width(8.dp))
 
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                    ) {
+                                                    val homeTimeText: @Composable () -> Unit = {
                                                         Text(
                                                             text = formatSecondsMinSec(slotTotalSec),
                                                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -645,6 +648,8 @@ fun VelarisHomeScreen(
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
+                                                    }
+                                                    val homeActionButton: @Composable () -> Unit = {
                                                         Box(
                                                             modifier = Modifier
                                                                 .size(30.dp)
@@ -686,6 +691,23 @@ fun VelarisHomeScreen(
                                                                     modifier = Modifier.size(16.dp)
                                                                 )
                                                             }
+                                                        }
+                                                    }
+                                                    if (compactWorkoutLayout()) {
+                                                        Column(
+                                                            horizontalAlignment = Alignment.End,
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            homeTimeText()
+                                                            homeActionButton()
+                                                        }
+                                                    } else {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            homeTimeText()
+                                                            homeActionButton()
                                                         }
                                                     }
                                                 }
@@ -821,7 +843,7 @@ fun VelarisPlanScreen(
 ) {
     val palette = LocalVelarisPalette.current
     val animatorsEnabled = remember {
-        runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true) else true
     }
 
     var editingMandatorySlotId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -977,17 +999,8 @@ fun VelarisPlanScreen(
                         .border(1.dp, palette.secondaryAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .testTag("period_summary_pill_bar")
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                    val summaryText: @Composable () -> Unit = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "◎",
                                 style = MaterialTheme.typography.titleSmall,
@@ -999,14 +1012,11 @@ fun VelarisPlanScreen(
                                 text = "${activeGroupSlots.size} упр. · $groupHoldSec с сжатия",
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = palette.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
+                    }
+                    val controls: @Composable () -> Unit = {
                         PocketModeControlsCompact(
                             enabled = settings.autoAdvancePeriodWorkouts,
                             delaySeconds = settings.autoAdvanceDelaySeconds,
@@ -1017,6 +1027,29 @@ fun VelarisPlanScreen(
                             toggleTestTag = "btn_toggle_pocket_auto_advance",
                             settingsTestTag = "btn_open_pocket_mode_settings"
                         )
+                    }
+                    if (compactWorkoutLayout()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            summaryText()
+                            controls()
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) { summaryText() }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            controls()
+                        }
                     }
                 }
 
@@ -1101,18 +1134,14 @@ fun VelarisPlanScreen(
                                     Text(
                                         text = "Начать одну тренировку",
                                         style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                     val nextSetsPrefix = if (nextSlot.setsCount > 1) "${nextSlot.setsCount} подх. × " else ""
                                     Text(
                                         text = "Следующее: ${nextSlot.titleRu} · $nextSetsPrefix${nextSlot.repetitions} × (${nextCSec}с / ${nextRSec}с)",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = palette.onPrimaryAccent.copy(alpha = 0.88f),
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -1149,9 +1178,7 @@ fun VelarisPlanScreen(
                                     text = "${activeGroup.titleRu}: все тренировки выполнены",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = palette.successAccent,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -1291,33 +1318,45 @@ fun VelarisPlanScreen(
                 .border(1.dp, palette.outline.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                 .testTag("plan_mode_switcher")
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                CompactModeChip(
-                    title = "Расписание",
-                    selected = selectedMode == "scheduled",
-                    onClick = { selectedMode = "scheduled" },
-                    testTag = "plan_tab_scheduled",
-                    modifier = Modifier.weight(1f)
-                )
-                CompactModeChip(
-                    title = "Интервалы",
-                    selected = selectedMode == "free",
-                    onClick = { selectedMode = "free" },
-                    testTag = "plan_tab_free",
-                    modifier = Modifier.weight(1f)
-                )
-                CompactModeChip(
-                    title = "Конструктор",
-                    selected = selectedMode == "constructor",
-                    onClick = { selectedMode = "constructor" },
-                    testTag = "plan_tab_constructor",
-                    modifier = Modifier.weight(1f)
-                )
+            val modeItems = listOf(
+                Triple("Расписание", "scheduled", "plan_tab_scheduled"),
+                Triple("Интервалы", "free", "plan_tab_free"),
+                Triple("Конструктор", "constructor", "plan_tab_constructor")
+            )
+            if (compactWorkoutLayout()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    modeItems.forEach { (title, mode, tag) ->
+                        CompactModeChip(
+                            title = title,
+                            selected = selectedMode == mode,
+                            onClick = { selectedMode = mode },
+                            testTag = tag,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    modeItems.forEach { (title, mode, tag) ->
+                        CompactModeChip(
+                            title = title,
+                            selected = selectedMode == mode,
+                            onClick = { selectedMode = mode },
+                            testTag = tag,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1530,9 +1569,7 @@ private fun PeriodWorkoutCard(
                     text = slot.titleRu,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.ExtraBold,
-                    color = palette.textPrimary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
+                    color = palette.textPrimary
                 )
                 Text(
                     text = if (isLockedByTriad && remainingInGroup > 0) {
@@ -1542,17 +1579,12 @@ private fun PeriodWorkoutCard(
                     },
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isLockedByTriad) palette.successAccent else palette.secondaryAccent,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
+                    color = if (isLockedByTriad) palette.successAccent else palette.secondaryAccent
                 )
             }
 
             // Правая часть: Время `⏱ 3:20` + Кнопка `▶` / `✓`
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            val timeText: @Composable () -> Unit = {
                 Text(
                     text = "⏱ ${formatSecondsMinSec(totalSec)}",
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
@@ -1561,7 +1593,8 @@ private fun PeriodWorkoutCard(
                     maxLines = 1,
                     softWrap = false
                 )
-
+            }
+            val actionButton: @Composable () -> Unit = {
                 val actionBtnBg = if (isLockedByTriad) {
                     palette.surface.copy(alpha = 0.75f)
                 } else {
@@ -1602,6 +1635,23 @@ private fun PeriodWorkoutCard(
                     }
                 }
             }
+            if (compactWorkoutLayout()) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    timeText()
+                    actionButton()
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    timeText()
+                    actionButton()
+                }
+            }
         }
     }
 }
@@ -1633,9 +1683,8 @@ private fun CompactModeChip(
             style = MaterialTheme.typography.labelMedium,
             color = contentColor,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.Center,
+            maxLines = 2
         )
     }
 }
@@ -1653,6 +1702,6 @@ internal fun seriesDurationSeconds(
 }
 
 @Composable
-private fun compactWorkoutLayout(): Boolean =
+internal fun compactWorkoutLayout(): Boolean =
     androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f ||
         androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 350
