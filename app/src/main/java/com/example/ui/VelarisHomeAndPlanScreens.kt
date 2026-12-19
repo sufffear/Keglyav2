@@ -815,9 +815,7 @@ fun VelarisPlanScreen(
     onDuplicateCustomProgram: (com.example.domain.CustomWorkoutProgram) -> Unit = {},
     onReorderCustomPrograms: (List<com.example.domain.CustomWorkoutProgram>) -> Unit = {},
     onToggleAutoAdvancePeriodWorkouts: (Boolean) -> Unit = {},
-    onSetAutoAdvanceDelaySeconds: (Int) -> Unit = {},
-    onTogglePhaseVibration: (Boolean) -> Unit = {},
-    onToggleTransitionVibration: (Boolean) -> Unit = {},
+    onOpenWorkoutSettings: () -> Unit = {},
     onReturnToWorkout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -827,7 +825,6 @@ fun VelarisPlanScreen(
     }
 
     var editingMandatorySlotId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showPlanPocketSettingsDialog by rememberSaveable { mutableStateOf(false) }
     val editingMandatorySlotItem = remember(editingMandatorySlotId, dailySlots) {
         editingMandatorySlotId?.let { id -> dailySlots.firstOrNull { it.slot.id == id } }
     }
@@ -879,20 +876,6 @@ fun VelarisPlanScreen(
             .testTag("plan_screen"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (showPlanPocketSettingsDialog) {
-            PocketModeSettingsDialog(
-                autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
-                delaySeconds = settings.autoAdvanceDelaySeconds,
-                phaseVibrationEnabled = settings.vibrationEnabled,
-                transitionVibrationEnabled = settings.transitionVibrationEnabled,
-                onToggleAutoAdvance = onToggleAutoAdvancePeriodWorkouts,
-                onSelectDelaySeconds = onSetAutoAdvanceDelaySeconds,
-                onTogglePhaseVibration = onTogglePhaseVibration,
-                onToggleTransitionVibration = onToggleTransitionVibration,
-                onDismiss = { showPlanPocketSettingsDialog = false }
-            )
-        }
-
         if (editingMandatorySlotItem != null) {
             MandatoryExerciseSettingsDialog(
                 item = editingMandatorySlotItem,
@@ -1030,7 +1013,7 @@ fun VelarisPlanScreen(
                             onToggle = {
                                 onToggleAutoAdvancePeriodWorkouts(!settings.autoAdvancePeriodWorkouts)
                             },
-                            onOpenSettings = { showPlanPocketSettingsDialog = true },
+                            onOpenSettings = onOpenWorkoutSettings,
                             toggleTestTag = "btn_toggle_pocket_auto_advance",
                             settingsTestTag = "btn_open_pocket_mode_settings"
                         )

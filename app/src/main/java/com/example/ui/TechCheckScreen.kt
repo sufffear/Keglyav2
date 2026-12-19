@@ -67,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.ui.Alignment
@@ -97,6 +98,9 @@ import com.example.domain.PhaseType
 import com.example.domain.RunStatus
 import com.example.domain.WorkoutDifficulty
 import com.example.service.PeriodAutoAdvanceState
+import com.example.ui.settings.DiagnosticsScreen
+import com.example.ui.settings.SettingsPage
+import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.LocalVelarisPalette
 import java.util.Locale
 
@@ -411,6 +415,16 @@ fun TechCheckScreen(
     val databaseErrorMessage by viewModel.databaseErrorMessage.collectAsStateWithLifecycle()
     val periodAutoAdvanceState by viewModel.periodAutoAdvanceState.collectAsStateWithLifecycle()
 
+    var settingsPage by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    val openSettings: () -> Unit = {
+        settingsPage = SettingsPage.MAIN
+        viewModel.navigateTo(VelarisNavDestination.SETTINGS)
+    }
+    val openSettingsPage: (SettingsPage) -> Unit = { target ->
+        settingsPage = target
+        viewModel.navigateTo(VelarisNavDestination.SETTINGS)
+    }
+
     val palette = LocalVelarisPalette.current
     val animatorsEnabled = remember {
         runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
@@ -435,10 +449,17 @@ fun TechCheckScreen(
 
     // Системная кнопка «Назад» предсказуемо возвращает пользователя без потери активного подхода
     BackHandler(enabled = currentDestination != VelarisNavDestination.HOME) {
-        if (currentDestination == VelarisNavDestination.DIAGNOSTICS) {
-            viewModel.navigateTo(VelarisNavDestination.SETTINGS)
-        } else {
-            viewModel.navigateTo(VelarisNavDestination.HOME)
+        when (currentDestination) {
+            VelarisNavDestination.DIAGNOSTICS -> viewModel.navigateTo(VelarisNavDestination.SETTINGS)
+            VelarisNavDestination.SETTINGS -> {
+                val parent = settingsPage.parent
+                if (parent != null) {
+                    settingsPage = parent
+                } else {
+                    viewModel.navigateTo(VelarisNavDestination.HOME)
+                }
+            }
+            else -> viewModel.navigateTo(VelarisNavDestination.HOME)
         }
     }
 
@@ -508,6 +529,9 @@ fun TechCheckScreen(
             tabs.SaveableStateProvider(currentDestination.id) {
                 val destination = currentDestination
                 val scrollState = rememberScrollState()
+                LaunchedEffect(destination, settingsPage) {
+                    scrollState.scrollTo(0)
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -516,15 +540,15 @@ fun TechCheckScreen(
                         .navigationBarsPadding(),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Спокойный горный силуэт показывается на основных экранах, но НЕ на экране чтения книги
-                    if (destination != VelarisNavDestination.READER) {
+                    // Спокойный горный силуэт показывается на основных экранах; у настроек и чтения свой заголовок
+                    if (destination != VelarisNavDestination.READER &&
+                        destination != VelarisNavDestination.SETTINGS &&
+                        destination != VelarisNavDestination.DIAGNOSTICS
+                    ) {
                         VelarisMountainHeader(
                             subtitleRu = destination.titleRu,
                             isDemoActive = !settings.isRealProgramEnabled,
-                            onSettings = if (destination == VelarisNavDestination.SETTINGS ||
-                                destination == VelarisNavDestination.DIAGNOSTICS) null else {
-                                { viewModel.navigateTo(VelarisNavDestination.SETTINGS) }
-                            }
+                            onSettings = openSettings
                         )
                     } else {
                         Spacer(modifier = Modifier.height(6.dp))
@@ -626,15 +650,7 @@ fun TechCheckScreen(
                                     onToggleAutoAdvancePeriodWorkouts = { enabled ->
                                         viewModel.setAutoAdvancePeriodWorkouts(enabled)
                                     },
-                                    onSetAutoAdvanceDelaySeconds = { sec ->
-                                        viewModel.setAutoAdvanceDelaySeconds(sec)
-                                    },
-                                    onTogglePhaseVibration = { enabled ->
-                                        viewModel.setVibrationEnabled(enabled)
-                                    },
-                                    onToggleTransitionVibration = { enabled ->
-                                        viewModel.setTransitionVibrationEnabled(enabled)
-                                    },
+                                    onOpenWorkoutSettings = { openSettingsPage(SettingsPage.WORKOUT) },
                                     onReturnToWorkout = { viewModel.navigateTo(VelarisNavDestination.WORKOUT) }
                                 )
                             }
@@ -667,8 +683,6 @@ fun TechCheckScreen(
                                     onSoundChange = viewModel::setSoundEnabled,
                                     autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
                                     autoAdvanceDelaySeconds = settings.autoAdvanceDelaySeconds,
-                                    phaseVibrationEnabled = settings.vibrationEnabled,
-                                    transitionVibrationEnabled = settings.transitionVibrationEnabled,
                                     periodAutoAdvanceState = periodAutoAdvanceState,
                                     lastCompletedDifficulty = lastCompletedDifficulty,
                                     onStart = { viewModel.startDemo() },
@@ -677,9 +691,8 @@ fun TechCheckScreen(
                                     onRequestStop = { viewModel.requestStopDemo() },
                                     onReset = { viewModel.resetDemo() },
                                     onToggleAutoAdvance = { enabled -> viewModel.setAutoAdvancePeriodWorkouts(enabled) },
-                                    onSetAutoAdvanceDelaySeconds = { sec -> viewModel.setAutoAdvanceDelaySeconds(sec) },
-                                    onTogglePhaseVibration = { enabled -> viewModel.setVibrationEnabled(enabled) },
-                                    onToggleTransitionVibration = { enabled -> viewModel.setTransitionVibrationEnabled(enabled) },
+                                    onOpenWorkoutSettings = { openSettingsPage(SettingsPage.WORKOUT) },
+                                    onOpenVibrationSettings = { openSettingsPage(SettingsPage.VIBRATION) },
                                     onTriggerAutoAdvanceNow = { viewModel.triggerPeriodAutoAdvanceNow() },
                                     onCancelAutoAdvance = { viewModel.cancelPeriodAutoAdvance() },
                                     onRateDifficulty = { diff -> viewModel.rateLastCompletedSlotDifficulty(diff) },
@@ -689,43 +702,43 @@ fun TechCheckScreen(
                             }
 
                             VelarisNavDestination.SETTINGS -> {
-                                VelarisSettingsScreen(
+                                SettingsScreen(
+                                    page = settingsPage,
+                                    onNavigate = { settingsPage = it },
+                                    onBackToHome = { viewModel.navigateTo(VelarisNavDestination.HOME) },
                                     settings = settings,
+                                    buildInfo = buildInfo,
                                     snapshot = screenSnapshot,
-                                    storyState = storyState,
+                                    onThemeChange = { viewModel.setThemeId(it) },
+                                    onSoundPackChange = { viewModel.setSoundPack(it) },
+                                    onSoundEnabledChange = { viewModel.setSoundEnabled(it) },
+                                    onMetronomeEnabledChange = { viewModel.setMetronomeEnabled(it) },
+                                    onMetronomeTickStyleChange = { viewModel.setMetronomeTickStyle(it) },
+                                    onSignalVolumeChange = { viewModel.setSignalVolume(it) },
+                                    onMetronomeVolumeChange = { viewModel.setMetronomeVolume(it) },
+                                    onDuckOtherAppsChange = { viewModel.setDuckOtherApps(it) },
+                                    onPlaySample = { viewModel.playSample(it) },
+                                    onStopSamplePreview = { viewModel.stopSamplePreview() },
+                                    onVibrationEnabledChange = { viewModel.setVibrationEnabled(it) },
+                                    onTransitionVibrationEnabledChange = { viewModel.setTransitionVibrationEnabled(it) },
+                                    onTestVibration = { viewModel.playVibrationPreview() },
+                                    onAutoAdvanceChange = { viewModel.setAutoAdvancePeriodWorkouts(it) },
+                                    onAutoAdvanceDelayChange = { viewModel.setAutoAdvanceDelaySeconds(it) },
+                                    onOpenDiagnostics = { viewModel.navigateTo(VelarisNavDestination.DIAGNOSTICS) },
                                     pendingRestorePreview = pendingRestorePreview,
                                     backupOperationBanner = backupOperationBanner,
                                     backupErrorMessage = backupErrorMessage,
-                                    availableProtocols = viewModel.availableProtocols,
-                                    onThemeChange = { viewModel.setThemeId(it) },
-                                    onSoundPackChange = { viewModel.setSoundPack(it) },
-                                    onMetronomeTickStyleChange = { viewModel.setMetronomeTickStyle(it) },
-                                    onSoundEnabledChange = { viewModel.setSoundEnabled(it) },
-                                    onVibrationEnabledChange = { viewModel.setVibrationEnabled(it) },
-                                    onTransitionVibrationEnabledChange = { viewModel.setTransitionVibrationEnabled(it) },
-                                    onMetronomeEnabledChange = { viewModel.setMetronomeEnabled(it) },
-                                    onDuckOtherAppsChange = { viewModel.setDuckOtherApps(it) },
-                                    onSignalVolumeChange = { viewModel.setSignalVolume(it) },
-                                    onMetronomeVolumeChange = { viewModel.setMetronomeVolume(it) },
-                                    onPlaySample = { viewModel.playSample(it) },
-                                    onReaderModeChange = { viewModel.setReaderMode(it) },
-                                    onReaderFontSizeChange = { viewModel.setReaderFontSize(it) },
-                                    onReaderLineSpacingChange = { viewModel.setReaderLineSpacing(it) },
-                                    onSelectProtocol = { viewModel.selectProtocol(it) },
-                                    onImportMarkdownUri = { uri -> viewModel.importMarkdownFromUri(uri) },
-                                    onRemoveImportedBook = { viewModel.removeImportedBook() },
                                     onCreateBackupUri = { uri -> viewModel.createBackupToUri(uri) },
                                     onInspectBackupUri = { uri -> viewModel.inspectBackupFromUri(uri) },
                                     onConfirmRestore = { viewModel.confirmPendingRestore() },
                                     onCancelRestore = { viewModel.cancelPendingRestore() },
                                     onDismissBackupBanners = { viewModel.dismissBackupBanners() },
-                                    onOpenDiagnostics = { viewModel.navigateTo(VelarisNavDestination.DIAGNOSTICS) },
-                                    onReturnToWorkout = { viewModel.navigateTo(VelarisNavDestination.WORKOUT) }
+                                    modifier = Modifier.padding(horizontal = 12.dp)
                                 )
                             }
 
                             VelarisNavDestination.DIAGNOSTICS -> {
-                                VelarisDiagnosticsScreen(
+                                DiagnosticsScreen(
                                     buildInfo = buildInfo,
                                     snapshot = snapshot,
                                     hardwareStatus = hardwareStatus,
@@ -741,7 +754,8 @@ fun TechCheckScreen(
                                     onRefreshHardware = { viewModel.refreshHardwareStatus() },
                                     onClearAudioDiagnostics = { viewModel.clearAudioDiagnostics() },
                                     onClearEventLog = { viewModel.clearEventLog() },
-                                    onBackToSettings = { viewModel.navigateTo(VelarisNavDestination.SETTINGS) }
+                                    onBackToSettings = { viewModel.navigateTo(VelarisNavDestination.SETTINGS) },
+                                    modifier = Modifier.padding(horizontal = 12.dp)
                                 )
                             }
                         }
@@ -1038,8 +1052,6 @@ fun VelarisActiveWorkoutScreen(
     onSoundChange: (Boolean) -> Unit,
     autoAdvanceEnabled: Boolean = true,
     autoAdvanceDelaySeconds: Int = 12,
-    phaseVibrationEnabled: Boolean = true,
-    transitionVibrationEnabled: Boolean = true,
     periodAutoAdvanceState: PeriodAutoAdvanceState = PeriodAutoAdvanceState(),
     lastCompletedDifficulty: WorkoutDifficulty?,
     onStart: () -> Unit,
@@ -1048,9 +1060,8 @@ fun VelarisActiveWorkoutScreen(
     onRequestStop: () -> Unit,
     onReset: () -> Unit,
     onToggleAutoAdvance: (Boolean) -> Unit = {},
-    onSetAutoAdvanceDelaySeconds: (Int) -> Unit = {},
-    onTogglePhaseVibration: (Boolean) -> Unit = {},
-    onToggleTransitionVibration: (Boolean) -> Unit = {},
+    onOpenWorkoutSettings: () -> Unit = {},
+    onOpenVibrationSettings: () -> Unit = {},
     onTriggerAutoAdvanceNow: () -> Unit = {},
     onCancelAutoAdvance: () -> Unit = {},
     onRateDifficulty: (WorkoutDifficulty?) -> Unit,
@@ -1060,7 +1071,6 @@ fun VelarisActiveWorkoutScreen(
 ) {
     val palette = LocalVelarisPalette.current
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
-    var showWorkoutPocketSettingsDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -1068,20 +1078,7 @@ fun VelarisActiveWorkoutScreen(
             .testTag("active_workout_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (showWorkoutPocketSettingsDialog) {
-            PocketModeSettingsDialog(
-                autoAdvanceEnabled = autoAdvanceEnabled,
-                delaySeconds = autoAdvanceDelaySeconds,
-                phaseVibrationEnabled = phaseVibrationEnabled,
-                transitionVibrationEnabled = transitionVibrationEnabled,
-                onToggleAutoAdvance = onToggleAutoAdvance,
-                onSelectDelaySeconds = onSetAutoAdvanceDelaySeconds,
-                onTogglePhaseVibration = onTogglePhaseVibration,
-                onToggleTransitionVibration = onToggleTransitionVibration,
-                onDismiss = { showWorkoutPocketSettingsDialog = false }
-            )
-        }
-        // Компактная строка статуса звука + маленькая кнопка Вкл/Выкл и иконка настроек карманного режима
+        // Компактная строка статуса звука + маленькая кнопка Вкл/Выкл и переход к настройкам
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1101,12 +1098,12 @@ fun VelarisActiveWorkoutScreen(
                 enabled = autoAdvanceEnabled,
                 delaySeconds = autoAdvanceDelaySeconds,
                 onToggle = { onToggleAutoAdvance(!autoAdvanceEnabled) },
-                onOpenSettings = { showWorkoutPocketSettingsDialog = true },
+                onOpenSettings = onOpenWorkoutSettings,
                 toggleTestTag = "workout_pocket_auto_advance_toggle",
                 settingsTestTag = "btn_workout_pocket_settings"
                 )
             } else {
-                androidx.compose.material3.TextButton(onClick = { showWorkoutPocketSettingsDialog = true }) {
+                androidx.compose.material3.TextButton(onClick = onOpenVibrationSettings) {
                     Text("Вибрация")
                 }
             }

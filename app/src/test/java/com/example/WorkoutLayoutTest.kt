@@ -85,51 +85,34 @@ class WorkoutLayoutTest {
         }
     }
 
-    @Test fun pocketModeSettingsDialogSwitchesBetweenNormalAndPocketModesAndTogglesVibrations() {
+    @Test fun workoutSettingsScreenTogglesAutoAdvanceAndChoosesDelay() {
         val autoAdvance = mutableStateOf(true)
         val delaySec = mutableStateOf(12)
-        val phaseVib = mutableStateOf(true)
-        val transitionVib = mutableStateOf(true)
-        val visible = mutableStateOf(true)
 
         compose.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (visible.value) {
-                    com.example.ui.PocketModeSettingsDialog(
-                        autoAdvanceEnabled = autoAdvance.value,
-                        delaySeconds = delaySec.value,
-                        phaseVibrationEnabled = phaseVib.value,
-                        transitionVibrationEnabled = transitionVib.value,
-                        onToggleAutoAdvance = { autoAdvance.value = it },
-                        onSelectDelaySeconds = { delaySec.value = it },
-                        onTogglePhaseVibration = { phaseVib.value = it },
-                        onToggleTransitionVibration = { transitionVib.value = it },
-                        onDismiss = { visible.value = false }
-                    )
-                }
+                com.example.ui.settings.WorkoutSettingsScreen(
+                    autoAdvanceEnabled = autoAdvance.value,
+                    delaySeconds = delaySec.value,
+                    onAutoAdvanceChange = { autoAdvance.value = it },
+                    onDelaySecondsChange = { delaySec.value = it },
+                    onBack = {},
+                )
             }
         }
 
-        compose.onNodeWithTag("pocket_mode_settings_dialog").assertExists()
+        compose.onNodeWithTag("workout_settings_screen").assertExists()
 
-        // Переключаем в обычный режим (Авто: ВЫКЛ)
-        compose.onNodeWithTag("dialog_toggle_pocket_auto_advance").performScrollTo().performClick()
+        // Переключаем автоматический переход в ручной режим
+        compose.onNodeWithTag("switch_auto_advance_period_workouts").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(false, autoAdvance.value) }
 
-        // Выбираем задержку 15 сек
-        compose.onNodeWithTag("btn_auto_advance_delay_15").performScrollTo().performClick()
+        // Выбираем задержку 15 секунд
+        compose.onNodeWithTag("settings_row_auto_advance_delay").performScrollTo().performClick()
+        compose.onNodeWithTag("auto_advance_delay_dialog").assertExists()
+        compose.onNodeWithTag("btn_auto_advance_delay_15").performClick()
         compose.runOnIdle { assertEquals(15, delaySec.value) }
-
-        // Отключаем вибрацию при сжатии/разжатии, оставляя вибрацию перед следующим упражнением включённой
-        compose.onNodeWithTag("dialog_toggle_phase_vibration").performScrollTo().performClick()
-        compose.runOnIdle {
-            assertEquals(false, phaseVib.value)
-            assertEquals(true, transitionVib.value)
-        }
-
-        // Закрываем карточку настроек
-        compose.onNodeWithTag("btn_close_pocket_mode_settings").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(false, visible.value) }
+        compose.onNodeWithTag("auto_advance_delay_dialog").assertDoesNotExist()
     }
 
     @Test fun extraWorkoutSettingsDialogAllowsEditingSetsRestContractionRelaxationAndRepetitions() {

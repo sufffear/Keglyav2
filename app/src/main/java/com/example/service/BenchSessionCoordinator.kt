@@ -1029,6 +1029,15 @@ object BenchSessionCoordinator {
         }
     }
 
+    fun stopSamplePreview() {
+        audioVibrationEngine?.stopSamplePlayback()
+    }
+
+    fun playVibrationPreview(signal: SignalType = SignalType.CONTRACTION) {
+        if (_engineSnapshot.value.isRunningOrPreparing) return
+        audioVibrationEngine?.playVibrationPreview(signal, _settings.value)
+    }
+
     fun playSampleSignal(signal: SignalType) {
         if (_engineSnapshot.value.isRunningOrPreparing) {
             appendLog(

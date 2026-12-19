@@ -133,6 +133,9 @@ class AudioVibrationEngine(
     @Volatile
     private var activePlaybackJob: Job? = null
 
+    @Volatile
+    private var activePlaybackIsSample: Boolean = false
+
     private var currentFocusRequest: AudioFocusRequest? = null
 
     @Volatile
@@ -501,6 +504,28 @@ class AudioVibrationEngine(
         }
     }
 
+    /**
+     * Останавливает только образец из настроек, не затрагивая сигналы активной тренировки.
+     * Вызывается при уходе с экранов выбора профиля и проверки сигналов.
+     */
+    fun stopSamplePlayback() {
+        if (!activePlaybackIsSample) return
+        activePlaybackIsSample = false
+        activePlaybackJob?.cancel()
+        stopActiveTrackImmediate()
+    }
+
+    /** Короткая проверка вибрации из настроек (без звука). */
+    fun playVibrationPreview(signal: SignalType, settings: BenchSignalSettings) {
+        val hw = inspectHardwareStatus(settings)
+        if (hw.hasHardwareVibrator && !hw.isDndActive) {
+            triggerVibration(signal)
+            onLog("VIBRATION", "Проверка вибрации: ${signal.labelRu}")
+        } else {
+            onLog("VIBRATION", "Проверка вибрации недоступна: вибратор выключен или активен режим «Не беспокоить»")
+        }
+    }
+
     private fun triggerVibration(signal: SignalType, pocketBeaconCue: String? = null) {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
@@ -608,6 +633,7 @@ class AudioVibrationEngine(
             outputRoute = outputRoute
         )
 
+        activePlaybackIsSample = isSamplePreview
         activePlaybackJob = audioScope.launch {
             playbackMutex.withLock {
                 // Гарантированно освобождаем предыдущий AudioTrack перед созданием нового,

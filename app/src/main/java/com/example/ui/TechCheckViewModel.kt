@@ -407,6 +407,14 @@ class TechCheckViewModel(
         BenchSessionCoordinator.playSampleSignal(signal)
     }
 
+    fun stopSamplePreview() {
+        BenchSessionCoordinator.stopSamplePreview()
+    }
+
+    fun playVibrationPreview() {
+        BenchSessionCoordinator.playVibrationPreview(SignalType.CONTRACTION)
+    }
+
     fun setSoundPack(pack: SoundPack) {
         BenchSessionCoordinator.updateSettings { it.copy(soundPack = pack) }
     }

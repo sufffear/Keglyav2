@@ -1,12 +1,6 @@
 package com.example.ui
 
-import android.Manifest
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -118,7 +112,6 @@ internal fun OporaSection(
             TextButton({ showArchive = !showArchive }, Modifier.fillMaxWidth()) {
                 Text(if (showArchive) "Свернуть архив" else "Архив · 100 прежних тем")
             }
-            ReminderOption(context)
         }
     }
     if (showArchive) archive()
@@ -201,52 +194,5 @@ internal fun OporaSection(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ReminderOption(context: Context) {
-    var enabled by remember(context) { mutableStateOf(OporaReminder.enabled(context)) }
-    var denied by rememberSaveable { mutableStateOf(false) }
-    LifecycleResumeEffect(context) {
-        enabled = OporaReminder.enabled(context)
-        if (enabled && !OporaReminder.notificationsAllowed(context)) {
-            OporaReminder.setEnabled(context, false)
-            enabled = false
-            denied = true
-        } else if (OporaReminder.notificationsAllowed(context)) {
-            denied = false
-        }
-        onPauseOrDispose { }
-    }
-    fun update(value: Boolean) {
-        denied = value && !OporaReminder.notificationsAllowed(context)
-        enabled = value && !denied
-        OporaReminder.setEnabled(context, enabled)
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        update(granted)
-        denied = denied || !granted
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Напоминать вечером около 20:00", Modifier.weight(1f))
-            Switch(
-                checked = enabled,
-                onCheckedChange = { value ->
-                    denied = false
-                    if (value && Build.VERSION.SDK_INT >= 33 &&
-                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                    ) {
-                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        update(value)
-                    }
-                },
-                modifier = Modifier.testTag("opora_reminder_switch")
-            )
-        }
-        if (denied) Text("Разреши уведомления Velaris и канал «Вечерние напоминания» в настройках Android, затем включи напоминание здесь.")
     }
 }
