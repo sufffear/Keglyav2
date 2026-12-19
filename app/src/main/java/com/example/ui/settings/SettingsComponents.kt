@@ -240,7 +240,7 @@ internal fun SettingsRow(
                 textAlign = TextAlign.End,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 108.dp),
+                modifier = Modifier.widthIn(max = 128.dp),
             )
         }
         if (showChevron) {

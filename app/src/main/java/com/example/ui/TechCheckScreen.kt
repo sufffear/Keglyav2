@@ -1413,7 +1413,7 @@ private fun PocketLockPanel(onUnlock: () -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (holding) "Не отпускайте…" else "Удерживайте для разблокировки",
+                        text = if (holding) "Не отпускайте…" else "Удерживайте 1,5 с для разблокировки",
                         style = MaterialTheme.typography.labelLarge,
                         color = palette.onPrimaryAccent,
                         fontWeight = FontWeight.Bold,
