@@ -12,18 +12,37 @@ internal object ReminderStore {
     internal const val KEY_STATE = "state_v1"
     private const val KEY_MIGRATED = "legacy_opora_migrated_v1"
 
-    fun load(context: Context): ReminderState {
+    private val lock = Any()
+
+    fun load(context: Context): ReminderState = synchronized(lock) {
+        loadUnlocked(context)
+    }
+
+    fun save(context: Context, state: ReminderState) {
+        synchronized(lock) {
+            write(context, state)
+        }
+    }
+
+    /**
+     * Атомарное чтение-изменение-запись. UI и BroadcastReceiver не перезаписывают
+     * изменения друг друга (например, отметку доставки или отложенное событие).
+     */
+    fun update(context: Context, transform: (ReminderState) -> ReminderState): ReminderState =
+        synchronized(lock) {
+            val current = loadUnlocked(context)
+            val updated = transform(current)
+            write(context, updated)
+            updated
+        }
+
+    private fun loadUnlocked(context: Context): ReminderState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_MIGRATED, false)) {
             return migrateLegacy(context, prefs)
         }
         val raw = prefs.getString(KEY_STATE, null) ?: return ReminderState.defaults()
         return runCatching { decode(raw) }.getOrElse { ReminderState.defaults() }
-    }
-
-    fun save(context: Context, state: ReminderState) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        write(prefs, state)
     }
 
     private fun migrateLegacy(context: Context, prefs: SharedPreferences): ReminderState {
@@ -44,15 +63,21 @@ internal object ReminderStore {
         } else {
             base
         }
-        write(prefs, migrated)
+        writePrefs(prefs, migrated)
         return migrated
     }
 
-    private fun write(prefs: SharedPreferences, state: ReminderState) {
+    private fun write(context: Context, state: ReminderState) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        writePrefs(prefs, state)
+    }
+
+    private fun writePrefs(prefs: SharedPreferences, state: ReminderState) {
+        // commit(), а не apply(): состояние будильников должно быть на диске до перезагрузки.
         prefs.edit()
             .putString(KEY_STATE, encode(state))
             .putBoolean(KEY_MIGRATED, true)
-            .apply()
+            .commit()
     }
 
     private fun encode(state: ReminderState): String {
@@ -82,6 +107,19 @@ internal object ReminderStore {
         val delivered = JSONObject()
         state.lastDelivered.forEach { (kind, key) -> delivered.put(kind.id, key) }
         root.put("delivered", delivered)
+        val events = JSONArray()
+        state.events.forEach { event ->
+            events.put(
+                JSONObject()
+                    .put("id", event.id)
+                    .put("kind", event.kind.id)
+                    .put("source", event.sourceEventId)
+                    .put("type", event.type.id)
+                    .put("at", event.scheduledAtMillis)
+                    .put("status", event.status.id)
+            )
+        }
+        root.put("events", events)
         return root.toString()
     }
 
@@ -132,11 +170,36 @@ internal object ReminderStore {
                 delivered[kind] = deliveredObj.optString(key)
             }
         }
+        val events = mutableListOf<ReminderEvent>()
+        val eventsArr = root.optJSONArray("events")
+        if (eventsArr != null) {
+            for (i in 0 until eventsArr.length()) {
+                val obj = eventsArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val kind = ReminderKind.fromId(obj.optString("kind")) ?: continue
+                val type = ReminderEventType.fromId(obj.optString("type")) ?: continue
+                val status = ReminderEventStatus.fromId(obj.optString("status"))
+                    ?: ReminderEventStatus.PENDING
+                val source = obj.optString("source").ifBlank { id }
+                if (id.isBlank()) continue
+                events.add(
+                    ReminderEvent(
+                        id = id,
+                        kind = kind,
+                        sourceEventId = source,
+                        type = type,
+                        scheduledAtMillis = obj.optLong("at", 0L),
+                        status = status,
+                    )
+                )
+            }
+        }
         return ReminderState(
             configs = configs,
             quiet = quiet,
             skippedDates = skipped,
             lastDelivered = delivered,
+            events = events.distinctBy { it.id },
         )
     }
 }

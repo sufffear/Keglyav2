@@ -12,6 +12,8 @@
     <string name="notification_public_text">Откройте приложение</string>
     <string name="notification_action_pause">Пауза</string>
     <string name="notification_action_stop">Остановить</string>
+    <string name="notification_action_confirm_stop">Завершить без зачёта</string>
+    <string name="notification_action_continue">Продолжить</string>
     <string name="stop_dialog_title">Завершить без зачёта?</string>
     <string name="stop_dialog_body">Текущая тестовая последовательность будет остановлена без записи зачёта в базу. Нажмите «Остаться на паузе», если хотите продолжить позже.</string>
     <string name="stop_dialog_confirm">Завершить</string>

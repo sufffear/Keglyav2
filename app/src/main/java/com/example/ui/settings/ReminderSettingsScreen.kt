@@ -64,20 +64,17 @@ internal fun ReminderSettingsScreen(
         onPauseOrDispose { }
     }
 
-    fun commit(updated: ReminderState) {
-        state = updated
-        ReminderStore.save(context, updated)
-        ReminderScheduler.rescheduleAll(context)
+    fun commit(transform: (ReminderState) -> ReminderState) {
+        state = ReminderScheduler.updateState(context, transform)
         notificationsOk = ReminderScheduler.notificationsAllowed(context)
     }
 
     fun updateConfig(kind: ReminderKind, transform: (ReminderConfig) -> ReminderConfig) {
-        val current = state.config(kind)
-        commit(state.withConfig(transform(current)))
+        commit { latest -> latest.withConfig(transform(latest.config(kind))) }
     }
 
     fun updateQuiet(transform: (com.example.reminders.QuietHours) -> com.example.reminders.QuietHours) {
-        commit(state.copy(quiet = transform(state.quiet)))
+        commit { latest -> latest.copy(quiet = transform(latest.quiet)) }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(

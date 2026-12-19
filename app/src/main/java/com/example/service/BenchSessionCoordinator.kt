@@ -351,7 +351,13 @@ object BenchSessionCoordinator {
                 }
             }
 
-            val recovered = repo.recoverInterruptedRunAfterProcessDeath()
+            // Не восстанавливаем как «прерванную» только что запущенную в памяти тренировку,
+            // пока фоновая инициализация ещё завершается.
+            val recovered = if (phaseEngine.currentSnapshot().isActiveOrPaused) {
+                null
+            } else {
+                repo.recoverInterruptedRunAfterProcessDeath()
+            }
             if (recovered != null) {
                 val restoredProto = DemoProtocolConfig(
                     id = recovered.slotId,
@@ -1665,8 +1671,13 @@ object BenchSessionCoordinator {
         return snap
     }
 
+    /** Проверяет, что команда из уведомления относится к текущей попытке, а не к прошлой сессии. */
+    fun isCurrentRunId(runId: String): Boolean =
+        phaseEngine.currentSnapshot().runId == runId
+
     @Synchronized
-    fun pauseSession(reason: String = "Пауза нажата вручную"): PhaseEngineSnapshot {
+    fun pauseSession(reason: String = "Пауза нажата вручную", runId: String? = null): PhaseEngineSnapshot {
+        if (runId != null && !isCurrentRunId(runId)) return phaseEngine.currentSnapshot()
         val snap = phaseEngine.pause(reason)
         _engineSnapshot.value = snap
         audioVibrationEngine?.abandonSessionAudioFocus()
@@ -1682,7 +1693,8 @@ object BenchSessionCoordinator {
     }
 
     @Synchronized
-    fun resumeSession(): Boolean {
+    fun resumeSession(runId: String? = null): Boolean {
+        if (runId != null && !isCurrentRunId(runId)) return false
         refreshHardwareStatus()
         val hw = _hardwareStatus.value
         if (_settings.value.soundEnabled && (!hw.isSilentOrVibrateRinger || hw.isHeadphonesConnected)) {
@@ -1693,8 +1705,13 @@ object BenchSessionCoordinator {
         return resumed
     }
 
+    /**
+     * Запрос остановки: переводит активную/подготовительную тренировку на паузу и показывает
+     * подтверждение «Завершить без зачёта?». Обычный выход из приложения тоже проходит через него.
+     */
     @Synchronized
-    fun requestStopWithConfirmation(): PhaseEngineSnapshot {
+    fun requestStopWithConfirmation(runId: String? = null): PhaseEngineSnapshot {
+        if (runId != null && !isCurrentRunId(runId)) return phaseEngine.currentSnapshot()
         val snap = phaseEngine.requestStop()
         _engineSnapshot.value = snap
         audioVibrationEngine?.abandonSessionAudioFocus()
@@ -1702,14 +1719,16 @@ object BenchSessionCoordinator {
     }
 
     @Synchronized
-    fun cancelStopConfirmation(): PhaseEngineSnapshot {
+    fun cancelStopConfirmation(runId: String? = null): PhaseEngineSnapshot {
+        if (runId != null && !isCurrentRunId(runId)) return phaseEngine.currentSnapshot()
         val snap = phaseEngine.cancelStopDialog()
         _engineSnapshot.value = snap
         return snap
     }
 
     @Synchronized
-    fun confirmStopWithoutCredit(): PhaseEngineSnapshot {
+    fun confirmStopWithoutCredit(runId: String? = null): PhaseEngineSnapshot {
+        if (runId != null && !isCurrentRunId(runId)) return phaseEngine.currentSnapshot()
         val snap = phaseEngine.confirmStop()
         _engineSnapshot.value = snap
         if (snap.status == RunStatus.STOPPED) audioVibrationEngine?.abandonSessionAudioFocus()

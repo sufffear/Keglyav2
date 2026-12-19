@@ -101,7 +101,18 @@ class BenchTimerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         BenchSessionCoordinator.ensureInitialized(applicationContext)
 
-        when (intent?.action) {
+        val actionRunId = intent?.getStringExtra(EXTRA_RUN_ID)
+        val action = intent?.action?.substringBefore('#')
+        if (actionRunId != null && !BenchSessionCoordinator.isCurrentRunId(actionRunId)) {
+            // PendingIntent от прошлой сессии не должен останавливать/возобновлять новую тренировку.
+            val current = BenchSessionCoordinator.engineSnapshot.value
+            if (!current.isActiveOrPaused && !BenchSessionCoordinator.isServiceForeground.value) {
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
+
+        when (action) {
             ACTION_START_DEMO -> {
                 val started = BenchSessionCoordinator.startDemoSession()
                 if (started) {
@@ -120,42 +131,50 @@ class BenchTimerService : Service() {
 
             ACTION_PAUSE_FROM_NOTIFICATION,
             ACTION_PAUSE_MANUAL -> {
-                val reason = if (intent.action == ACTION_PAUSE_FROM_NOTIFICATION) {
+                val reason = if (action == ACTION_PAUSE_FROM_NOTIFICATION) {
                     "Нажата кнопка «Пауза» в уведомлении"
                 } else {
                     "Пауза нажата на экране стенда"
                 }
-                val snap = BenchSessionCoordinator.pauseSession(reason)
+                val snap = BenchSessionCoordinator.pauseSession(reason, actionRunId)
                 releaseWakeLockSafely()
                 updateForegroundNotification(snap, force = true)
             }
 
             ACTION_RESUME_MANUAL -> {
-                val resumed = BenchSessionCoordinator.resumeSession()
+                val resumed = BenchSessionCoordinator.resumeSession(actionRunId)
                 if (resumed) {
                     val snap = BenchSessionCoordinator.engineSnapshot.value
                     promoteToForeground(snap)
                     acquireWakeLockForActiveRun()
                     startMonotonicLoop()
+                } else if (actionRunId != null) {
+                    updateForegroundNotification(BenchSessionCoordinator.engineSnapshot.value, force = true)
                 }
             }
 
-            ACTION_REQUEST_STOP -> {
-                val snap = BenchSessionCoordinator.requestStopWithConfirmation()
+            ACTION_REQUEST_STOP,
+            ACTION_EMERGENCY_STOP -> {
+                // Первое нажатие «Остановить» в уведомлении (как и запрос из приложения)
+                // немедленно ставит тренировку на паузу и показывает подтверждение остановки.
+                val snap = BenchSessionCoordinator.requestStopWithConfirmation(actionRunId)
                 releaseWakeLockSafely()
                 updateForegroundNotification(snap, force = true)
             }
 
             ACTION_CONFIRM_STOP -> {
-                val snap = BenchSessionCoordinator.confirmStopWithoutCredit()
-                if (snap.status == RunStatus.STOPPED) stopLoopAndLeaveForeground()
+                val snap = BenchSessionCoordinator.confirmStopWithoutCredit(actionRunId)
+                if (snap.status == RunStatus.STOPPED) {
+                    stopLoopAndLeaveForeground()
+                } else {
+                    updateForegroundNotification(snap, force = true)
+                }
             }
 
-            ACTION_EMERGENCY_STOP -> {
-                val snap = BenchSessionCoordinator.confirmStopWithoutCredit()
+            ACTION_CANCEL_STOP -> {
+                val snap = BenchSessionCoordinator.cancelStopConfirmation(actionRunId)
                 releaseWakeLockSafely()
-                if (snap.status == RunStatus.STOPPED) stopLoopAndLeaveForeground()
-                else updateForegroundNotification(snap, force = true)
+                updateForegroundNotification(snap, force = true)
             }
 
             ACTION_COMPLETE_EARLY -> {
@@ -255,8 +274,9 @@ class BenchTimerService : Service() {
 
     private fun updateForegroundNotification(snapshot: PhaseEngineSnapshot, force: Boolean) {
         val contentText = formatNotificationBody(snapshot)
-        if (!force && contentText == lastObservedNoticeText) return
-        lastObservedNoticeText = contentText
+        val noticeKey = "${snapshot.runId}|${snapshot.status}|${snapshot.isStopDialogVisible}|$contentText"
+        if (!force && noticeKey == lastObservedNoticeText) return
+        lastObservedNoticeText = noticeKey
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         try {
@@ -289,7 +309,11 @@ class BenchTimerService : Service() {
             }
             RunStatus.PAUSED,
             RunStatus.INTERRUPTED -> {
-                "Пауза — расслабьтесь · Откройте приложение для продолжения"
+                if (snapshot.isStopDialogVisible) {
+                    "Пауза — расслабьтесь · Подтвердите остановку или продолжите"
+                } else {
+                    "Пауза — расслабьтесь · Можно продолжить или остановить"
+                }
             }
             RunStatus.COMPLETED -> "Сессия завершена"
             RunStatus.STOPPED -> "Сессия остановлена"
@@ -322,35 +346,59 @@ class BenchTimerService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(buildPublicVersionNotification(openPendingIntent))
 
-        if (snapshot.status == RunStatus.PREPARING || snapshot.status == RunStatus.RUNNING) {
-            val pauseIntent = Intent(this, BenchTimerService::class.java).apply {
-                action = ACTION_PAUSE_FROM_NOTIFICATION
+        val runId = snapshot.runId
+        fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
+            val serviceIntent = Intent(this, BenchTimerService::class.java).apply {
+                // Уникальное действие на попытку не даёт FLAG_UPDATE_CURRENT переписать
+                // PendingIntent прошлой сессии и защищает новую тренировку от старых кнопок.
+                this.action = if (runId != null) "$action#$runId" else action
+                if (runId != null) putExtra(EXTRA_RUN_ID, runId)
             }
-            val pausePendingIntent = PendingIntent.getService(
+            return PendingIntent.getService(
                 this,
-                101,
-                pauseIntent,
+                requestCode,
+                serviceIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            builder.addAction(
-                android.R.drawable.ic_media_pause,
-                getString(R.string.notification_action_pause),
-                pausePendingIntent
-            )
-            val stopIntent = Intent(this, BenchTimerService::class.java).apply {
-                action = ACTION_EMERGENCY_STOP
+        }
+
+        when {
+            snapshot.isStopDialogVisible -> {
+                builder.addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    getString(R.string.notification_action_confirm_stop),
+                    servicePendingIntent(ACTION_CONFIRM_STOP, 103)
+                )
+                builder.addAction(
+                    android.R.drawable.ic_media_play,
+                    getString(R.string.notification_action_continue),
+                    servicePendingIntent(ACTION_RESUME_MANUAL, 104)
+                )
             }
-            val stopPendingIntent = PendingIntent.getService(
-                this,
-                102,
-                stopIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                getString(R.string.notification_action_stop),
-                stopPendingIntent
-            )
+            snapshot.status == RunStatus.PREPARING || snapshot.status == RunStatus.RUNNING -> {
+                builder.addAction(
+                    android.R.drawable.ic_media_pause,
+                    getString(R.string.notification_action_pause),
+                    servicePendingIntent(ACTION_PAUSE_FROM_NOTIFICATION, 101)
+                )
+                builder.addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    getString(R.string.notification_action_stop),
+                    servicePendingIntent(ACTION_EMERGENCY_STOP, 102)
+                )
+            }
+            snapshot.status == RunStatus.PAUSED || snapshot.status == RunStatus.INTERRUPTED -> {
+                builder.addAction(
+                    android.R.drawable.ic_media_play,
+                    getString(R.string.notification_action_continue),
+                    servicePendingIntent(ACTION_RESUME_MANUAL, 104)
+                )
+                builder.addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    getString(R.string.notification_action_stop),
+                    servicePendingIntent(ACTION_EMERGENCY_STOP, 102)
+                )
+            }
         }
 
         return builder.build()
@@ -494,6 +542,8 @@ class BenchTimerService : Service() {
         const val ACTION_CONFIRM_STOP = "com.velaris.app.action.CONFIRM_STOP"
         const val ACTION_COMPLETE_EARLY = "com.velaris.app.action.COMPLETE_EARLY"
         const val ACTION_EMERGENCY_STOP = "com.velaris.app.action.EMERGENCY_STOP"
+        const val ACTION_CANCEL_STOP = "com.velaris.app.action.CANCEL_STOP"
+        const val EXTRA_RUN_ID = "com.velaris.app.extra.RUN_ID"
 
         fun sendCommand(context: Context, action: String) {
             val intent = Intent(context, BenchTimerService::class.java).apply {

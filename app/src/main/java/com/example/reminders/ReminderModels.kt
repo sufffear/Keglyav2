@@ -87,17 +87,57 @@ internal data class QuietHours(
     }
 }
 
+/** Тип запланированного события напоминания: основное, автоматический повтор или ручной перенос. */
+internal enum class ReminderEventType(val id: String, val slot: Int) {
+    PRIMARY("primary", 0),
+    AUTO_REPEAT("auto_repeat", 1),
+    SNOOZE("snooze", 2);
+
+    companion object {
+        fun fromId(id: String?): ReminderEventType? = entries.firstOrNull { it.id == id }
+    }
+}
+
+/** Жизненный цикл события: ожидает доставки, доставлено или отменено. */
+internal enum class ReminderEventStatus(val id: String) {
+    PENDING("pending"),
+    COMPLETED("completed"),
+    CANCELLED("cancelled");
+
+    companion object {
+        fun fromId(id: String?): ReminderEventStatus? = entries.firstOrNull { it.id == id }
+    }
+}
+
+internal data class ReminderEvent(
+    val id: String,
+    val kind: ReminderKind,
+    val sourceEventId: String,
+    val type: ReminderEventType,
+    val scheduledAtMillis: Long,
+    val status: ReminderEventStatus = ReminderEventStatus.PENDING,
+) {
+    val isPending: Boolean get() = status == ReminderEventStatus.PENDING
+}
+
 internal data class ReminderState(
     val configs: Map<ReminderKind, ReminderConfig>,
     val quiet: QuietHours = QuietHours(),
     val skippedDates: Map<ReminderKind, String> = emptyMap(),
     val lastDelivered: Map<ReminderKind, String> = emptyMap(),
+    val events: List<ReminderEvent> = emptyList(),
 ) {
     fun config(kind: ReminderKind): ReminderConfig =
         configs[kind] ?: ReminderConfig(kind)
 
     fun withConfig(config: ReminderConfig): ReminderState =
         copy(configs = configs + (config.kind to config))
+
+    fun pendingEvents(kind: ReminderKind? = null): List<ReminderEvent> =
+        events.filter { it.isPending && (kind == null || it.kind == kind) }
+
+    fun eventById(eventId: String): ReminderEvent? =
+        events.firstOrNull { it.id == eventId }
 
     companion object {
         fun defaults(): ReminderState = ReminderState(

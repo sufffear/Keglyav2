@@ -17,24 +17,35 @@ class ReminderReceiver : BroadcastReceiver() {
         ) {
             val pendingResult = goAsync()
             val appContext = context.applicationContext
+            val kind = ReminderKind.fromId(intent?.getStringExtra(EXTRA_REMINDER_KIND))
+            val eventId = intent?.getStringExtra(EXTRA_REMINDER_EVENT_ID)
+            val attempt = intent?.getIntExtra(EXTRA_REMINDER_ATTEMPT, 0) ?: 0
+            val sourceId = intent?.getStringExtra(EXTRA_REMINDER_SOURCE_ID)
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    val kind = ReminderKind.fromId(intent?.getStringExtra(EXTRA_REMINDER_KIND))
-                        ?: return@launch
-                    when {
-                        action.startsWith(REMINDER_ACTION_FIRE) -> ReminderScheduler.onFire(
-                            appContext,
-                            kind,
-                            intent?.getIntExtra(EXTRA_REMINDER_ATTEMPT, 0) ?: 0
-                        )
-                        action == REMINDER_ACTION_SNOOZE -> ReminderScheduler.snooze(appContext, kind)
-                        action == REMINDER_ACTION_SKIP -> ReminderScheduler.skipToday(appContext, kind)
+                    if (kind != null) {
+                        when {
+                            action.startsWith(REMINDER_ACTION_FIRE) -> {
+                                if (eventId != null) {
+                                    ReminderScheduler.onFire(appContext, kind, eventId)
+                                } else {
+                                    ReminderScheduler.onFire(appContext, kind, attempt)
+                                }
+                            }
+                            action == REMINDER_ACTION_SNOOZE -> {
+                                ReminderScheduler.snooze(appContext, kind, sourceId)
+                            }
+                            action == REMINDER_ACTION_SKIP -> {
+                                ReminderScheduler.skipToday(appContext, kind, sourceId)
+                            }
+                        }
                     }
                 } finally {
-                    pendingResult.finish()
+                    pendingResult?.finish()
                 }
             }
         } else {
+            // BOOT_COMPLETED, TIME_SET, TIMEZONE_CHANGED, DATE_CHANGED, MY_PACKAGE_REPLACED.
             ReminderScheduler.rescheduleAll(context.applicationContext)
         }
     }

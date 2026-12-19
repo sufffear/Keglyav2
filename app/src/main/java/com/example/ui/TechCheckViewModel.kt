@@ -264,7 +264,7 @@ class TechCheckViewModel(
     }
 
     fun cancelStopDialog() {
-        BenchSessionCoordinator.cancelStopConfirmation()
+        BenchTimerService.sendCommand(appContext, BenchTimerService.ACTION_CANCEL_STOP)
     }
 
     fun confirmStopDemo() {

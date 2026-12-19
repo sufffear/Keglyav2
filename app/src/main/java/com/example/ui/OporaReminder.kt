@@ -30,10 +30,9 @@ internal object OporaReminder {
         ReminderScheduler.notificationsAllowed(context)
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        val state = ReminderStore.load(context)
-        val updated = state.withConfig(state.config(ReminderKind.OPORA_READING).copy(enabled = enabled))
-        ReminderStore.save(context, updated)
-        ReminderScheduler.rescheduleAll(context)
+        ReminderScheduler.updateState(context) { state ->
+            state.withConfig(state.config(ReminderKind.OPORA_READING).copy(enabled = enabled))
+        }
         if (!enabled) {
             ReminderScheduler.cancelNotification(context, ReminderKind.OPORA_READING)
         }
