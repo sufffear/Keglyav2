@@ -9,21 +9,18 @@ import kotlin.math.roundToInt
 
 /**
  * 4-осевой индекс баланса мышц тазового дна:
- * 1. Сила (Strength) — пиковое усилие и средние удержания (5–14 сек);
- * 2. Выносливость (Endurance) — длительные удержания (15+ сек) и полнота дневных циклов;
- * 3. Гибкость и Релаксация (Flexibility & Release) — качество и достаточность фазы отдыха (защита от гипертонуса);
- * 4. Тонус и Реакция (Tone & Fast-Twitch) — быстрые импульсные сокращения (1–4 сек) и регулярность.
+ * считается строго по реальным завершённым сессиям (0% при отсутствии данных).
  */
 data class MuscleBalanceMetrics(
-    val strengthScore: Int = 38,
-    val enduranceScore: Int = 34,
-    val flexibilityScore: Int = 46,
-    val toneScore: Int = 40,
-    val harmonyIndex: Int = 40,
-    val strongestAxisTitleRu: String = "Гибкость",
-    val focusAxisTitleRu: String = "Выносливость",
-    val dailyAdviceTitleRu: String = "Фокус дня: Выносливость и плавный контроль",
-    val dailyAdviceBodyRu: String = "Добавьте один подход с длительным удержанием или закройте вечерний слот для гармоничного баланса всех 4 качеств.",
+    val strengthScore: Int = 0,
+    val enduranceScore: Int = 0,
+    val flexibilityScore: Int = 0,
+    val toneScore: Int = 0,
+    val harmonyIndex: Int = 0,
+    val strongestAxisTitleRu: String = "—",
+    val focusAxisTitleRu: String = "Сила",
+    val dailyAdviceTitleRu: String = "Начните с первой тренировки",
+    val dailyAdviceBodyRu: String = "После первой завершённой сессии здесь появится распределение нагрузки по 4 направлениям.",
     val recommendedExtraPresetSlotIndex: Int = 102,
     val recommendedExtraPresetTitleRu: String = "Силовой контроль (5 мин)",
     val totalRelaxationMinutes: Int = 0,
@@ -55,48 +52,46 @@ data class LoadAdaptationRecommendation(
 )
 
 /**
- * Ступень мастерства контроля (1..10) — здоровая прогрессия без гринда.
+ * Этап привычки (1..5) — считается исключительно по реальным дням практики.
  */
 data class MasteryRankInfo(
     val level: Int = 1,
-    val maxLevel: Int = 10,
-    val titleRu: String = "Пробуждение импульса",
-    val subtitleRu: String = "Начало осознанного контроля и дыхательного ритма",
+    val maxLevel: Int = 5,
+    val titleRu: String = "Старт",
+    val subtitleRu: String = "Знакомство с ритмом",
     val currentPoints: Int = 0,
-    val nextLevelPoints: Int = 100,
-    val progressFraction: Float = 0.15f,
+    val nextLevelPoints: Int = 3,
+    val progressFraction: Float = 0f,
     val goldenDaysCount: Int = 0,
-    val streakShieldCharges: Int = 1,
-    val maxShieldCharges: Int = 2
+    val streakShieldCharges: Int = 0,
+    val maxShieldCharges: Int = 3
 )
 
 /**
- * Категория коллекционного достижения.
+ * Направление знака практики.
  */
 enum class AchievementCategory(val titleRu: String) {
-    RHYTHM("Ритм и Дисциплина"),
-    TECHNIQUE("Техника и Баланс"),
-    MASTERY("Инженерия и Контроль")
+    RHYTHM("Ритм"),
+    TECHNIQUE("Баланс"),
+    MASTERY("Точность")
 }
 
 /**
- * 4-уровневая эволюция медали спортивного достижения (Бронза 🥉 → Серебро 🥈 → Золото 🥇 → Легенда 💎).
+ * 3 спокойных уровня знака практики (без эмодзи и лишней мишуры).
  */
 enum class MedalTier(
     val level: Int,
     val titleRu: String,
     val badgeIcon: String
 ) {
-    LOCKED(0, "В пути", "🔒"),
-    BRONZE(1, "Бронза", "🥉"),
-    SILVER(2, "Серебро", "🥈"),
-    GOLD(3, "Золото", "🥇"),
-    LEGEND(4, "Легенда", "💎")
+    LOCKED(0, "В пути", "○○○"),
+    BRONZE(1, "Базовый", "●○○"),
+    SILVER(2, "Уверенный", "●●○"),
+    GOLD(3, "Эталон", "●●●")
 }
 
 /**
- * Коллекционное достижение (Ачивка) за регулярность, баланс и правильную технику
- * с 4 уровнями эволюции медали.
+ * Честный знак практики по реальной измеримой метрике (3 уровня: Базовый / Уверенный / Эталон).
  */
 data class KegelAchievement(
     val id: String,
@@ -109,7 +104,6 @@ data class KegelAchievement(
     val isUnlocked: Boolean,
     val badgeSymbol: String,
     val tierThresholds: List<Int> = listOf(
-        maxOf(1, targetValue / 2),
         targetValue,
         maxOf(targetValue + 1, targetValue * 2),
         maxOf(targetValue + 2, targetValue * 4)
@@ -118,12 +112,11 @@ data class KegelAchievement(
     val currentTier: MedalTier
         get() {
             val t = tierThresholds
-            if (t.size < 4) return if (isUnlocked) MedalTier.GOLD else MedalTier.LOCKED
+            if (t.size < 3) return if (isUnlocked) MedalTier.BRONZE else MedalTier.LOCKED
             return when {
-                currentValue >= t[3] -> MedalTier.LEGEND
                 currentValue >= t[2] -> MedalTier.GOLD
-                currentValue >= t[1] || isUnlocked -> MedalTier.SILVER
-                currentValue >= t[0] -> MedalTier.BRONZE
+                currentValue >= t[1] -> MedalTier.SILVER
+                currentValue >= t[0] || isUnlocked -> MedalTier.BRONZE
                 else -> MedalTier.LOCKED
             }
         }
@@ -133,20 +126,18 @@ data class KegelAchievement(
             MedalTier.LOCKED -> MedalTier.BRONZE
             MedalTier.BRONZE -> MedalTier.SILVER
             MedalTier.SILVER -> MedalTier.GOLD
-            MedalTier.GOLD -> MedalTier.LEGEND
-            MedalTier.LEGEND -> null
+            MedalTier.GOLD -> null
         }
 
     val nextTierTarget: Int
         get() {
             val t = tierThresholds
-            if (t.size < 4) return targetValue
+            if (t.size < 3) return targetValue
             return when (currentTier) {
                 MedalTier.LOCKED -> t[0]
                 MedalTier.BRONZE -> t[1]
                 MedalTier.SILVER -> t[2]
-                MedalTier.GOLD -> t[3]
-                MedalTier.LEGEND -> t[3]
+                MedalTier.GOLD -> t[2]
             }
         }
 
@@ -177,17 +168,20 @@ data class MuscleBalanceAndMasteryState(
  */
 object MuscleBalanceEvaluator {
 
-    private val rankTitles = listOf(
-        1 to ("Пробуждение импульса" to "Формирование базовой связи дыхания и мышечного отклика"),
-        2 to ("Чистый ритм" to "Уверенное разделение фаз сжатия и глубокого расслабления"),
-        3 to ("Архитектор тонуса" to "Стабильная работа быстрых и медленных волокон"),
-        4 to ("Хранитель равновесия" to "Регулярность по периодам дня без зажатости"),
-        5 to ("Мастер баланса" to "Гармоничное развитие силы, выносливости и гибкости"),
-        6 to ("Слепой навигатор" to "Безупречная техника по звуку и тактильному биофидбэку"),
-        7 to ("Атлетический резерв" to "Высокая устойчивость к длительным интервальным сессиям"),
-        8 to ("Стальной контроль" to "Глубокое удержание и мгновенная релаксация по команде"),
-        9 to ("Синхронность стихий" to "Все четыре оси баланса работают как единый механизм"),
-        10 to ("Абсолютная гармония" to "Вершина осознанного контроля и здоровья тазового дна")
+    private data class StageDef(
+        val level: Int,
+        val minDays: Int,
+        val nextDays: Int,
+        val titleRu: String,
+        val subtitleRu: String
+    )
+
+    private val habitStages = listOf(
+        StageDef(1, 0, 3, "Старт", "Знакомство с ритмом"),
+        StageDef(2, 3, 7, "Вход в ритм", "Первая устойчивая привычка"),
+        StageDef(3, 7, 21, "Опора", "Стабильная регулярность"),
+        StageDef(4, 21, 60, "Устойчивость", "Практика стала частью дня"),
+        StageDef(5, 60, 60, "Мастерство", "Осознанный контроль и стабильность")
     )
 
     fun evaluate(
@@ -294,12 +288,13 @@ object MuscleBalanceEvaluator {
             if (rSec >= cSec) flexibilityPoints += 6.0 else flexibilityPoints += 4.0
         }
 
-        // Базовый здоровый стартовый профиль (чтобы шкалы с первого дня выглядели информативно и живо)
-        val streakBonus = (streakDays * 3).coerceAtMost(24)
-        val strengthScore = (32 + streakBonus + strengthPoints.roundToInt()).coerceIn(24, 100)
-        val enduranceScore = (28 + streakBonus + endurancePoints.roundToInt()).coerceIn(22, 100)
-        val flexibilityScore = (38 + streakBonus + flexibilityPoints.roundToInt()).coerceIn(28, 100)
-        val toneScore = (34 + streakBonus + fastTwitchPoints.roundToInt()).coerceIn(25, 100)
+        // Честный расчёт без фиктивных стартовых процентов: 0%, пока нет выполненных сессий
+        val hasRealData = totalCompletions > 0 || strengthPoints > 0.0 || endurancePoints > 0.0 || flexibilityPoints > 0.0 || fastTwitchPoints > 0.0
+        val streakBonus = (streakDays * 2).coerceAtMost(16)
+        val strengthScore = if (!hasRealData) 0 else (streakBonus + strengthPoints.roundToInt()).coerceIn(0, 100)
+        val enduranceScore = if (!hasRealData) 0 else (streakBonus + endurancePoints.roundToInt()).coerceIn(0, 100)
+        val flexibilityScore = if (!hasRealData) 0 else (streakBonus + flexibilityPoints.roundToInt()).coerceIn(0, 100)
+        val toneScore = if (!hasRealData) 0 else (streakBonus + fastTwitchPoints.roundToInt()).coerceIn(0, 100)
 
         val axes = listOf(
             "Сила" to strengthScore,
@@ -307,36 +302,43 @@ object MuscleBalanceEvaluator {
             "Гибкость" to flexibilityScore,
             "Тонус" to toneScore
         )
-        val strongestAxis = axes.maxByOrNull { it.second }?.first ?: "Гибкость"
-        val weakestAxis = axes.minByOrNull { it.second }?.first ?: "Выносливость"
-        val avgScore = axes.map { it.second }.average()
-        val spreadPenalty = ((axes.maxOf { it.second } - axes.minOf { it.second }) * 0.22).roundToInt()
-        val harmonyIndex = (avgScore.roundToInt() - spreadPenalty).coerceIn(25, 100)
+        val strongestAxis = if (!hasRealData) "—" else axes.maxByOrNull { it.second }?.first ?: "—"
+        val weakestAxis = if (!hasRealData) "Сила" else axes.minByOrNull { it.second }?.first ?: "Сила"
+        val avgScore = if (!hasRealData) 0.0 else axes.map { it.second }.average()
+        val spreadPenalty = if (!hasRealData) 0 else ((axes.maxOf { it.second } - axes.minOf { it.second }) * 0.2).roundToInt()
+        val harmonyIndex = if (!hasRealData) 0 else (avgScore.roundToInt() - spreadPenalty).coerceIn(0, 100)
 
-        val (adviceTitle, adviceBody, presetSlot, presetTitle) = when (weakestAxis) {
-            "Тонус" -> Quadruple(
-                "Совет дня: Быстрый нейромышечный отклик",
-                "Чтобы подтянуть ось «Тонус», выполните короткую импульсную сессию с быстрыми сжатиями (1 сек сжатие / 1 сек отдых).",
+        val (adviceTitle, adviceBody, presetSlot, presetTitle) = if (!hasRealData) {
+            Quadruple(
+                "Начните с первой тренировки",
+                "После первой завершённой сессии здесь появится честный баланс по 4 направлениям.",
                 101,
-                "Пресет «Быстрая» (3 мин)"
+                "Быстрая (3 мин)"
+            )
+        } else when (weakestAxis) {
+            "Тонус" -> Quadruple(
+                "Акцент дня: быстрые импульсы",
+                "Добавьте короткую импульсную сессию (1 с сжатие / 1 с отдых), чтобы выровнять тонус.",
+                101,
+                "Быстрая (3 мин)"
             )
             "Сила" -> Quadruple(
-                "Совет дня: Укрепление пиковой силы",
-                "Для роста оси «Сила» отлично подойдёт средняя фаза удержания 10 сек с акцентом на плавный выдох без задержки дыхания.",
+                "Акцент дня: средние удержания",
+                "Подойдёт сессия с удержанием 10 с и плавным выдохом без задержки дыхания.",
                 102,
-                "Пресет «Силовой контроль» (5 мин)"
+                "Силовой контроль (5 мин)"
             )
             "Выносливость" -> Quadruple(
-                "Совет дня: Глубокая выносливость",
-                "Ось «Выносливость» немного отстаёт от остальных. Добавьте подход на длительное удержание или закройте все 3 периода дня.",
+                "Акцент дня: длительные удержания",
+                "Добавьте подход на длительное удержание или закройте оставшийся период дня.",
                 103,
-                "Пресет «Выносливость» (5:50)"
+                "Выносливость (5:50)"
             )
             else -> Quadruple(
-                "Совет дня: Полноценная релаксация и гибкость",
-                "Для высокой гибкости мышц тазового дна следите, чтобы на фазе отдыха мышцы полностью отпускали напряжение на глубоком вдохе.",
+                "Акцент дня: полное расслабление",
+                "Следите, чтобы на фазе отдыха напряжение полностью уходило на спокойном вдохе.",
                 102,
-                "Пресет «Силовой контроль» (5 мин)"
+                "Силовой контроль (5 мин)"
             )
         }
 
@@ -422,133 +424,115 @@ object MuscleBalanceEvaluator {
             )
         }
 
-        // 3. Ранг мастерства и Золотые дни
-        val goldenDaysCount = maxOf(
+        // 3. Этап привычки по реальным дням практики + единый счётчик щитов из WeeklyOverviewState
+        val fullDaysCount = maxOf(
             weeklyOverview.perfectDaysInMonth,
             weeklyOverview.days.count { day ->
                 day.assignedCount > 0 && day.completedCount >= day.assignedCount
-            }
+            },
+            if (dailySlots.isNotEmpty() && completedSlotsToday == dailySlots.size) 1 else 0
         )
-        val customConfiguredCount = customPrograms.size + freeTemplates.count { it.isConfigured }
-        val totalMasteryPoints = (totalCompletions * 18) + (streakDays * 25) + (goldenDaysCount * 30) + (harmonyIndex / 2)
-        val rawLevel = ((totalMasteryPoints / 90) + 1).coerceIn(1, 10)
-        val (rankTitle, rankSubtitle) = rankTitles.firstOrNull { it.first == rawLevel }?.second
-            ?: ("Пробуждение импульса" to "Начало осознанного контроля")
-        val levelFloor = (rawLevel - 1) * 90
-        val levelCeil = rawLevel * 90
-        val levelProgress = if (rawLevel >= 10) {
+        val activeDaysFromCalendar = weeklyOverview.calendarDaysByDate.values.count { it.completedCount > 0 }
+        val activeDaysCount = maxOf(
+            activeDaysFromCalendar,
+            weeklyOverview.days.count { it.completedCount > 0 },
+            streakDays,
+            if (completedSlotsToday > 0) 1 else 0
+        )
+        val stage = habitStages.lastOrNull { activeDaysCount >= it.minDays } ?: habitStages.first()
+        val stageProgress = if (stage.level >= habitStages.size) {
             1f
         } else {
-            ((totalMasteryPoints - levelFloor).toFloat() / (levelCeil - levelFloor).toFloat()).coerceIn(0.08f, 1f)
+            val span = (stage.nextDays - stage.minDays).coerceAtLeast(1)
+            ((activeDaysCount - stage.minDays).toFloat() / span.toFloat()).coerceIn(0f, 1f)
         }
-        val shieldCharges = (1 + (streakDays / 7)).coerceIn(1, 2)
 
         val mastery = MasteryRankInfo(
-            level = rawLevel,
-            maxLevel = 10,
-            titleRu = rankTitle,
-            subtitleRu = rankSubtitle,
-            currentPoints = totalMasteryPoints,
-            nextLevelPoints = levelCeil,
-            progressFraction = levelProgress,
-            goldenDaysCount = goldenDaysCount,
-            streakShieldCharges = shieldCharges,
-            maxShieldCharges = 2
+            level = stage.level,
+            maxLevel = habitStages.size,
+            titleRu = stage.titleRu,
+            subtitleRu = stage.subtitleRu,
+            currentPoints = activeDaysCount,
+            nextLevelPoints = stage.nextDays,
+            progressFraction = stageProgress,
+            goldenDaysCount = fullDaysCount,
+            streakShieldCharges = weeklyOverview.availableFreezeShields,
+            maxShieldCharges = weeklyOverview.maxFreezeShields.coerceAtLeast(1)
         )
 
-        // 4. Коллекция из 8 осмысленных достижений (Ачивок)
-        val minAxisScore = minOf(strengthScore, enduranceScore, flexibilityScore, toneScore)
-        val cleanSessions = maxOf(uninterruptedCompletedRuns, totalCompletions)
-
+        // 4. 6 честных знаков практики (только реальные метрики, без багованных подстановок)
         val achievements = listOf(
             KegelAchievement(
-                id = "ach_triad_rhythm",
-                titleRu = "Триада Ритма",
-                descriptionRu = "Закрыть все периоды дня (Утро, Обед и Вечер) и получить «Золотой день»",
+                id = "ach_full_day",
+                titleRu = "Полный день",
+                descriptionRu = "Закрыты все периоды дня (Утро, Обед и Вечер).",
                 category = AchievementCategory.RHYTHM,
-                currentValue = goldenDaysCount,
-                targetValue = 3,
+                currentValue = fullDaysCount,
+                targetValue = 1,
                 unitRu = "дн.",
-                isUnlocked = goldenDaysCount >= 3 || (dailySlots.isNotEmpty() && completedSlotsToday == dailySlots.size),
-                badgeSymbol = "☀"
+                isUnlocked = fullDaysCount >= 1,
+                badgeSymbol = "",
+                tierThresholds = listOf(1, 7, 30)
             ),
             KegelAchievement(
-                id = "ach_blind_navigator",
-                titleRu = "Слепой Навигатор",
-                descriptionRu = "Выполнить тренировки по звуковым и тактильным сигналам, не глядя на экран",
-                category = AchievementCategory.TECHNIQUE,
-                currentValue = totalCompletions,
-                targetValue = 10,
-                unitRu = "сессий",
-                isUnlocked = totalCompletions >= 10,
-                badgeSymbol = "🎧"
-            ),
-            KegelAchievement(
-                id = "ach_four_elements",
-                titleRu = "Гармония Четырёх Стихий",
-                descriptionRu = "Довести все 4 оси баланса (Сила, Выносливость, Гибкость, Тонус) до уровня 60%+",
-                category = AchievementCategory.TECHNIQUE,
-                currentValue = minAxisScore,
-                targetValue = 60,
-                unitRu = "% мин.",
-                isUnlocked = minAxisScore >= 60,
-                badgeSymbol = "❖",
-                tierThresholds = listOf(40, 60, 80, 95)
-            ),
-            KegelAchievement(
-                id = "ach_relaxation_master",
-                titleRu = "Мастер Релаксации",
-                descriptionRu = "Набрать 30 минут чистого контролируемого расслабления между сжатиями",
-                category = AchievementCategory.TECHNIQUE,
-                currentValue = balanceMetrics.totalRelaxationMinutes,
-                targetValue = 30,
-                unitRu = "мин",
-                isUnlocked = balanceMetrics.totalRelaxationMinutes >= 30,
-                badgeSymbol = "🌊"
-            ),
-            KegelAchievement(
-                id = "ach_iron_streak",
-                titleRu = "Железная Дисциплина",
-                descriptionRu = "Поддерживать непрерывную серию регулярных тренировок 7 дней подряд",
+                id = "ach_streak",
+                titleRu = "Непрерывная серия",
+                descriptionRu = "Регулярная практика без пропусков.",
                 category = AchievementCategory.RHYTHM,
                 currentValue = streakDays,
-                targetValue = 7,
+                targetValue = 3,
                 unitRu = "дн.",
-                isUnlocked = streakDays >= 7,
-                badgeSymbol = "🔥"
+                isUnlocked = streakDays >= 3,
+                badgeSymbol = "",
+                tierThresholds = listOf(3, 14, 30)
             ),
             KegelAchievement(
-                id = "ach_metronome_precision",
-                titleRu = "Точность Метронома",
-                descriptionRu = "Завершить 5 подходов подряд на одном дыхании без ручных пауз и сбоев",
+                id = "ach_clean_run",
+                titleRu = "Чистое выполнение",
+                descriptionRu = "Завершённые сессии без прерываний.",
                 category = AchievementCategory.MASTERY,
-                currentValue = cleanSessions,
+                currentValue = uninterruptedCompletedRuns,
                 targetValue = 5,
                 unitRu = "сессий",
-                isUnlocked = cleanSessions >= 5,
-                badgeSymbol = "⏱"
+                isUnlocked = uninterruptedCompletedRuns >= 5,
+                badgeSymbol = "",
+                tierThresholds = listOf(5, 20, 60)
             ),
             KegelAchievement(
-                id = "ach_protocol_engineer",
-                titleRu = "Инженер Протоколов",
-                descriptionRu = "Создать собственную программу в Конструкторе или настроить личный интервал",
-                category = AchievementCategory.MASTERY,
-                currentValue = customPrograms.size,
-                targetValue = 1,
-                unitRu = "прогр.",
-                isUnlocked = customPrograms.isNotEmpty() || customConfiguredCount > 3,
-                badgeSymbol = "⚙"
+                id = "ach_relax_time",
+                titleRu = "Глубина отдыха",
+                descriptionRu = "Суммарное время контролируемого расслабления.",
+                category = AchievementCategory.TECHNIQUE,
+                currentValue = balanceMetrics.totalRelaxationMinutes,
+                targetValue = 15,
+                unitRu = "мин",
+                isUnlocked = balanceMetrics.totalRelaxationMinutes >= 15,
+                badgeSymbol = "",
+                tierThresholds = listOf(15, 60, 180)
             ),
             KegelAchievement(
-                id = "ach_sensory_feedback",
-                titleRu = "Осознанный Контроль",
-                descriptionRu = "Оценить ощущения («Легко / Нормально / Сложно») после 5 тренировок для калибровки",
-                category = AchievementCategory.MASTERY,
+                id = "ach_rated_sessions",
+                titleRu = "Осознанная нагрузка",
+                descriptionRu = "Оценка ощущений после тренировки для калибровки.",
+                category = AchievementCategory.TECHNIQUE,
                 currentValue = ratedList.size,
                 targetValue = 5,
                 unitRu = "оценок",
                 isUnlocked = ratedList.size >= 5,
-                badgeSymbol = "✓"
+                badgeSymbol = "",
+                tierThresholds = listOf(5, 15, 40)
+            ),
+            KegelAchievement(
+                id = "ach_custom_protocol",
+                titleRu = "Свой протокол",
+                descriptionRu = "Программы, собранные в Конструкторе.",
+                category = AchievementCategory.MASTERY,
+                currentValue = customPrograms.size,
+                targetValue = 1,
+                unitRu = "прогр.",
+                isUnlocked = customPrograms.isNotEmpty(),
+                badgeSymbol = "",
+                tierThresholds = listOf(1, 3, 5)
             )
         )
 

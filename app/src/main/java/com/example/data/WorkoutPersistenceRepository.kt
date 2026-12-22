@@ -96,22 +96,22 @@ data class WeeklyOverviewState(
     val weekHoldDeltaPercent: Int = 0,
     val weekDeltaBadgeTextRu: String = "Ждёт старта недели",
     val weekDeltaSubtitleRu: String = "Выполните подход, чтобы сравнить темп с прошлой неделей",
-    val rankTitleRu: String = "Старт пути",
+    val rankTitleRu: String = "Старт",
     val rankLevel: Int = 1,
     val nextMilestoneDays: Int = 3,
-    val nextMilestoneTitleRu: String = "Искра ритма",
+    val nextMilestoneTitleRu: String = "Первый шаг",
     val milestoneProgressFraction: Float = 0f,
     val milestones: List<StreakMilestoneInfo> = listOf(
-        StreakMilestoneInfo(3, "Искра ритма", "🔥", "3 дня подряд: запуск нейромышечного отклика и включение базовой привычки.", isCurrentTarget = true),
-        StreakMilestoneInfo(7, "Железная неделя", "⚡", "7 дней подряд: полная неделя дисциплины и уверенный контроль быстрых сжиманий."),
-        StreakMilestoneInfo(14, "Двойной контур", "🛡️", "14 дней подряд: синхронное укрепление быстрых и медленных мышечных волокон."),
-        StreakMilestoneInfo(21, "Нейро-привычка", "💎", "21 день подряд: тренировки стали автоматическим утренним, дневным и вечерним ритуалом."),
-        StreakMilestoneInfo(30, "Мастер контроля", "👑", "30 дней подряд: месяц без обрыва цепи и высокая выносливость на 25-секундных удержаниях."),
-        StreakMilestoneInfo(60, "Титан тонуса", "🏆", "60 дней подряд: глубокий мышечный тонус и эталонная стабильность."),
-        StreakMilestoneInfo(100, "Легенда Velaris", "🌟", "100 дней подряд: высший титул дисциплины и мастерства Velaris.")
+        StreakMilestoneInfo(3, "Первый шаг", "·", "3 дня подряд — старт устойчивой привычки.", isCurrentTarget = true),
+        StreakMilestoneInfo(7, "Неделя", "·", "7 дней подряд — полная неделя регулярной практики."),
+        StreakMilestoneInfo(14, "Две недели", "·", "14 дней подряд — спокойный рабочий ритм."),
+        StreakMilestoneInfo(21, "Привычка", "·", "21 день подряд — тренировки встроены в день."),
+        StreakMilestoneInfo(30, "Месяц", "·", "30 дней подряд — целый месяц без пропусков."),
+        StreakMilestoneInfo(60, "Два месяца", "·", "60 дней подряд — устойчивый долгосрочный результат."),
+        StreakMilestoneInfo(100, "Сто дней", "·", "100 дней подряд — редкий уровень последовательности.")
     ),
-    val dailyQuestTitleRu: String = "Зажечь звено дня",
-    val dailyQuestSubtitleRu: String = "Выполните 1 тренировку, чтобы запустить цепочку стабильности",
+    val dailyQuestTitleRu: String = "Тренировка дня",
+    val dailyQuestSubtitleRu: String = "Выполните 1 тренировку, чтобы продолжить серию",
     val dailyQuestProgress: Float = 0f
 ) {
     val hasAnyRealData: Boolean
@@ -1074,45 +1074,45 @@ class WorkoutPersistenceRepository(
         private val RAW_MILESTONES = listOf(
             StreakMilestoneInfo(
                 targetDays = 3,
-                titleRu = "Искра ритма",
-                badgeEmoji = "🔥",
-                descriptionRu = "3 дня подряд: запуск нейромышечного отклика и включение базовой привычки."
+                titleRu = "Первый шаг",
+                badgeEmoji = "·",
+                descriptionRu = "3 дня подряд — старт устойчивой привычки."
             ),
             StreakMilestoneInfo(
                 targetDays = 7,
-                titleRu = "Железная неделя",
-                badgeEmoji = "⚡",
-                descriptionRu = "7 дней подряд: полная неделя дисциплины и уверенный контроль быстрых сжиманий."
+                titleRu = "Неделя",
+                badgeEmoji = "·",
+                descriptionRu = "7 дней подряд — полная неделя регулярной практики."
             ),
             StreakMilestoneInfo(
                 targetDays = 14,
-                titleRu = "Двойной контур",
-                badgeEmoji = "🛡️",
-                descriptionRu = "14 дней подряд: синхронное укрепление быстрых и медленных мышечных волокон."
+                titleRu = "Две недели",
+                badgeEmoji = "·",
+                descriptionRu = "14 дней подряд — спокойный рабочий ритм."
             ),
             StreakMilestoneInfo(
                 targetDays = 21,
-                titleRu = "Нейро-привычка",
-                badgeEmoji = "💎",
-                descriptionRu = "21 день подряд: тренировки стали автоматическим утренним, дневным и вечерним ритуалом."
+                titleRu = "Привычка",
+                badgeEmoji = "·",
+                descriptionRu = "21 день подряд — тренировки встроены в день."
             ),
             StreakMilestoneInfo(
                 targetDays = 30,
-                titleRu = "Мастер контроля",
-                badgeEmoji = "👑",
-                descriptionRu = "30 дней подряд: месяц без обрыва цепи и высокая выносливость на 25-секундных удержаниях."
+                titleRu = "Месяц",
+                badgeEmoji = "·",
+                descriptionRu = "30 дней подряд — целый месяц без пропусков."
             ),
             StreakMilestoneInfo(
                 targetDays = 60,
-                titleRu = "Титан тонуса",
-                badgeEmoji = "🏆",
-                descriptionRu = "60 дней подряд: глубокий мышечный тонус и эталонная стабильность."
+                titleRu = "Два месяца",
+                badgeEmoji = "·",
+                descriptionRu = "60 дней подряд — устойчивый долгосрочный результат."
             ),
             StreakMilestoneInfo(
                 targetDays = 100,
-                titleRu = "Легенда Velaris",
-                badgeEmoji = "🌟",
-                descriptionRu = "100 дней подряд: высший титул дисциплины и мастерства Velaris."
+                titleRu = "Сто дней",
+                badgeEmoji = "·",
+                descriptionRu = "100 дней подряд — редкий уровень последовательности."
             )
         )
     }

@@ -143,7 +143,7 @@ fun CompactMuscleBalanceHomeWidget(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Ступень ${mastery.level}/${mastery.maxLevel} · ${mastery.titleRu}",
+                            text = "Этап ${mastery.level}/${mastery.maxLevel} · ${mastery.titleRu}",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.secondaryAccent,
                             fontWeight = FontWeight.SemiBold,
@@ -157,12 +157,12 @@ fun CompactMuscleBalanceHomeWidget(
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = palette.primaryAccent.copy(alpha = 0.16f)
+                    color = palette.primaryAccent.copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = "Гармония ${balance.harmonyIndex}%",
+                        text = if (balance.evaluatedSessionsCount > 0) "Баланс ${balance.harmonyIndex}%" else "Нет данных",
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = palette.primaryAccent,
+                        color = if (balance.evaluatedSessionsCount > 0) palette.primaryAccent else palette.textSecondary,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
@@ -206,7 +206,11 @@ fun CompactMuscleBalanceHomeWidget(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Фокус: ${balance.focusAxisTitleRu} · Наград: ${state.unlockedAchievementsCount}/${state.achievements.size}",
+                    text = if (balance.evaluatedSessionsCount > 0) {
+                        "Акцент: ${balance.focusAxisTitleRu} · Знаки: ${state.unlockedAchievementsCount}/${state.achievements.size}"
+                    } else {
+                        "Знаки практики: ${state.unlockedAchievementsCount}/${state.achievements.size}"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textSecondary,
                     maxLines = 1,
@@ -356,7 +360,7 @@ private fun MasteryRankHeroCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.42f), RoundedCornerShape(22.dp))
+            .border(0.5.dp, palette.outline.copy(alpha = 0.24f), RoundedCornerShape(22.dp))
             .testTag("mastery_rank_card"),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = palette.surface)
@@ -395,7 +399,7 @@ private fun MasteryRankHeroCard(
             val rankTexts: @Composable () -> Unit = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "СТУПЕНЬ МАСТЕРСТВА ${mastery.level} ИЗ ${mastery.maxLevel}",
+                        text = "ЭТАП ${mastery.level} ИЗ ${mastery.maxLevel}",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.primaryAccent,
                         fontWeight = FontWeight.Bold
@@ -435,17 +439,17 @@ private fun MasteryRankHeroCard(
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 val progressLabel: @Composable () -> Unit = {
                     Text(
-                        text = "Прогресс ступени",
+                        text = "Дни практики",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary
                     )
                 }
                 val progressValue: @Composable () -> Unit = {
                     Text(
-                        text = if (mastery.level >= mastery.maxLevel && mastery.currentPoints >= mastery.nextLevelPoints) {
-                            "${mastery.currentPoints} ед. ритма · МАКСИМУМ ★"
+                        text = if (mastery.level >= mastery.maxLevel) {
+                            "${mastery.currentPoints} дн. · Высший этап"
                         } else {
-                            "${mastery.currentPoints} / ${mastery.nextLevelPoints} ед. ритма"
+                            "${mastery.currentPoints} / ${mastery.nextLevelPoints} дн."
                         },
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = palette.primaryAccent,
@@ -477,17 +481,17 @@ private fun MasteryRankHeroCard(
                 )
             }
 
-            // 3 показателя: Гармония · Золотые дни · Щит серии
+            // 3 честных показателя: Баланс · Полных дней · Щит серии
             val masteryPills: @Composable (Boolean) -> Unit = { fullWidth ->
                 val pillModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier.weight(1f)
                 MasteryStatPill(
-                    label = "Индекс гармонии",
-                    value = "$harmonyIndex%",
+                    label = "Баланс",
+                    value = if (harmonyIndex > 0) "$harmonyIndex%" else "—",
                     accent = palette.primaryAccent,
                     modifier = pillModifier
                 )
                 MasteryStatPill(
-                    label = "Золотые дни",
+                    label = "Полных дней",
                     value = "${mastery.goldenDaysCount}",
                     accent = palette.warningAccent,
                     modifier = pillModifier
@@ -525,8 +529,7 @@ private fun MasteryStatPill(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(palette.surfaceElevated)
-            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+            .background(palette.surfaceElevated.copy(alpha = 0.72f))
             .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -586,12 +589,12 @@ private fun FourAxisMuscleBalanceCard(
             val leaderBadge: @Composable () -> Unit = {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = palette.secondaryAccent.copy(alpha = 0.16f)
+                    color = if (balance.evaluatedSessionsCount > 0) palette.secondaryAccent.copy(alpha = 0.14f) else palette.surfaceElevated
                 ) {
                     Text(
-                        text = "Лидер: ${balance.strongestAxisTitleRu}",
+                        text = if (balance.evaluatedSessionsCount > 0) "Лидер: ${balance.strongestAxisTitleRu}" else "Нет данных",
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.secondaryAccent,
+                        color = if (balance.evaluatedSessionsCount > 0) palette.secondaryAccent else palette.textSecondary,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
@@ -938,7 +941,7 @@ private fun AchievementsCollectionCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, palette.outline.copy(alpha = 0.32f), RoundedCornerShape(22.dp))
+            .border(0.5.dp, palette.outline.copy(alpha = 0.20f), RoundedCornerShape(22.dp))
             .testTag("achievements_collection_card"),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = palette.surface)
@@ -949,36 +952,21 @@ private fun AchievementsCollectionCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(
-                        imageVector = Icons.Default.EmojiEvents,
-                        contentDescription = null,
-                        tint = palette.primaryAccent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "Достижения и Награды",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Открыто $unlockedCount из ${achievements.size} · Без гонки на износ",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textSecondary
-                        )
-                    }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Знаки практики",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Открыто $unlockedCount из ${achievements.size} · Только реальные показатели",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary
+                )
             }
 
-            // Фильтры: Все | Открытые | В процессе
+            // Фильтры: Все | Открыты | В пути
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -995,14 +983,14 @@ private fun AchievementsCollectionCard(
                     modifier = Modifier.weight(1f)
                 )
                 AchievementFilterTab(
-                    label = "Открытые ($unlockedCount)",
+                    label = "Открыты ($unlockedCount)",
                     selected = selectedFilter == "unlocked",
                     onClick = { onSelectFilter("unlocked") },
                     testTag = "ach_filter_unlocked",
                     modifier = Modifier.weight(1f)
                 )
                 AchievementFilterTab(
-                    label = "В работе (${achievements.size - unlockedCount})",
+                    label = "В пути (${achievements.size - unlockedCount})",
                     selected = selectedFilter == "in_progress",
                     onClick = { onSelectFilter("in_progress") },
                     testTag = "ach_filter_progress",
@@ -1011,26 +999,30 @@ private fun AchievementsCollectionCard(
             }
 
             if (filteredList.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = palette.surfaceElevated,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (selectedFilter == "unlocked") {
-                            "Завершите сегодняшние подходы или создайте программу в Конструкторе, чтобы открыть первые значки."
-                        } else {
-                            "Все достижения этой категории уже открыты!"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
+                Text(
+                    text = if (selectedFilter == "unlocked") {
+                        "Пока нет открытых знаков — они появятся после первых тренировок."
+                    } else {
+                        "Все знаки открыты."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                )
             } else {
-                filteredList.forEach { ach ->
-                    AchievementItemCard(achievement = ach, palette = palette)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    filteredList.forEachIndexed { idx, ach ->
+                        AchievementItemCard(achievement = ach, palette = palette)
+                        if (idx < filteredList.lastIndex) {
+                            HorizontalDivider(
+                                color = palette.outline.copy(alpha = 0.14f),
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1071,91 +1063,61 @@ private fun AchievementItemCard(
     achievement: KegelAchievement,
     palette: VelarisPalette
 ) {
-    val borderAccent = if (achievement.isUnlocked) palette.successAccent else palette.outline.copy(alpha = 0.28f)
-    val bg = if (achievement.isUnlocked) palette.selectedContainer.copy(alpha = 0.55f) else palette.surfaceElevated
+    val accent = if (achievement.isUnlocked) palette.successAccent else palette.primaryAccent
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(bg)
-            .border(
-                width = if (achievement.isUnlocked) 1.5.dp else 1.dp,
-                color = borderAccent,
-                shape = RoundedCornerShape(16.dp)
-            )
-            .padding(12.dp)
+            .padding(vertical = 10.dp)
             .testTag("achievement_card_${achievement.id}"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            if (achievement.isUnlocked) palette.successAccent.copy(alpha = 0.20f)
-                            else palette.surfaceVariant
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = achievement.badgeSymbol,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (achievement.isUnlocked) palette.successAccent else palette.textSecondary
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = achievement.titleRu,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (achievement.isUnlocked) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "Открыто",
-                                tint = palette.successAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = achievement.category.titleRu,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.secondaryAccent,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = achievement.titleRu,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${achievement.category.titleRu} · ${achievement.currentTier.titleRu}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (achievement.isUnlocked) palette.successAccent else palette.textSecondary
+                )
             }
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (achievement.currentTier != MedalTier.LOCKED) palette.successAccent.copy(alpha = 0.18f) else palette.surfaceVariant
-            ) {
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "${achievement.currentTier.badgeIcon} ${achievement.currentValue}/${achievement.nextTierTarget} ${achievement.unitRu}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = if (achievement.currentTier != MedalTier.LOCKED) palette.successAccent else palette.textSecondary,
+                    text = "${achievement.currentValue}/${achievement.nextTierTarget} ${achievement.unitRu}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = if (achievement.isUnlocked) palette.successAccent else palette.textPrimary,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    softWrap = false
                 )
+                // 3 спокойные геометрические точки уровня вместо эмодзи-медалей
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    repeat(3) { idx ->
+                        val filled = idx < achievement.currentTier.level
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (filled) accent else palette.outline.copy(alpha = 0.28f)
+                                )
+                        )
+                    }
+                }
             }
         }
 
@@ -1165,46 +1127,14 @@ private fun AchievementItemCard(
             color = palette.textSecondary
         )
 
-        // 4 ступени эволюции медали: Бронза 🥉 → Серебро 🥈 → Золото 🥇 → Легенда 💎
-        if (achievement.tierThresholds.size >= 4) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val tiers = listOf(
-                    MedalTier.BRONZE to achievement.tierThresholds[0],
-                    MedalTier.SILVER to achievement.tierThresholds[1],
-                    MedalTier.GOLD to achievement.tierThresholds[2],
-                    MedalTier.LEGEND to achievement.tierThresholds[3]
-                )
-                tiers.forEach { (tier, target) ->
-                    val reached = achievement.currentValue >= target || (tier == MedalTier.SILVER && achievement.isUnlocked)
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (reached) palette.primaryAccent.copy(alpha = 0.16f) else palette.surface,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "${tier.badgeIcon} $target",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = if (reached) palette.primaryAccent else palette.textSecondary,
-                            fontWeight = if (reached) FontWeight.Bold else FontWeight.Normal,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 3.dp)
-                        )
-                    }
-                }
-            }
-        }
-
         LinearProgressIndicator(
             progress = { achievement.progressFraction },
-            color = if (achievement.isUnlocked) palette.successAccent else palette.primaryAccent,
+            color = accent,
             trackColor = palette.surfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(5.dp)
-                .clip(RoundedCornerShape(3.dp))
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
         )
     }
 }

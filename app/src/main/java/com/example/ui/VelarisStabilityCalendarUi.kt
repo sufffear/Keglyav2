@@ -166,7 +166,7 @@ fun WeeklyOverviewCard(
                                 modifier = Modifier.testTag("streak_freeze_shields_badge")
                             ) {
                                 Text(
-                                    text = "❄️ ${overview.availableFreezeShields}/${overview.maxFreezeShields}",
+                                    text = "Щит ${overview.availableFreezeShields}/${overview.maxFreezeShields}",
                                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                     color = palette.secondaryAccent,
                                     fontWeight = FontWeight.Bold,
@@ -331,15 +331,18 @@ fun WeeklyOverviewCard(
                                             verticalArrangement = Arrangement.Center
                                         ) {
                                             Text(
-                                                text = badge.badgeEmoji,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = 1
-                                            )
-                                            Text(
-                                                text = "${badge.targetDays}д",
-                                                style = MaterialTheme.typography.labelSmall,
+                                                text = "${badge.targetDays}",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                                                 color = labelColor,
                                                 fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = if (badge.isUnlocked) "✓" else "дн.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = labelColor.copy(alpha = if (badge.isUnlocked) 1f else 0.72f),
+                                                fontWeight = if (badge.isUnlocked) FontWeight.Bold else FontWeight.Medium,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
@@ -369,7 +372,7 @@ fun WeeklyOverviewCard(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${activeSaluteMilestone.badgeEmoji} ${activeSaluteMilestone.titleRu} · ${activeSaluteMilestone.targetDays} дн.",
+                                        text = "${activeSaluteMilestone.titleRu} · ${activeSaluteMilestone.targetDays} дн.",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = palette.textPrimary,
                                         fontWeight = FontWeight.Bold,
@@ -405,7 +408,7 @@ fun WeeklyOverviewCard(
                                             .testTag("btn_play_milestone_salute")
                                     ) {
                                         Text(
-                                            text = "🎉 Салют",
+                                            text = "Отметить веху",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = palette.primaryAccent,
                                             fontWeight = FontWeight.Bold

@@ -1282,7 +1282,7 @@ class ExampleRobolectricTest {
             assertEquals(7, overview.days.size)
             assertTrue("Пропущенный день 2026-11-04 должен быть защищён щитом заморозки", "2026-11-04" in overview.usedFreezeDates)
             assertEquals("Серия должна составлять 3 активных дня благодаря мосту заморозки", 3, overview.currentStreakDays)
-            assertEquals("Искра ритма", overview.rankTitleRu)
+            assertEquals("Первый шаг", overview.rankTitleRu)
             assertEquals(300, overview.totalHoldSecondsInWeek)
             assertEquals(100, overview.previousWeekHoldSeconds)
             assertEquals(200, overview.weekHoldDeltaSeconds)
