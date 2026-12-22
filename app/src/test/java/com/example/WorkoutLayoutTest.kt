@@ -254,6 +254,46 @@ class WorkoutLayoutTest {
             assertEquals(20_000L, savedRest)
         }
     }
+
+    @Test fun mandatoryExerciseSettingsRulerScrubUpdatesContractionValue() {
+        val sampleSlot = com.example.data.DailySlotEntity(
+            id = "slot_2026-12-22_MORNING_2",
+            dailyPlanId = "plan_2026-12-22",
+            localDate = "2026-12-22",
+            assignmentId = "morning_strength",
+            groupCode = "MORNING",
+            sortOrder = 2,
+            titleRu = "Силовой контроль",
+            contractionMs = 5_000L,
+            relaxationMs = 5_000L,
+            repetitions = 10,
+            isLastInGroup = false,
+            isDemo = false,
+            setsCount = 1,
+            restBetweenSetsMs = 15_000L
+        )
+        var savedC = 0L
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                com.example.ui.MandatoryExerciseSettingsDialog(
+                    item = com.example.data.DailySlotWithCompletion(slot = sampleSlot, completion = null),
+                    isSessionLocked = false,
+                    onDismiss = {},
+                    onSave = { cMs, _, _, _, _, _ -> savedC = cMs },
+                    onStartNow = { cMs, _, _, _, _ -> savedC = cMs }
+                )
+            }
+        }
+        compose.onNodeWithTag("input_mandatory_contraction_ruler")
+            .performScrollTo()
+            .performTouchInput {
+                swipeLeft(startX = width * 0.75f, endX = width * 0.25f)
+            }
+        compose.onNodeWithTag("btn_dialog_start_workout_now").performScrollTo().performClick()
+        compose.runOnIdle {
+            org.junit.Assert.assertTrue("Expected contraction > 5000ms after dragging ruler left, got $savedC", savedC > 5_000L)
+        }
+    }
 }
 
 

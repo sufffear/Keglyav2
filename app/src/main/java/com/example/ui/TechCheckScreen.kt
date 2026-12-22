@@ -7,6 +7,9 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -87,7 +90,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -154,6 +165,9 @@ fun ActiveWorkoutTimerRing(
         }
     }
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
+    val animatorsEnabled = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ValueAnimator.areAnimatorsEnabled() else true
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -163,7 +177,7 @@ fun ActiveWorkoutTimerRing(
         Box(
             modifier = Modifier
                 .size(216.dp)
-                .padding(6.dp)
+                .padding(4.dp)
                 .testTag("smooth_timer_ring"),
             contentAlignment = Alignment.Center
         ) {
@@ -171,10 +185,38 @@ fun ActiveWorkoutTimerRing(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val strokePx = 14.dp.toPx()
                 val glowStrokePx = 22.dp.toPx()
-                val diameter = size.minDimension - glowStrokePx
+                val auraPaddingPx = 14.dp.toPx()
+                val diameter = size.minDimension - glowStrokePx - auraPaddingPx
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val baseRadius = diameter / 2f
                 val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
                 val arcSize = Size(diameter, diameter)
-                val sweep = 360f * snapshot.computeVisualRingProgress(maxOf(frameTime, snapshot.snapshotElapsedRealtimeMs))
+                val nowMs = maxOf(frameTime, snapshot.snapshotElapsedRealtimeMs)
+                val phaseProgress = snapshot.computeVisualRingProgress(nowMs).coerceIn(0f, 1f)
+                val sweep = 360f * phaseProgress
+
+                // Breathwrk-вдохновлённый дыхательный ореол: мягко расширяется на вдохе/отдыхе и собирается на сжатии/выдохе
+                if (running && animatorsEnabled) {
+                    val isInhalePhase = snapshot.status == RunStatus.PREPARING || snapshot.currentPhase == PhaseType.RELAXATION
+                    val wave = if (isInhalePhase) {
+                        0.5f + 0.5f * sin((phaseProgress - 0.25f) * 2f * PI.toFloat())
+                    } else {
+                        1f - (0.5f + 0.5f * sin((phaseProgress - 0.25f) * 2f * PI.toFloat()))
+                    }
+                    val outerRadius = baseRadius + 9.dp.toPx() + wave * 8.dp.toPx()
+                    val innerAuraRadius = baseRadius + 5.dp.toPx() + wave * 4.dp.toPx()
+                    drawCircle(
+                        color = ringColor.copy(alpha = 0.045f + wave * 0.045f),
+                        radius = outerRadius,
+                        center = center,
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                    drawCircle(
+                        color = ringColor.copy(alpha = 0.06f + wave * 0.06f),
+                        radius = innerAuraRadius,
+                        center = center
+                    )
+                }
 
                 drawArc(
                     color = trackColor,
@@ -1437,11 +1479,19 @@ fun VelarisActiveWorkoutScreen(
     }
 }
 
-/** Защита от случайных нажатий в карманном режиме: разблокировка удержанием (или действием TalkBack). */
+/** Защита от случайных нажатий в карманном режиме: разблокировка удержанием с живым прогрессом и плавным откатом (или действием TalkBack). */
 @Composable
 private fun PocketLockPanel(onUnlock: () -> Unit) {
     val palette = LocalVelarisPalette.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val holdProgress = remember { Animatable(0f) }
     var holding by remember { mutableStateOf(false) }
+    var unlockJob by remember { mutableStateOf<Job?>(null) }
+    val animatorsEnabled = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ValueAnimator.areAnimatorsEnabled() else true
+    }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = palette.primaryAccent.copy(alpha = 0.12f),
@@ -1473,13 +1523,44 @@ private fun PocketLockPanel(onUnlock: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
                                 holding = true
-                                val released = withTimeoutOrNull(1_500L) { tryAwaitRelease() }
-                                holding = false
-                                if (released == null) onUnlock()
+                                unlockJob?.cancel()
+                                val job = scope.launch {
+                                    try {
+                                        val remainingMs = ((1f - holdProgress.value) * 1_500f).toLong().coerceAtLeast(1L)
+                                        holdProgress.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = tween(durationMillis = remainingMs.toInt(), easing = LinearEasing)
+                                        )
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onUnlock()
+                                    } catch (_: CancellationException) {
+                                        // отпущено раньше срока — откат выполнится ниже
+                                    }
+                                }
+                                unlockJob = job
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    holding = false
+                                    if (job.isActive) {
+                                        job.cancel()
+                                        scope.launch {
+                                            if (animatorsEnabled) {
+                                                holdProgress.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
+                                                )
+                                            } else {
+                                                holdProgress.snapTo(0f)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         )
                     }
@@ -1498,12 +1579,29 @@ private fun PocketLockPanel(onUnlock: () -> Unit) {
                         .heightIn(min = 52.dp),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val progress = holdProgress.value.coerceIn(0f, 1f)
+                    if (progress > 0.005f) {
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            val fillWidth = size.width * progress
+                            drawRect(
+                                color = palette.onPrimaryAccent.copy(alpha = 0.22f),
+                                size = Size(fillWidth, size.height)
+                            )
+                            drawRect(
+                                color = palette.onPrimaryAccent.copy(alpha = 0.78f),
+                                topLeft = Offset(0f, size.height - 3.dp.toPx()),
+                                size = Size(fillWidth, 3.dp.toPx())
+                            )
+                        }
+                    }
+                    val pct = (progress * 100f).toInt().coerceIn(0, 100)
                     Text(
-                        text = if (holding) "Не отпускайте…" else "Удерживайте 1,5 с для разблокировки",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = if (holding) "Не отпускайте… $pct%" else "Удерживайте 1,5 с для разблокировки",
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                         color = palette.onPrimaryAccent,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 }
             }

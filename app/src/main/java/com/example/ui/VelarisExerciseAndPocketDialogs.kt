@@ -1,8 +1,10 @@
 package com.example.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,13 +39,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -201,19 +212,53 @@ internal fun ExerciseParameterStepperSection(
     deltas: List<Int>,
     onAdjust: (Int) -> Unit,
     inputTestTag: String,
-    buttonTagPrefix: String
+    buttonTagPrefix: String,
+    rulerRange: IntRange? = null,
+    rulerStep: Int = 1,
+    rulerUnitSuffix: String = ""
 ) {
     val palette = LocalVelarisPalette.current
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(
-            text = titleRu,
-            style = MaterialTheme.typography.labelLarge,
-            color = palette.textPrimary,
-            fontWeight = FontWeight.Bold
-        )
+        val currentInt = valueText.toIntOrNull()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = titleRu,
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            if (rulerRange != null && currentInt != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "${currentInt.coerceIn(rulerRange)}$rulerUnitSuffix",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    color = palette.primaryAccent,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+        if (rulerRange != null && currentInt != null) {
+            VelarisRulerScrubber(
+                value = currentInt.coerceIn(rulerRange),
+                range = rulerRange,
+                step = rulerStep.coerceAtLeast(1),
+                onValueChange = { snapped -> onValueChange(snapped.toString()) },
+                descriptionRu = inputLabelRu,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${inputTestTag}_ruler")
+            )
+        }
         OutlinedTextField(
             value = valueText,
             onValueChange = onValueChange,
@@ -259,6 +304,98 @@ internal fun ExerciseParameterStepperSection(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Тактильная горизонтальная линейка выбора значения (по паттерну Stoic shots/0002):
+ * плавный скраббинг по рискам с привязкой к шагу, центральной иглой и лёгким хаптиком.
+ */
+@Composable
+private fun VelarisRulerScrubber(
+    value: Int,
+    range: IntRange,
+    step: Int,
+    onValueChange: (Int) -> Unit,
+    descriptionRu: String,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalVelarisPalette.current
+    val haptic = LocalHapticFeedback.current
+    val safeStep = step.coerceAtLeast(1)
+    val latestValue by rememberUpdatedState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val pixelsPerStep = 14f
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = palette.surface.copy(alpha = 0.72f),
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .semantics {
+                contentDescription = "Линейка настройки: $descriptionRu. Проведите влево или вправо."
+            }
+            .pointerInput(range, safeStep) {
+                var dragAccumulatedPx = 0f
+                var dragAnchorValue = latestValue
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        dragAccumulatedPx = 0f
+                        dragAnchorValue = latestValue
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragAccumulatedPx += dragAmount
+                        val stepsDelta = (-dragAccumulatedPx / (pixelsPerStep * density)).roundToInt()
+                        val candidate = (dragAnchorValue + stepsDelta * safeStep).coerceIn(range)
+                        if (candidate != latestValue) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnValueChange(candidate)
+                        }
+                    }
+                )
+            }
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .padding(horizontal = 8.dp)
+        ) {
+            val centerX = size.width / 2f
+            val centerY = size.height / 2f
+            val spacingPx = pixelsPerStep * density
+            val currentIndex = ((value - range.first).toFloat() / safeStep).roundToInt()
+            val maxVisibleHalf = (size.width / 2f / spacingPx).toInt() + 1
+
+            for (offset in -maxVisibleHalf..maxVisibleHalf) {
+                val tickIndex = currentIndex + offset
+                val tickValue = range.first + tickIndex * safeStep
+                if (tickValue !in range) continue
+                val x = centerX + offset * spacingPx
+                val distRatio = (kotlin.math.abs(offset).toFloat() / maxVisibleHalf.coerceAtLeast(1)).coerceIn(0f, 1f)
+                val alpha = (1f - distRatio * 0.8f).coerceIn(0.15f, 1f)
+                val isMajor = tickIndex % 5 == 0
+                val halfHeight = if (isMajor) 12.dp.toPx() else 6.dp.toPx()
+                drawLine(
+                    color = if (isMajor) palette.textSecondary.copy(alpha = alpha) else palette.outline.copy(alpha = alpha * 0.7f),
+                    start = Offset(x, centerY - halfHeight),
+                    end = Offset(x, centerY + halfHeight),
+                    strokeWidth = if (isMajor) 2.dp.toPx() else 1.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Центральная направляющая текущего значения
+            drawLine(
+                color = palette.primaryAccent,
+                start = Offset(centerX, centerY - 16.dp.toPx()),
+                end = Offset(centerX, centerY + 16.dp.toPx()),
+                strokeWidth = 3.dp.toPx(),
+                cap = StrokeCap.Round
+            )
         }
     }
 }
@@ -408,7 +545,9 @@ internal fun MandatoryExerciseSettingsDialog(
                         deltas = listOf(-5, -1, 1, 5),
                         onAdjust = ::adjustSets,
                         inputTestTag = "input_mandatory_sets",
-                        buttonTagPrefix = "btn_adjust_sets"
+                        buttonTagPrefix = "btn_adjust_sets",
+                        rulerRange = 1..20,
+                        rulerStep = 1
                     )
 
                     if (parsedSets > 1) {
@@ -420,7 +559,10 @@ internal fun MandatoryExerciseSettingsDialog(
                             deltas = listOf(-10, -5, 5, 10),
                             onAdjust = ::adjustRestSets,
                             inputTestTag = "input_mandatory_rest_between_sets",
-                            buttonTagPrefix = "btn_adjust_rest_sets"
+                            buttonTagPrefix = "btn_adjust_rest_sets",
+                            rulerRange = 0..180,
+                            rulerStep = 5,
+                            rulerUnitSuffix = " с"
                         )
                     }
 
@@ -432,7 +574,9 @@ internal fun MandatoryExerciseSettingsDialog(
                         deltas = listOf(-10, -5, -1, 1, 5, 10),
                         onAdjust = ::adjustReps,
                         inputTestTag = "input_mandatory_repetitions",
-                        buttonTagPrefix = "btn_adjust_reps"
+                        buttonTagPrefix = "btn_adjust_reps",
+                        rulerRange = 1..500,
+                        rulerStep = 1
                     )
 
                     ExerciseParameterStepperSection(
@@ -443,7 +587,10 @@ internal fun MandatoryExerciseSettingsDialog(
                         deltas = listOf(-5, -1, 1, 5),
                         onAdjust = ::adjustContraction,
                         inputTestTag = "input_mandatory_contraction",
-                        buttonTagPrefix = "btn_adjust_contraction"
+                        buttonTagPrefix = "btn_adjust_contraction",
+                        rulerRange = 1..120,
+                        rulerStep = 1,
+                        rulerUnitSuffix = " с"
                     )
 
                     ExerciseParameterStepperSection(
@@ -454,7 +601,10 @@ internal fun MandatoryExerciseSettingsDialog(
                         deltas = listOf(-5, -1, 1, 5),
                         onAdjust = ::adjustRelaxation,
                         inputTestTag = "input_mandatory_relaxation",
-                        buttonTagPrefix = "btn_adjust_relaxation"
+                        buttonTagPrefix = "btn_adjust_relaxation",
+                        rulerRange = 1..120,
+                        rulerStep = 1,
+                        rulerUnitSuffix = " с"
                     )
 
                     if (!item.isCompleted && !isSessionLocked) {
@@ -977,7 +1127,9 @@ internal fun ExtraExerciseSettingsDialog(
                 deltas = listOf(-5, -1, 1, 5),
                 onAdjust = ::adjustSets,
                 inputTestTag = "input_extra_sets",
-                buttonTagPrefix = "btn_extra_adjust_sets"
+                buttonTagPrefix = "btn_extra_adjust_sets",
+                rulerRange = 1..20,
+                rulerStep = 1
             )
 
             if (parsedSets > 1) {
@@ -989,7 +1141,10 @@ internal fun ExtraExerciseSettingsDialog(
                     deltas = listOf(-10, -5, 5, 10),
                     onAdjust = ::adjustRestSets,
                     inputTestTag = "input_extra_rest_between_sets",
-                    buttonTagPrefix = "btn_extra_adjust_rest_sets"
+                    buttonTagPrefix = "btn_extra_adjust_rest_sets",
+                    rulerRange = 0..180,
+                    rulerStep = 5,
+                    rulerUnitSuffix = " с"
                 )
             }
 
@@ -1001,7 +1156,9 @@ internal fun ExtraExerciseSettingsDialog(
                 deltas = listOf(-10, -5, -1, 1, 5, 10),
                 onAdjust = ::adjustReps,
                 inputTestTag = "input_extra_repetitions",
-                buttonTagPrefix = "btn_extra_adjust_reps"
+                buttonTagPrefix = "btn_extra_adjust_reps",
+                rulerRange = 1..maxReps,
+                rulerStep = 1
             )
 
             ExerciseParameterStepperSection(
@@ -1012,7 +1169,10 @@ internal fun ExtraExerciseSettingsDialog(
                 deltas = listOf(-5, -1, 1, 5),
                 onAdjust = ::adjustContraction,
                 inputTestTag = "input_extra_contraction",
-                buttonTagPrefix = "btn_extra_adjust_contraction"
+                buttonTagPrefix = "btn_extra_adjust_contraction",
+                rulerRange = 1..120,
+                rulerStep = 1,
+                rulerUnitSuffix = " с"
             )
 
             ExerciseParameterStepperSection(
@@ -1023,7 +1183,10 @@ internal fun ExtraExerciseSettingsDialog(
                 deltas = listOf(-5, -1, 1, 5),
                 onAdjust = ::adjustRelaxation,
                 inputTestTag = "input_extra_relaxation",
-                buttonTagPrefix = "btn_extra_adjust_relaxation"
+                buttonTagPrefix = "btn_extra_adjust_relaxation",
+                rulerRange = 1..120,
+                rulerStep = 1,
+                rulerUnitSuffix = " с"
             )
 
             if (!isCompletedInTriad && !isSessionLocked) {
