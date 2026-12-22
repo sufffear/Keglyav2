@@ -248,26 +248,44 @@ fun ActiveWorkoutTimerRing(
                     }
                     else -> null
                 }
-                if (breathingCue != null && showBreathHints) {
+                if (breathingCue != null && showBreathHints && !showCountdown) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = ringColor.copy(alpha = 0.14f),
-                        modifier = Modifier.fillMaxWidth(0.92f)
-                    ) {
-                        Text(
-                            text = breathingCue,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ringColor,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp, vertical = 3.dp)
-                                .testTag("timer_breathing_cue")
-                        )
-                    }
+                    Text(
+                        text = breathingCue,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ringColor,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("timer_breathing_cue")
+                    )
                 }
+            }
+        }
+
+        val belowRingCue = when (snapshot.status) {
+            RunStatus.PREPARING -> "Вдох перед стартом"
+            RunStatus.RUNNING -> if (snapshot.currentPhase == PhaseType.CONTRACTION) {
+                "↑ Плавный выдох"
+            } else {
+                "↓ Спокойный вдох"
+            }
+            else -> null
+        }
+        if (belowRingCue != null && showBreathHints && showCountdown) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = ringColor.copy(alpha = 0.12f)
+            ) {
+                Text(
+                    text = belowRingCue,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ringColor,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("timer_breathing_cue")
+                )
             }
         }
 
@@ -296,7 +314,7 @@ fun ActiveWorkoutTimerRing(
                     value = "${snapshot.currentSet} из ${snapshot.totalSets}",
                     labelColor = palette.textSecondary,
                     valueColor = palette.primaryAccent,
-                    borderColor = palette.primaryAccent.copy(alpha = 0.28f),
+                    borderColor = palette.primaryAccent.copy(alpha = 0.18f),
                     valueTag = "timer_current_set_text",
                     modifier = tileModifier
                 )
@@ -308,7 +326,7 @@ fun ActiveWorkoutTimerRing(
                 value = "Цикл ${snapshot.currentRepetition} из ${snapshot.totalRepetitions}",
                 labelColor = palette.textSecondary,
                 valueColor = palette.secondaryAccent,
-                borderColor = palette.secondaryAccent.copy(alpha = 0.28f),
+                borderColor = palette.secondaryAccent.copy(alpha = 0.18f),
                 modifier = tileModifier
             )
         }
@@ -318,7 +336,7 @@ fun ActiveWorkoutTimerRing(
                 value = formatDurationCompact(snapshot.remainingActiveMs),
                 labelColor = palette.textSecondary,
                 valueColor = palette.textPrimary,
-                borderColor = palette.outline.copy(alpha = 0.25f),
+                borderColor = palette.outline.copy(alpha = 0.16f),
                 modifier = tileModifier
             )
         }
@@ -357,7 +375,7 @@ private fun TimerMetricTile(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = LocalVelarisPalette.current.surfaceElevated,
-        modifier = modifier.border(1.dp, borderColor, RoundedCornerShape(12.dp))
+        modifier = modifier.border(0.5.dp, borderColor, RoundedCornerShape(12.dp))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1189,24 +1207,23 @@ fun VelarisActiveWorkoutScreen(
             .testTag("active_workout_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Компактная строка статуса звука + маленькая кнопка Вкл/Выкл и переход к настройкам
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("pocket_haptic_guide_bar"),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                CompactAudioStatusRow(hardwareStatus = hardwareStatus, soundEnabled = soundEnabled)
-                if (!controlsLocked) {
-                    androidx.compose.material3.TextButton(onClick = { onSoundChange(!soundEnabled) }) {
-                        Text(if (soundEnabled) "Выключить звук" else "Включить звук")
-                    }
+        // Компактная строка управления звуком и вибрацией: на узком/крупном экране — две строки без переноса слов
+        val audioControlsBlock: @Composable () -> Unit = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                androidx.compose.material3.IconButton(
+                    onClick = { onSoundChange(!soundEnabled) },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                        contentDescription = if (soundEnabled) "Выключить звук" else "Включить звук",
+                        tint = if (soundEnabled) palette.primaryAccent else palette.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-            }
-            if (!controlsLocked) {
-                Spacer(modifier = Modifier.width(8.dp))
                 if (com.example.service.BenchSessionCoordinator.isSeries(snapshot.runId)) {
                     PocketModeControlsCompact(
                         enabled = autoAdvanceEnabled,
@@ -1219,10 +1236,46 @@ fun VelarisActiveWorkoutScreen(
                 } else {
                     androidx.compose.material3.TextButton(
                         onClick = onOpenVibrationSettings,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("btn_workout_vibration_settings"),
                     ) {
-                        Text("Вибрация")
+                        Text("Вибрация", maxLines = 1, softWrap = false)
                     }
+                }
+            }
+        }
+        if (compactWorkoutLayout()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pocket_haptic_guide_bar"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                CompactAudioStatusRow(hardwareStatus = hardwareStatus, soundEnabled = soundEnabled)
+                if (!controlsLocked) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        audioControlsBlock()
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pocket_haptic_guide_bar"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    CompactAudioStatusRow(hardwareStatus = hardwareStatus, soundEnabled = soundEnabled)
+                }
+                if (!controlsLocked) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    audioControlsBlock()
                 }
             }
         }
@@ -1580,7 +1633,7 @@ private fun WorkoutCompletionRewardCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.5.dp, palette.successAccent.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
+            .border(0.5.dp, palette.successAccent.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
             .testTag("workout_completion_card"),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = palette.surfaceElevated)
@@ -1634,15 +1687,29 @@ private fun WorkoutCompletionRewardCard(
                             restBetweenSetsMs = snapshot.protocol.restBetweenSetsMs
                         )
                     }
-                    Text(
-                        text = "Чистое сжатие: ${formatDurationCompact(actualPureHoldMs)} · Всего: ${formatDurationCompact(actualTotalMs)}" +
-                            if (actualTotalMs < snapshot.totalActiveDurationMs) " · Досрочный зачёт"
-                            else " · ${setsCompletedInfo}Циклов: ${snapshot.totalRepetitions}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.testTag("headline_command_text")
-                    )
+                    val summaryLine1 = "Сжатие ${formatDurationCompact(actualPureHoldMs)} · Всего ${formatDurationCompact(actualTotalMs)}"
+                    val summaryLine2 = if (actualTotalMs < snapshot.totalActiveDurationMs) {
+                        "Досрочный зачёт"
+                    } else {
+                        "${setsCompletedInfo}Циклов: ${snapshot.totalRepetitions}"
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Text(
+                            text = summaryLine1,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("headline_command_text")
+                        )
+                        Text(
+                            text = summaryLine2,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = palette.textSecondary
+                        )
+                    }
                 }
             }
 
@@ -1849,19 +1916,19 @@ private fun WorkoutCompletionRewardCard(
                 }
             }
             val homeButton: @Composable (Modifier) -> Unit = { buttonModifier ->
-                OutlinedButton(
+                androidx.compose.material3.TextButton(
                     onClick = onNavigateToReader,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     shape = RoundedCornerShape(14.dp),
                     modifier = buttonModifier
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 44.dp)
                         .testTag("btn_completion_to_home")
                 ) {
                     Text(
                         text = "На главную",
                         style = MaterialTheme.typography.labelLarge,
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textSecondary,
+                        fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -1959,10 +2026,15 @@ private fun WorkoutControlButtons(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
                         .testTag(if (paused) "btn_resume_demo" else "btn_pause_demo")
                 ) { Text(if (paused) "Продолжить" else "Пауза") }
-                OutlinedButton(
+                androidx.compose.material3.TextButton(
                     onClick = onRequestStop,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("btn_stop_demo")
-                ) { Text("Завершить тренировку") }
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("btn_stop_demo")
+                ) {
+                    Text(
+                        text = "Завершить тренировку",
+                        color = palette.textSecondary
+                    )
+                }
             }
         }
     }

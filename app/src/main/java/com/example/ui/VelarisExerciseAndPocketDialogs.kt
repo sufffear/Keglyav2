@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -695,162 +696,147 @@ internal fun ExtraWorkoutsSection(
             )
         }
 
-        resolvedTemplates.forEach { template ->
-            val cfg = com.example.data.ExtraWorkoutPresets.resolveConfigFor(
-                slotIndex = template.slotIndex,
-                customCycles = localCustomCycles,
-                customConfigs = localCustomConfigs
-            )
-            val setsCount = cfg.setsCount.coerceIn(1, 20)
-            val restBetweenSetsSec = cfg.restBetweenSetsSec.coerceIn(0, 180)
-            val totalDurationWithSetsSec = template.actualDurationSec * setsCount +
-                (setsCount - 1).coerceAtLeast(0) * restBetweenSetsSec
-            val setsPrefix = if (setsCount > 1) "$setsCount подх. × " else ""
+        Text(
+            text = "ДОПОЛНИТЕЛЬНО",
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.textSecondary,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+        )
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = palette.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.5.dp, palette.outline.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                resolvedTemplates.forEachIndexed { idx, template ->
+                    val cfg = com.example.data.ExtraWorkoutPresets.resolveConfigFor(
+                        slotIndex = template.slotIndex,
+                        customCycles = localCustomCycles,
+                        customConfigs = localCustomConfigs
+                    )
+                    val setsCount = cfg.setsCount.coerceIn(1, 20)
+                    val restBetweenSetsSec = cfg.restBetweenSetsSec.coerceIn(0, 180)
+                    val totalDurationWithSetsSec = template.actualDurationSec * setsCount +
+                        (setsCount - 1).coerceAtLeast(0) * restBetweenSetsSec
+                    val setsPrefix = if (setsCount > 1) "$setsCount подх. × " else ""
 
-            val isCompletedInTriad = template.slotIndex in completedExtraPresetIds
-            val iconSymbol = when {
-                isCompletedInTriad -> "✓"
-                template.slotIndex == 101 -> "⚡"
-                template.slotIndex == 102 -> "🏋"
-                else -> "∞"
-            }
-
-            val cardBg = if (isCompletedInTriad) {
-                palette.successAccent.copy(alpha = 0.14f)
-            } else {
-                palette.surface
-            }
-            val cardBorder = if (isCompletedInTriad) {
-                palette.successAccent.copy(alpha = 0.60f)
-            } else {
-                palette.secondaryAccent.copy(alpha = 0.38f)
-            }
-            val badgeBg = if (isCompletedInTriad) {
-                palette.successAccent.copy(alpha = 0.22f)
-            } else {
-                palette.secondaryAccent.copy(alpha = 0.16f)
-            }
-            val badgeBorder = if (isCompletedInTriad) {
-                palette.successAccent.copy(alpha = 0.65f)
-            } else {
-                palette.secondaryAccent.copy(alpha = 0.48f)
-            }
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = cardBg,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.5.dp, cardBorder, RoundedCornerShape(18.dp))
-                    .clickable(enabled = !locked) { editingExtraSlotIndex = template.slotIndex }
-                    .testTag("extra_workout_${template.slotIndex}")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (!compactWorkoutLayout()) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(badgeBg)
-                                .border(1.5.dp, badgeBorder, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = iconSymbol,
-                                fontSize = if (iconSymbol == "∞") 20.sp else 17.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isCompletedInTriad) palette.successAccent else palette.secondaryAccent
-                            )
-                        }
+                    val isCompletedInTriad = template.slotIndex in completedExtraPresetIds
+                    val iconSymbol = when {
+                        isCompletedInTriad -> "✓"
+                        template.slotIndex == 101 -> "⚡"
+                        template.slotIndex == 102 -> "●"
+                        else -> "∞"
                     }
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = template.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = palette.textPrimary
-                        )
-                        Text(
-                            text = if (isCompletedInTriad) {
-                                "$setsPrefix${template.calculatedCycles} × (${template.contractionSec}с / ${template.relaxationSec}с) · Закрыто"
-                            } else {
-                                "$setsPrefix${template.calculatedCycles} × (${template.contractionSec}с / ${template.relaxationSec}с)"
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isCompletedInTriad) palette.successAccent else palette.primaryAccent
-                        )
+                    val badgeBg = if (isCompletedInTriad) {
+                        palette.successAccent.copy(alpha = 0.16f)
+                    } else {
+                        palette.secondaryAccent.copy(alpha = 0.14f)
                     }
 
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !locked) { editingExtraSlotIndex = template.slotIndex }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("extra_workout_${template.slotIndex}"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "⏱ ${formatSecondsMinSec(totalDurationWithSetsSec)}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isCompletedInTriad) {
-                                        palette.surface.copy(alpha = 0.75f)
-                                    } else {
-                                        palette.primaryAccent.copy(alpha = 0.26f)
-                                    }
-                                )
-                                .border(
-                                    1.5.dp,
-                                    if (isCompletedInTriad) {
-                                        palette.primaryAccent.copy(alpha = 0.45f)
-                                    } else {
-                                        palette.primaryAccent.copy(alpha = 0.80f)
-                                    },
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .clickable(enabled = !locked && !isCompletedInTriad) {
-                                    if (onStartWithSets != null) {
-                                        onStartWithSets(template, setsCount, restBetweenSetsSec * 1000L)
-                                    } else {
-                                        onStart(template)
-                                    }
-                                }
-                                .testTag("btn_start_extra_${template.slotIndex}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isCompletedInTriad) {
+                        if (!compactWorkoutLayout()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeBg),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    text = "✓",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = palette.primaryAccent
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Начать ${template.name}",
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(22.dp)
+                                    text = iconSymbol,
+                                    fontSize = if (iconSymbol == "∞") 17.sp else 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isCompletedInTriad) palette.successAccent else palette.secondaryAccent
                                 )
                             }
                         }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = template.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isCompletedInTriad) palette.textSecondary else palette.textPrimary
+                            )
+                            Text(
+                                text = if (isCompletedInTriad) {
+                                    "Выполнено"
+                                } else {
+                                    "$setsPrefix${template.calculatedCycles} × (${template.contractionSec}с / ${template.relaxationSec}с)"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Medium,
+                                color = if (isCompletedInTriad) palette.successAccent else palette.textSecondary
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = formatSecondsMinSec(totalDurationWithSetsSec),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isCompletedInTriad) Color.Transparent else palette.secondaryAccent.copy(alpha = 0.16f)
+                                    )
+                                    .clickable(enabled = !locked && !isCompletedInTriad) {
+                                        if (onStartWithSets != null) {
+                                            onStartWithSets(template, setsCount, restBetweenSetsSec * 1000L)
+                                        } else {
+                                            onStart(template)
+                                        }
+                                    }
+                                    .testTag("btn_start_extra_${template.slotIndex}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isCompletedInTriad) {
+                                    Text(
+                                        text = "✓",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.successAccent
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Начать ${template.name}",
+                                        tint = palette.secondaryAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (idx < resolvedTemplates.lastIndex) {
+                        HorizontalDivider(
+                            color = palette.outline.copy(alpha = 0.14f),
+                            modifier = Modifier.padding(start = if (compactWorkoutLayout()) 12.dp else 56.dp)
+                        )
                     }
                 }
             }

@@ -72,7 +72,15 @@ internal fun OporaReading(
             }
             OutlinedButton(onClick = { draft = null }, modifier = Modifier.fillMaxWidth()) { Text("Отмена") }
         } else {
-            if (saved.isNotBlank()) Text(saved, style = MaterialTheme.typography.bodyLarge)
+            if (saved.isNotBlank()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                Text(
+                    text = "Моя заметка",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(saved, style = MaterialTheme.typography.bodyLarge)
+            }
             OutlinedButton(onClick = { draft = saved }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (saved.isBlank()) "Добавить заметку" else "Изменить заметку")
             }

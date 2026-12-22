@@ -37,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -222,8 +223,8 @@ fun VelarisHomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .border(
-                    width = if (snapshot.isActiveOrPaused) 1.5.dp else 1.dp,
-                    color = if (snapshot.isActiveOrPaused) palette.primaryAccent.copy(alpha = 0.65f) else palette.primaryAccent.copy(alpha = 0.28f),
+                    width = if (snapshot.isActiveOrPaused) 1.dp else 0.5.dp,
+                    color = if (snapshot.isActiveOrPaused) palette.primaryAccent.copy(alpha = 0.5f) else palette.outline.copy(alpha = 0.22f),
                     shape = RoundedCornerShape(20.dp)
                 )
                 .testTag("home_workout_card"),
@@ -259,12 +260,7 @@ fun VelarisHomeScreen(
                                     accentColor = palette.phasePauseAccent
                                 )
                             }
-                            totalSlots > 0 -> {
-                                StatusPillBadge(
-                                    text = "$completedSlots из $totalSlots за день",
-                                    accentColor = if (completedSlots == totalSlots) palette.successAccent else palette.secondaryAccent
-                                )
-                            }
+                            else -> Unit
                         }
                     }
                     val headerTitle: @Composable () -> Unit = {
@@ -332,9 +328,9 @@ fun VelarisHomeScreen(
                                     else -> palette.surfaceElevated.copy(alpha = 0.65f)
                                 }
                                 val pillBorder = when {
-                                    isAllDone -> palette.successAccent.copy(alpha = 0.65f)
-                                    isCurrentGroup -> palette.primaryAccent.copy(alpha = 0.50f)
-                                    else -> palette.outline.copy(alpha = 0.25f)
+                                    isAllDone -> palette.successAccent.copy(alpha = 0.42f)
+                                    isCurrentGroup -> palette.primaryAccent.copy(alpha = 0.42f)
+                                    else -> Color.Transparent
                                 }
                                 val textColor = when {
                                     isAllDone -> palette.successAccent
@@ -522,73 +518,33 @@ fun VelarisHomeScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(0.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "${currentHomeGroup.titleRu} ($currentGroupDoneCount из ${currentGroupItems.size})",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = palette.textPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 3,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            val totalSec = (nextAvailableSlot.slot.totalActiveDurationMs / 1000L).toInt()
-                                            Text(
-                                                text = "${formatSecondsMinSec(totalSec)}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = palette.secondaryAccent,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-
-                                        // Список из 3 тренировок текущего этапа на главном экране:
-                                        // пройденная быстрая тренировка (1 с / 1 с) блокируется до прохождения остальных двух!
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            currentGroupItems.forEach { item ->
+                                        // Чистый список из 3 тренировок без вложенных рамок
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            currentGroupItems.forEachIndexed { idx, item ->
                                                 val slot = item.slot
                                                 val cSec = (slot.contractionMs / 1000L).toInt()
                                                 val rSec = (slot.relaxationMs / 1000L).toInt()
                                                 val slotTotalSec = (slot.totalActiveDurationMs / 1000L).toInt()
-                                                val isLockedUntilTriadDone = item.isCompleted
-
-                                                val rowBg = if (isLockedUntilTriadDone) {
-                                                    palette.successAccent.copy(alpha = 0.12f)
-                                                } else {
-                                                    palette.surface.copy(alpha = 0.92f)
-                                                }
-                                                val rowBorder = if (isLockedUntilTriadDone) {
-                                                    palette.successAccent.copy(alpha = 0.48f)
-                                                } else {
-                                                    palette.primaryAccent.copy(alpha = 0.35f)
-                                                }
+                                                val isDone = item.isCompleted
 
                                                 Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(rowBg)
-                                                        .border(1.dp, rowBorder, RoundedCornerShape(12.dp))
+                                                        .clip(RoundedCornerShape(10.dp))
                                                         .clickable(enabled = !snapshot.isActiveOrPaused) {
                                                             editingHomeSlotId = slot.id
                                                         }
-                                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                                        .padding(horizontal = 4.dp, vertical = 10.dp)
                                                         .testTag("home_period_slot_${slot.assignmentId}"),
                                                     horizontalArrangement = Arrangement.SpaceBetween,
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                         modifier = Modifier.weight(1f)
                                                     ) {
                                                         if (!compactWorkoutLayout()) Box(
@@ -596,43 +552,43 @@ fun VelarisHomeScreen(
                                                                 .size(28.dp)
                                                                 .clip(CircleShape)
                                                                 .background(
-                                                                    if (isLockedUntilTriadDone) {
-                                                                        palette.successAccent.copy(alpha = 0.22f)
+                                                                    if (isDone) {
+                                                                        palette.successAccent.copy(alpha = 0.16f)
                                                                     } else {
-                                                                        palette.primaryAccent.copy(alpha = 0.18f)
+                                                                        palette.primaryAccent.copy(alpha = 0.14f)
                                                                     }
                                                                 ),
                                                             contentAlignment = Alignment.Center
                                                         ) {
                                                             Text(
                                                                 text = when {
-                                                                    isLockedUntilTriadDone -> "🔒"
+                                                                    isDone -> "✓"
                                                                     cSec <= 2 -> "⚡"
-                                                                    cSec in 3..15 -> "🏋"
+                                                                    cSec in 3..15 -> "●"
                                                                     else -> "∞"
                                                                 },
                                                                 fontSize = 13.sp,
                                                                 fontWeight = FontWeight.Bold,
-                                                                color = if (isLockedUntilTriadDone) palette.successAccent else palette.primaryAccent
+                                                                color = if (isDone) palette.successAccent else palette.primaryAccent
                                                             )
                                                         }
                                                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                                             Text(
                                                                 text = slot.titleRu,
                                                                 style = MaterialTheme.typography.bodyMedium,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = if (isLockedUntilTriadDone) palette.textSecondary else palette.textPrimary
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = if (isDone) palette.textSecondary else palette.textPrimary
                                                             )
                                                             val setsPrefix = if (slot.setsCount > 1) "${slot.setsCount} подх. × " else ""
                                                             Text(
-                                                                text = if (isLockedUntilTriadDone && currentGroupRemainingCount > 0) {
-                                                                    "Закрыто (осталось пройти: $currentGroupRemainingCount)"
+                                                                text = if (isDone) {
+                                                                    "Выполнено"
                                                                 } else {
                                                                     "$setsPrefix${slot.repetitions} × (${cSec}с / ${rSec}с)"
                                                                 },
                                                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                                                color = if (isLockedUntilTriadDone) palette.successAccent else palette.secondaryAccent,
-                                                                fontWeight = FontWeight.SemiBold
+                                                                color = if (isDone) palette.successAccent else palette.textSecondary,
+                                                                fontWeight = FontWeight.Medium
                                                             )
                                                         }
                                                     }
@@ -644,50 +600,42 @@ fun VelarisHomeScreen(
                                                             text = formatSecondsMinSec(slotTotalSec),
                                                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                                             color = palette.textSecondary,
-                                                            fontWeight = FontWeight.Bold,
+                                                            fontWeight = FontWeight.SemiBold,
                                                             maxLines = 1,
                                                             softWrap = false
                                                         )
                                                     }
                                                     val homeActionButton: @Composable () -> Unit = {
+                                                        val showRightCheck = isDone && compactWorkoutLayout()
                                                         Box(
                                                             modifier = Modifier
-                                                                .size(30.dp)
-                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .then(if (isDone && !compactWorkoutLayout()) Modifier.size(0.dp) else Modifier.size(28.dp))
+                                                                .clip(CircleShape)
                                                                 .background(
-                                                                    if (isLockedUntilTriadDone) {
-                                                                        palette.surface.copy(alpha = 0.65f)
+                                                                    if (isDone) {
+                                                                        Color.Transparent
                                                                     } else {
-                                                                        palette.primaryAccent.copy(alpha = 0.25f)
+                                                                        palette.primaryAccent.copy(alpha = 0.16f)
                                                                     }
                                                                 )
-                                                                .border(
-                                                                    1.dp,
-                                                                    if (isLockedUntilTriadDone) {
-                                                                        palette.successAccent.copy(alpha = 0.45f)
-                                                                    } else {
-                                                                        palette.primaryAccent.copy(alpha = 0.75f)
-                                                                    },
-                                                                    RoundedCornerShape(8.dp)
-                                                                )
-                                                                .clickable(enabled = !snapshot.isActiveOrPaused && !isLockedUntilTriadDone) {
+                                                                .clickable(enabled = !snapshot.isActiveOrPaused && !isDone) {
                                                                     onStartNextSlot(item)
                                                                 }
                                                                 .testTag("btn_home_start_slot_${slot.assignmentId}"),
                                                             contentAlignment = Alignment.Center
                                                         ) {
-                                                            if (isLockedUntilTriadDone) {
+                                                            if (showRightCheck) {
                                                                 Text(
                                                                     text = "✓",
                                                                     fontSize = 14.sp,
-                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    fontWeight = FontWeight.Bold,
                                                                     color = palette.successAccent
                                                                 )
-                                                            } else {
+                                                            } else if (!isDone) {
                                                                 Icon(
                                                                     imageVector = Icons.Default.PlayArrow,
                                                                     contentDescription = "Запустить ${slot.titleRu}",
-                                                                    tint = palette.textPrimary,
+                                                                    tint = palette.primaryAccent,
                                                                     modifier = Modifier.size(16.dp)
                                                                 )
                                                             }
@@ -704,12 +652,18 @@ fun VelarisHomeScreen(
                                                     } else {
                                                         Row(
                                                             verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                         ) {
                                                             homeTimeText()
                                                             homeActionButton()
                                                         }
                                                     }
+                                                }
+                                                if (idx < currentGroupItems.lastIndex) {
+                                                    HorizontalDivider(
+                                                        color = palette.outline.copy(alpha = 0.16f),
+                                                        modifier = Modifier.padding(start = if (compactWorkoutLayout()) 4.dp else 42.dp)
+                                                    )
                                                 }
                                             }
                                         }
@@ -757,7 +711,7 @@ fun VelarisHomeScreen(
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                                         .testTag("btn_home_primary_workout")
                                 ) { Text("Начать · ${nextAvailableSlot.slot.titleRu}") }
-                                OutlinedButton(
+                                TextButton(
                                     onClick = onOpenPlan,
                                     modifier = Modifier.fillMaxWidth().testTag("btn_home_open_plan")
                                 ) { Text("Все тренировки и серии") }
@@ -993,10 +947,9 @@ fun VelarisPlanScreen(
                 // 2. КОМПАКТНАЯ СВОДНАЯ ПИЛЮЛЯ ЭТАПА + МАЛЕНЬКАЯ КНОПКА ВКЛ/ВЫКЛ И ИКОНКА НАСТРОЕК ⚙
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = palette.surface.copy(alpha = 0.90f),
+                    color = palette.surface.copy(alpha = 0.85f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.secondaryAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                         .testTag("period_summary_pill_bar")
                 ) {
                     val summaryText: @Composable () -> Unit = {
@@ -1090,22 +1043,6 @@ fun VelarisPlanScreen(
                         val nextCSec = (nextSlot.contractionMs / 1000L).toInt()
                         val nextRSec = (nextSlot.relaxationMs / 1000L).toInt()
                         val pending = activeGroupSlots.filterNot { it.isCompleted }
-                        if (pending.size > 1) {
-                            val automatic = settings.autoAdvancePeriodWorkouts
-                            val delay = settings.autoAdvanceDelaySeconds.coerceIn(5, 30)
-                            val seconds = seriesDurationSeconds(pending, if (automatic) delay else 0, settings.preparationDurationSeconds)
-                            Text(pending.joinToString(" → ") { it.slot.titleRu },
-                                style = MaterialTheme.typography.bodyMedium)
-                            Text(if (automatic) "Переход через $delay с · можно отменить"
-                                else "Переход вручную · время без пауз между упражнениями",
-                                style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(
-                                onClick = { onStartSeries(nextIncompleteInActiveGroup) },
-                                modifier = Modifier.fillMaxWidth().testTag("start_series")
-                            ) {
-                                Text("Начать серию · ${pending.size} упр. · ${formatSecondsMinSec(seconds)}")
-                            }
-                        }
                         Button(
                             onClick = {
                                 onSelectSlot(nextIncompleteInActiveGroup)
@@ -1116,39 +1053,36 @@ fun VelarisPlanScreen(
                                 containerColor = palette.primaryAccent,
                                 contentColor = palette.onPrimaryAccent
                             ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 50.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("btn_continue_period_next_workout")
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Начать · ${nextSlot.titleRu}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        if (pending.size > 1) {
+                            val automatic = settings.autoAdvancePeriodWorkouts
+                            val delay = settings.autoAdvanceDelaySeconds.coerceIn(5, 30)
+                            val seconds = seriesDurationSeconds(pending, if (automatic) delay else 0, settings.preparationDurationSeconds)
+                            TextButton(
+                                onClick = { onStartSeries(nextIncompleteInActiveGroup) },
+                                modifier = Modifier.fillMaxWidth().testTag("start_series")
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                                ) {
-                                    Text(
-                                        text = "Начать одну тренировку",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    val nextSetsPrefix = if (nextSlot.setsCount > 1) "${nextSlot.setsCount} подх. × " else ""
-                                    Text(
-                                        text = "Следующее: ${nextSlot.titleRu} · $nextSetsPrefix${nextSlot.repetitions} × (${nextCSec}с / ${nextRSec}с)",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                        color = palette.onPrimaryAccent.copy(alpha = 0.88f),
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Запустить следующее упражнение периода",
-                                    modifier = Modifier.size(22.dp)
+                                Text(
+                                    text = "Начать серию (${pending.size} упр. · ${formatSecondsMinSec(seconds)})",
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -1184,28 +1118,42 @@ fun VelarisPlanScreen(
                         }
                     }
 
-                    // 3. СПИСОК ИЗ 3 ОБЯЗАТЕЛЬНЫХ ТРЕНИРОВОК ВЫБРАННОГО ЭТАПА
+                    // 3. ЕДИНАЯ КАРТОЧКА ИЗ 3 ОБЯЗАТЕЛЬНЫХ ТРЕНИРОВОК ВЫБРАННОГО ЭТАПА
                     androidx.compose.runtime.key(activeGroup) {
                         val currentGroup = activeGroup
                         val itemsForGroup = groupedSlots[currentGroup].orEmpty()
                         val remainingInGroup = itemsForGroup.count { !it.isCompleted }
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            itemsForGroup.forEachIndexed { index, item ->
-                                PeriodWorkoutCard(
-                                    stepNumber = index + 1,
-                                    item = item,
-                                    remainingInGroup = remainingInGroup,
-                                    isSelected = snapshot.protocol.id == item.slot.id,
-                                    isSessionLocked = snapshot.isActiveOrPaused,
-                                    onOpenSettings = {
-                                        onSelectSlot(item)
-                                        editingMandatorySlotId = item.slot.id
-                                    },
-                                    onStartSlot = {
-                                        onSelectSlot(item)
-                                        onStartSlot(item)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = palette.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(0.5.dp, palette.outline.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                itemsForGroup.forEachIndexed { index, item ->
+                                    PeriodWorkoutCard(
+                                        stepNumber = index + 1,
+                                        item = item,
+                                        remainingInGroup = remainingInGroup,
+                                        isSelected = snapshot.protocol.id == item.slot.id,
+                                        isSessionLocked = snapshot.isActiveOrPaused,
+                                        onOpenSettings = {
+                                            onSelectSlot(item)
+                                            editingMandatorySlotId = item.slot.id
+                                        },
+                                        onStartSlot = {
+                                            onSelectSlot(item)
+                                            onStartSlot(item)
+                                        }
+                                    )
+                                    if (index < itemsForGroup.lastIndex) {
+                                        HorizontalDivider(
+                                            color = palette.outline.copy(alpha = 0.14f),
+                                            modifier = Modifier.padding(start = if (compactWorkoutLayout()) 12.dp else 56.dp)
+                                        )
                                     }
-                                )
+                                }
                             }
                         }
                     }
@@ -1266,13 +1214,13 @@ fun VelarisPlanScreen(
                 }
             )
 
-            // 5. КНОПКА-ПЛАШКА «✨ Конструктор упражнений  ›»
+            // 5. КНОПКА-ПЛАШКА «Конструктор упражнений  ›»
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = palette.surface,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, palette.secondaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .border(0.5.dp, palette.outline.copy(alpha = 0.2f), RoundedCornerShape(16.dp))
                     .clickable { selectedMode = "constructor" }
                     .testTag("btn_open_workout_constructor_bar")
             ) {
@@ -1283,27 +1231,16 @@ fun VelarisPlanScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "✨",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.secondaryAccent
-                        )
-                        Text(
-                            text = "Конструктор упражнений",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.secondaryAccent,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Text(
+                        text = "Конструктор упражнений",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Text(
                         text = "›",
                         style = MaterialTheme.typography.titleLarge,
-                        color = palette.secondaryAccent,
-                        fontWeight = FontWeight.Bold
+                        color = palette.textSecondary
                     )
                 }
             }
@@ -1522,15 +1459,10 @@ private fun PeriodWorkoutCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = cardBg,
+        shape = RoundedCornerShape(0.dp),
+        color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
-            .border(
-                width = 1.5.dp,
-                color = borderColor,
-                shape = RoundedCornerShape(18.dp)
-            )
             .clickable(enabled = !isSessionLocked) {
                 onOpenSettings()
             }
@@ -1539,22 +1471,21 @@ private fun PeriodWorkoutCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (!compactWorkoutLayout()) Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .background(badgeCircleBg)
-                    .border(1.5.dp, badgeCircleBorder, CircleShape),
+                    .background(badgeCircleBg),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = iconSymbol,
-                    fontSize = if (iconSymbol == "∞") 20.sp else 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    text = if (isLockedByTriad) "✓" else if (cSec <= 2) "⚡" else if (cSec in 3..15) "●" else "∞",
+                    fontSize = if (cSec > 15 && !isLockedByTriad) 17.sp else 14.sp,
+                    fontWeight = FontWeight.Bold,
                     color = if (isLockedByTriad) palette.successAccent else palette.primaryAccent
                 )
             }
@@ -1567,70 +1498,61 @@ private fun PeriodWorkoutCard(
             ) {
                 Text(
                     text = slot.titleRu,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = palette.textPrimary
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isLockedByTriad) palette.textSecondary else palette.textPrimary
                 )
                 Text(
-                    text = if (isLockedByTriad && remainingInGroup > 0) {
-                        "$setsPrefix${slot.repetitions} × (${cSec}с / ${rSec}с) · Закрыто"
+                    text = if (isLockedByTriad) {
+                        "Выполнено"
                     } else {
                         "$setsPrefix${slot.repetitions} × (${cSec}с / ${rSec}с)"
                     },
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isLockedByTriad) palette.successAccent else palette.secondaryAccent
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Medium,
+                    color = if (isLockedByTriad) palette.successAccent else palette.textSecondary
                 )
             }
 
-            // Правая часть: Время `⏱ 3:20` + Кнопка `▶` / `✓`
+            // Правая часть: Время + Компактный круг `▶` / `✓`
             val timeText: @Composable () -> Unit = {
                 Text(
-                    text = "⏱ ${formatSecondsMinSec(totalSec)}",
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary,
+                    text = formatSecondsMinSec(totalSec),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textSecondary,
                     maxLines = 1,
                     softWrap = false
                 )
             }
             val actionButton: @Composable () -> Unit = {
-                val actionBtnBg = if (isLockedByTriad) {
-                    palette.surface.copy(alpha = 0.75f)
-                } else {
-                    palette.primaryAccent.copy(alpha = 0.26f)
-                }
-                val actionBtnBorder = if (isLockedByTriad) {
-                    palette.primaryAccent.copy(alpha = 0.45f)
-                } else {
-                    palette.primaryAccent.copy(alpha = 0.80f)
-                }
-
+                val showRightCheck = isLockedByTriad && compactWorkoutLayout()
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(actionBtnBg)
-                        .border(1.5.dp, actionBtnBorder, RoundedCornerShape(12.dp))
+                        .then(if (isLockedByTriad && !compactWorkoutLayout()) Modifier.size(0.dp) else Modifier.size(32.dp))
+                        .clip(CircleShape)
+                        .background(
+                            if (isLockedByTriad) Color.Transparent else palette.primaryAccent.copy(alpha = 0.16f)
+                        )
                         .clickable(enabled = !isSessionLocked && !isLockedByTriad) {
                             onStartSlot()
                         }
                         .testTag("btn_start_slot_${slot.assignmentId}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isLockedByTriad) {
+                    if (showRightCheck) {
                         Text(
                             text = "✓",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = palette.primaryAccent
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.successAccent
                         )
-                    } else {
+                    } else if (!isLockedByTriad) {
                         Icon(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = "Начать тренировку",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(22.dp)
+                            tint = palette.primaryAccent,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

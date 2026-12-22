@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -99,18 +101,59 @@ internal fun OporaSection(
             OutlinedButton({ page = Page.EVENING }, Modifier.fillMaxWidth()) {
                 Text("Вечерний вопрос")
             }
-            HorizontalDivider(color = palette.outline)
-            for ((target, title) in listOf(
+            HorizontalDivider(color = palette.outline.copy(alpha = 0.2f))
+            val oporaLinks = listOf(
                 Page.WEEKS to "Все недели",
                 Page.REVIEW to "Повторение",
                 Page.SITUATIONS to "По ситуации",
                 Page.SAVED to "Сохранённое",
                 Page.NOTES to "Мои наблюдения"
-            )) {
-                TextButton({ page = target }, Modifier.fillMaxWidth()) { Text(title) }
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                oporaLinks.forEachIndexed { idx, (target, title) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { page = target }
+                            .padding(vertical = 12.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = "›",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textSecondary
+                        )
+                    }
+                    if (idx < oporaLinks.lastIndex) {
+                        HorizontalDivider(color = palette.outline.copy(alpha = 0.14f))
+                    }
+                }
             }
-            TextButton({ showArchive = !showArchive }, Modifier.fillMaxWidth()) {
-                Text(if (showArchive) "Свернуть архив" else "Архив · 100 прежних тем")
+            HorizontalDivider(color = palette.outline.copy(alpha = 0.14f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showArchive = !showArchive }
+                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showArchive) "Свернуть архив" else "Архив · 100 прежних тем",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary
+                )
+                Text(
+                    text = if (showArchive) "⌃" else "⌄",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary
+                )
             }
         }
     }
@@ -174,12 +217,47 @@ internal fun OporaSection(
                                 if (current == Page.WEEK) Text("Открывай дни в любом порядке. После перерыва можно продолжить с того же места.")
                                 if (items.isEmpty()) Text(if (current == Page.NOTES)
                                     "Здесь появятся записи к вечерним вопросам." else "В уроке нажми «Хочу вернуться».")
-                                items.forEach { item ->
-                                    OutlinedButton({ open(item.id, preview = current != Page.WEEK) }, Modifier.fillMaxWidth()) {
-                                        Text("День ${course.indexOf(item) + 1} · ${item.title}" +
-                                            if (item.id in store.tried) " · Попробовал" else "")
+                                if (current == Page.NOTES) {
+                                    items.forEachIndexed { idx, item ->
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { open(item.id, preview = true) }
+                                                .padding(vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "День ${course.indexOf(item) + 1} · ${item.title}" +
+                                                        if (item.id in store.tried) " · Попробовал" else "",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = palette.primaryAccent,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("›", color = palette.textSecondary)
+                                            }
+                                            Text(
+                                                text = store.notes.getValue(item.id),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = palette.textPrimary
+                                            )
+                                        }
+                                        if (idx < items.lastIndex) {
+                                            HorizontalDivider(color = palette.outline.copy(alpha = 0.18f))
+                                        }
                                     }
-                                    if (current == Page.NOTES) Text(store.notes.getValue(item.id))
+                                } else {
+                                    items.forEach { item ->
+                                        OutlinedButton({ open(item.id, preview = current != Page.WEEK) }, Modifier.fillMaxWidth()) {
+                                            Text("День ${course.indexOf(item) + 1} · ${item.title}" +
+                                                if (item.id in store.tried) " · Попробовал" else "")
+                                        }
+                                    }
                                 }
                                 if (current == Page.SAVED) {
                                     Text("Сохранённое из прежней версии", style = MaterialTheme.typography.titleMedium)

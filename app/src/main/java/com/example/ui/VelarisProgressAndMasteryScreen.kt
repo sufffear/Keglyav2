@@ -372,53 +372,63 @@ private fun MasteryRankHeroCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            val rankBadge: @Composable () -> Unit = {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(palette.buttonGradientStart, palette.buttonGradientEnd)
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${mastery.level}",
+                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                        color = palette.onPrimaryAccent,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+            val rankTexts: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "СТУПЕНЬ МАСТЕРСТВА ${mastery.level} ИЗ ${mastery.maxLevel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.primaryAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = mastery.titleRu,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = mastery.subtitleRu,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                }
+            }
+            if (compactWorkoutLayout()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rankBadge()
+                    rankTexts()
+                }
+            } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(palette.buttonGradientStart, palette.buttonGradientEnd)
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "${mastery.level}",
-                            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                            color = palette.onPrimaryAccent,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
+                    rankBadge()
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "СТУПЕНЬ МАСТЕРСТВА ${mastery.level} ИЗ ${mastery.maxLevel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.primaryAccent,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = mastery.titleRu,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = mastery.subtitleRu,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary
-                        )
-                    }
+                    Box(modifier = Modifier.weight(1f)) { rankTexts() }
                 }
             }
 
@@ -484,7 +494,7 @@ private fun MasteryRankHeroCard(
                 )
                 MasteryStatPill(
                     label = "Щит серии",
-                    value = "${mastery.streakShieldCharges}/${mastery.maxShieldCharges} (Серия $currentStreakDays)",
+                    value = "${mastery.streakShieldCharges}/${mastery.maxShieldCharges}",
                     accent = palette.successAccent,
                     modifier = pillModifier
                 )
@@ -547,7 +557,7 @@ private fun FourAxisMuscleBalanceCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, palette.outline.copy(alpha = 0.32f), RoundedCornerShape(22.dp))
+            .border(0.5.dp, palette.outline.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
             .testTag("four_axis_balance_card"),
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = palette.surface)
@@ -608,29 +618,29 @@ private fun FourAxisMuscleBalanceCard(
             }
 
             MuscleAxisDetailRow(
-                title = "1. Сила (Пиковое усилие)",
-                subtitle = "Средние удержания 5–14 с и ступенчатая нагрузка",
+                title = "Сила",
+                subtitle = "Средние удержания 5–14 с",
                 score = balance.strengthScore,
                 accent = palette.phaseHoldAccent,
                 testTag = "axis_strength"
             )
             MuscleAxisDetailRow(
-                title = "2. Выносливость (Длительный резерв)",
-                subtitle = "Удержания 15–30+ с и закрытие всех периодов дня",
+                title = "Выносливость",
+                subtitle = "Длительные удержания 15–30+ с",
                 score = balance.enduranceScore,
                 accent = palette.primaryAccent,
                 testTag = "axis_endurance"
             )
             MuscleAxisDetailRow(
-                title = "3. Гибкость и Релаксация (Защита от зажатости)",
-                subtitle = "Полноценное расслабление на вдохе между сжатиями",
+                title = "Гибкость",
+                subtitle = "Полное расслабление на вдохе",
                 score = balance.flexibilityScore,
                 accent = palette.phaseRelaxAccent,
                 testTag = "axis_flexibility"
             )
             MuscleAxisDetailRow(
-                title = "4. Тонус и Реакция (Быстрые волокна)",
-                subtitle = "Короткие импульсные сокращения 1–3 с и скорость отклика",
+                title = "Тонус",
+                subtitle = "Короткие импульсы 1–3 с",
                 score = balance.toneScore,
                 accent = palette.secondaryAccent,
                 testTag = "axis_tone"
@@ -642,7 +652,6 @@ private fun FourAxisMuscleBalanceCard(
                 color = palette.surfaceElevated,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, palette.primaryAccent.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
                     .testTag("balance_daily_advice_box")
             ) {
                 Column(

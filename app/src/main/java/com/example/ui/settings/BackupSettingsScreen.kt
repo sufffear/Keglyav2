@@ -35,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -461,29 +462,53 @@ internal fun BackupSettingsScreen(
             }
         }
 
-        SettingsGroup(title = "Состав резервной копии") {
-            BACKUP_ITEMS.forEachIndexed { index, item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = palette.successAccent,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = item,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textPrimary,
-                    )
-                }
-                if (index != BACKUP_ITEMS.lastIndex) {
-                    SettingsDivider()
+        var showBackupItems by rememberSaveable { mutableStateOf(false) }
+        SettingsGroup {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showBackupItems = !showBackupItems }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Состав резервной копии (${BACKUP_ITEMS.size})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = if (showBackupItems) "⌃" else "⌄",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                )
+            }
+            if (showBackupItems) {
+                SettingsDivider()
+                BACKUP_ITEMS.forEachIndexed { index, item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = palette.successAccent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = item,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textPrimary,
+                        )
+                    }
+                    if (index != BACKUP_ITEMS.lastIndex) {
+                        SettingsDivider()
+                    }
                 }
             }
         }
@@ -492,7 +517,7 @@ internal fun BackupSettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Lock,
                 title = "Защищённая копия",
-                summary = "Шифрует содержимое архива паролем (AES-GCM, ключ из пароля через PBKDF2-HMAC-SHA256). Пароль не сохраняется в приложении или файле; забытый пароль восстановить невозможно. Копию можно перенести на другое устройство и открыть тем же паролем.",
+                summary = "Шифруется паролем. Забытый пароль восстановить нельзя.",
                 showChevron = false,
                 testTag = "backup_protection_info",
             )
@@ -500,16 +525,55 @@ internal fun BackupSettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Warning,
                 title = "Обычная копия",
-                summary = "Не шифруется: любой человек с доступом к файлу сможет прочитать его содержимое. Личные заметки добавляются только после вашего явного согласия.",
+                summary = "Без шифрования. Личные заметки — только по отдельному согласию.",
                 showChevron = false,
                 testTag = "backup_plain_warning_info",
             )
         }
 
-        SettingsNote(
-            text = "В копию не входят: биометрия, системные ключи и идентификаторы устройства, состояние разблокировки, защита входа и видимость данных этого устройства, технические кеши, активные системные будильники, устаревшие события доставки уведомлений и данные часов Wear OS.",
-            modifier = Modifier.testTag("backup_exclusions_note"),
-        )
+        var showCryptoDetails by rememberSaveable { mutableStateOf(false) }
+        SettingsGroup {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showCryptoDetails = !showCryptoDetails }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Подробнее о шифровании и исключениях",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (showCryptoDetails) "⌃" else "⌄",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                )
+            }
+            if (showCryptoDetails) {
+                SettingsDivider()
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Защищённая копия использует AES-GCM с ключом из пароля (PBKDF2-HMAC-SHA256). Пароль нигде не сохраняется — на другом устройстве откроется тем же паролем.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                    Text(
+                        text = "В копию не входят: биометрия, системные ключи и идентификаторы устройства, состояние разблокировки, защита входа и видимость данных этого устройства, технические кеши, активные системные будильники, устаревшие события доставки уведомлений и данные часов Wear OS.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        modifier = Modifier.testTag("backup_exclusions_note"),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1064,7 +1128,7 @@ private fun RestorePreviewDialog(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
                     .testTag("restore_preview_content"),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(previewText, style = MaterialTheme.typography.bodyMedium)
                 if (preview.isEmergency || preview.emergencyIncomplete) {
@@ -1079,83 +1143,110 @@ private fun RestorePreviewDialog(
                         modifier = Modifier.testTag("restore_preview_emergency_warning"),
                     )
                 }
+                HorizontalDivider(color = palette.outline.copy(alpha = 0.22f))
                 Text(
-                    text = "Дата копии: ${preview.createdAtRu}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textPrimary,
-                    modifier = Modifier.testTag("restore_preview_date"),
-                )
-                Text(
-                    text = "Версия приложения в копии: ${preview.appVersion}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textPrimary,
-                    modifier = Modifier.testTag("restore_preview_app_version"),
-                )
-                Text(
-                    text = "Формат: ${if (preview.isEncrypted) "защищённая копия с паролем" else "обычная копия без пароля"}",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "О копии",
+                    style = MaterialTheme.typography.labelMedium,
                     color = palette.textSecondary,
-                    modifier = Modifier.testTag("restore_preview_format"),
+                    fontWeight = FontWeight.Bold,
                 )
-                Text(
-                    text = "Тренировок в копии: ${preview.workoutCount}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.primaryAccent,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.testTag("restore_preview_workouts"),
-                )
-                Text(
-                    text = "Пользовательских программ: ${preview.customProgramCount}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textPrimary,
-                    modifier = Modifier.testTag("restore_preview_programs"),
-                )
-                Text(
-                    text = "Прогресс «Опоры»: ${if (preview.hasOporaProgress) "есть" else "нет — текущий сохранится"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textPrimary,
-                    modifier = Modifier.testTag("restore_preview_opora_progress"),
-                )
-                Text(
-                    text = "Личные заметки «Опоры»: ${if (preview.hasOporaNotes) "включены" else "нет — текущие останутся"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textPrimary,
-                    modifier = Modifier.testTag("restore_preview_opora_notes"),
-                )
-                Text(
-                    text = "Книга: ${if (preview.hasBook) "есть" else "нет"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textPrimary,
-                    modifier = Modifier.testTag("restore_preview_book"),
-                )
-                if (preview.hasBook && !preview.bookTitle.isNullOrBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "Название книги: ${preview.bookTitle}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary,
-                    )
-                }
-                Text(
-                    text = "Настройки напоминаний: ${if (preview.hasReminderSettings) "есть" else "нет — текущие сохранятся"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textPrimary,
-                    modifier = Modifier.testTag("restore_preview_reminders"),
-                )
-                if (preview.categories.isNotEmpty()) {
-                    Text(
-                        text = "Будут заменены: $categoriesText.",
+                        text = "Дата копии: ${preview.createdAtRu}",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textPrimary,
-                        modifier = Modifier.testTag("restore_preview_categories"),
+                        modifier = Modifier.testTag("restore_preview_date"),
+                    )
+                    Text(
+                        text = "Версия приложения: ${preview.appVersion}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textPrimary,
+                        modifier = Modifier.testTag("restore_preview_app_version"),
+                    )
+                    Text(
+                        text = "Формат: ${if (preview.isEncrypted) "защищённая копия с паролем" else "обычная копия без пароля"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        modifier = Modifier.testTag("restore_preview_format"),
                     )
                 }
-                if (!hasNewCategories || !preview.hasOporaProgress || !preview.hasReminderSettings) {
+                HorizontalDivider(color = palette.outline.copy(alpha = 0.22f))
+                Text(
+                    text = "Что в копии",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textSecondary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "Недостающие в копии разделы останутся текущими: восстановление старой копии не удалит ваши заметки, прогресс «Опоры» или напоминания.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary,
-                        modifier = Modifier.testTag("restore_preview_legacy_note"),
+                        text = "Тренировок: ${preview.workoutCount}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.primaryAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("restore_preview_workouts"),
                     )
+                    Text(
+                        text = "Пользовательских программ: ${preview.customProgramCount}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textPrimary,
+                        modifier = Modifier.testTag("restore_preview_programs"),
+                    )
+                    Text(
+                        text = "Прогресс «Опоры»: ${if (preview.hasOporaProgress) "есть" else "нет — текущий сохранится"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textPrimary,
+                        modifier = Modifier.testTag("restore_preview_opora_progress"),
+                    )
+                    Text(
+                        text = "Личные заметки «Опоры»: ${if (preview.hasOporaNotes) "включены" else "нет — текущие останутся"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textPrimary,
+                        modifier = Modifier.testTag("restore_preview_opora_notes"),
+                    )
+                    Text(
+                        text = "Книга: ${if (preview.hasBook) "есть" else "нет"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textPrimary,
+                        modifier = Modifier.testTag("restore_preview_book"),
+                    )
+                    if (preview.hasBook && !preview.bookTitle.isNullOrBlank()) {
+                        Text(
+                            text = "Название книги: ${preview.bookTitle}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textSecondary,
+                        )
+                    }
+                    Text(
+                        text = "Настройки напоминаний: ${if (preview.hasReminderSettings) "есть" else "нет — текущие сохранятся"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textPrimary,
+                        modifier = Modifier.testTag("restore_preview_reminders"),
+                    )
+                }
+                if (preview.categories.isNotEmpty() || !hasNewCategories || !preview.hasOporaProgress || !preview.hasReminderSettings) {
+                    HorizontalDivider(color = palette.outline.copy(alpha = 0.22f))
+                    Text(
+                        text = "Что будет заменено",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textSecondary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (preview.categories.isNotEmpty()) {
+                        Text(
+                            text = categoriesText.replaceFirstChar { it.uppercaseChar() } + ".",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textPrimary,
+                            modifier = Modifier.testTag("restore_preview_categories"),
+                        )
+                    }
+                    if (!hasNewCategories || !preview.hasOporaProgress || !preview.hasReminderSettings) {
+                        Text(
+                            text = "Недостающие в копии разделы останутся текущими.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textSecondary,
+                            modifier = Modifier.testTag("restore_preview_legacy_note"),
+                        )
+                    }
                 }
                 Text(
                     text = "Защита входа и видимость данных этого устройства не изменятся.",

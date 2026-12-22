@@ -4,9 +4,11 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -28,7 +30,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -206,7 +210,12 @@ internal fun PrivacySettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Fingerprint,
                 title = "Проверить способ разблокировки",
-                summary = authInfo.descriptionRu,
+                summary = when {
+                    authInfo.biometricAndCredential -> "Биометрия или код устройства"
+                    authInfo.hasBiometric -> "Биометрия устройства"
+                    authInfo.hasDeviceCredential -> "Код, ключ или пароль устройства"
+                    else -> "Экран блокировки не настроен"
+                },
                 onClick = {
                     requestAuth {
                         authNotice = "Подтверждение выполнено. Системный способ разблокировки работает."
@@ -227,10 +236,39 @@ internal fun PrivacySettingsScreen(
             }
         }
 
-        SettingsNote(
-            text = "Используется системный экран подтверждения Android: отпечаток пальца, поддерживаемая биометрия, PIN-код, графический ключ или пароль устройства. Приложение не получает и не хранит биометрические данные и PIN-коды. При запуске нового процесса разблокировка требуется всегда; поворот экрана и пересоздание окна её не сбрасывают.",
-            modifier = Modifier.testTag("privacy_auth_description"),
-        )
+        var showAuthDetails by rememberSaveable { mutableStateOf(false) }
+        SettingsGroup {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAuthDetails = !showAuthDetails }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Как работает защита",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                )
+                Text(
+                    text = if (showAuthDetails) "⌃" else "⌄",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                )
+            }
+            if (showAuthDetails) {
+                SettingsDivider()
+                Text(
+                    text = "Используется системный экран подтверждения Android: отпечаток пальца, поддерживаемая биометрия, PIN-код, графический ключ или пароль устройства. Приложение не получает и не хранит биометрические данные и PIN-коды. При запуске нового процесса разблокировка требуется всегда; поворот экрана и пересоздание окна её не сбрасывают.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("privacy_auth_description"),
+                )
+            }
+        }
 
         SettingsGroup(title = "Видимость данных") {
             val recentsForced = security.lockEnabled
@@ -279,7 +317,7 @@ internal fun PrivacySettingsScreen(
             SettingsRow(
                 icon = Icons.Default.DeleteForever,
                 title = "Управление данными",
-                summary = "Удаление истории тренировок, заметок, прогресса, напоминаний или всех локальных данных",
+                summary = "История, заметки, прогресс или полный сброс",
                 onClick = onOpenDataManagement,
                 testTag = "privacy_open_data_management",
             )
@@ -305,7 +343,7 @@ internal fun PrivacySettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Notifications,
                 title = "Что видно на блокировке",
-                summary = "На защищённом экране блокировки тренировка показывает «Velaris» и «Откройте приложение», напоминание — «Время для короткой паузы». Детали и кнопки доступны после разблокировки. Вид зависит от системных настроек экрана блокировки и разрешений.",
+                summary = "Только нейтральный заголовок. Подробности доступны после разблокировки.",
                 showChevron = false,
                 testTag = "privacy_notifications_info",
             )
@@ -313,7 +351,7 @@ internal fun PrivacySettingsScreen(
             SettingsRow(
                 icon = Icons.Default.Save,
                 title = "Копии — по вашей команде",
-                summary = "Резервная копия создаётся только по кнопке и сохраняется туда, куда вы выберете. Защищённая копия шифруется паролем, который не сохраняется в приложении.",
+                summary = "Сохраняются только вручную. Пароль от защищённой копии не хранится.",
                 showChevron = false,
                 testTag = "privacy_backup_info",
             )

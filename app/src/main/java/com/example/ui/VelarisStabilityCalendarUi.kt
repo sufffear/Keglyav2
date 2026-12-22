@@ -110,10 +110,10 @@ fun WeeklyOverviewCard(
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Крупная спокойная шапка статистики + Серия и Заморозка
+            // 1. Спокойная шапка статистики + Серия и Заморозка
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = palette.surfaceElevated.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(18.dp),
+                color = palette.surfaceElevated.copy(alpha = 0.60f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("streak_motivation_banner")
@@ -121,8 +121,8 @@ fun WeeklyOverviewCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -161,28 +161,19 @@ fun WeeklyOverviewCard(
                         }
                         val freezeBadge: @Composable () -> Unit = {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = palette.surface,
+                                shape = RoundedCornerShape(999.dp),
+                                color = palette.secondaryAccent.copy(alpha = 0.12f),
                                 modifier = Modifier.testTag("streak_freeze_shields_badge")
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = "❄️ ${overview.availableFreezeShields}/${overview.maxFreezeShields}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = palette.secondaryAccent,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Защита серии",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.textSecondary,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
+                                Text(
+                                    text = "❄️ ${overview.availableFreezeShields}/${overview.maxFreezeShields}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                    color = palette.secondaryAccent,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
                             }
                         }
                         if (compactWorkoutLayout()) {
@@ -314,9 +305,9 @@ fun WeeklyOverviewCard(
                                         val isInspected = activeSaluteMilestone?.targetDays == badge.targetDays
                                         val tokenBg = when {
                                             isInspected -> palette.selectedContainer
-                                            badge.isUnlocked -> palette.successAccent.copy(alpha = 0.16f)
-                                            badge.isCurrentTarget -> palette.primaryAccent.copy(alpha = 0.12f)
-                                            else -> palette.surface.copy(alpha = 0.85f)
+                                            badge.isUnlocked -> palette.successAccent.copy(alpha = 0.14f)
+                                            badge.isCurrentTarget -> palette.primaryAccent.copy(alpha = 0.10f)
+                                            else -> Color.Transparent
                                         }
                                         val labelColor = when {
                                             badge.isUnlocked -> palette.successAccent
@@ -327,14 +318,14 @@ fun WeeklyOverviewCard(
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .heightIn(min = 42.dp)
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .background(tokenBg)
                                                 .clickable {
                                                     inspectedMilestoneDays = badge.targetDays
                                                     onTriggerMilestoneSalute(badge)
                                                 }
-                                                .padding(vertical = 6.dp, horizontal = 2.dp)
+                                                .padding(vertical = 4.dp, horizontal = 2.dp)
                                                 .testTag("milestone_token_${badge.targetDays}"),
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.Center
@@ -495,37 +486,43 @@ fun WeeklyOverviewCard(
 
                         if (!isWorkoutActiveOrPaused) {
                             val isUrgentRescue = !overview.isTodayActiveInStreak
-                            Button(
-                                onClick = onStartStreakRescueBlitz,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isUrgentRescue) {
-                                        palette.primaryAccent
-                                    } else {
-                                        palette.surface
-                                    },
-                                    contentColor = if (isUrgentRescue) {
-                                        palette.onPrimaryAccent
-                                    } else {
-                                        palette.primaryAccent
-                                    }
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 46.dp)
-                                    .testTag("btn_streak_rescue_blitz")
-                            ) {
-                                Text(
-                                    text = if (isUrgentRescue) {
-                                        "⚡ Блиц-спасение серии за 60 сек"
-                                    } else {
-                                        "⚡ Быстрый блиц-подход (60 сек)"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center
-                                )
+                            if (isUrgentRescue) {
+                                Button(
+                                    onClick = onStartStreakRescueBlitz,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.primaryAccent,
+                                        contentColor = palette.onPrimaryAccent
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                        .testTag("btn_streak_rescue_blitz")
+                                ) {
+                                    Text(
+                                        text = "Блиц-спасение серии · 60 сек",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            } else {
+                                androidx.compose.material3.TextButton(
+                                    onClick = onStartStreakRescueBlitz,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 40.dp)
+                                        .testTag("btn_streak_rescue_blitz")
+                                ) {
+                                    Text(
+                                        text = "Быстрый блиц-подход · 60 сек",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.primaryAccent,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
                         }
                     }
@@ -692,9 +689,9 @@ fun WeeklyOverviewCard(
                     }
 
                     val heatmapModes = listOf(
-                        "STAGES" to "Этапы (У·О·В)",
+                        "STAGES" to "Этапы",
                         "SECONDS" to "Секунды",
-                        "INTENSITY" to "Интенсивность"
+                        "INTENSITY" to "Интенс."
                     )
                     val heatmapModeItem: @Composable (Pair<String, String>, Modifier) -> Unit = { (modeKey, modeLabel), itemModifier ->
                         val isModeSelected = heatmapLayerMode == modeKey
@@ -712,6 +709,8 @@ fun WeeklyOverviewCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isModeSelected) palette.onPrimaryAccent else palette.textSecondary,
                                 fontWeight = if (isModeSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -1064,11 +1063,11 @@ fun WeeklyOverviewCard(
                         val dayMetricBlocks: @Composable (Boolean) -> Unit = { fullWidth ->
                             val blockModifier = if (fullWidth) Modifier.fillMaxWidth() else Modifier.weight(1f)
                             DaySummaryMetricBlock(
-                                label = "Обязательная",
+                                label = "План",
                                 value = "${selectedSummary.plannedCompletedCount} из ${selectedSummary.assignedCount}",
                                 subtext = when {
-                                    selectedSummary.plannedCompletedCount >= selectedSummary.assignedCount && selectedSummary.assignedCount > 0 -> "План закрыт ✓"
-                                    selectedSummary.closedPeriodsCount > 0 -> "Этапов: ${selectedSummary.closedPeriodsCount}/3"
+                                    selectedSummary.plannedCompletedCount >= selectedSummary.assignedCount && selectedSummary.assignedCount > 0 -> "Закрыт ✓"
+                                    selectedSummary.closedPeriodsCount > 0 -> "Этапы: ${selectedSummary.closedPeriodsCount}/3"
                                     selectedSummary.plannedCompletedCount > 0 -> "В процессе"
                                     else -> "Не начата"
                                 },
@@ -1076,19 +1075,19 @@ fun WeeklyOverviewCard(
                                 modifier = blockModifier
                             )
                             DaySummaryMetricBlock(
-                                label = "Дополнительно",
+                                label = "Доп.",
                                 value = if (selectedSummary.freeCompletedCount > 0) "+${selectedSummary.freeCompletedCount}" else "0",
-                                subtext = if (selectedSummary.freeCompletedCount > 0) "Своб. сессии" else "Без доп.",
+                                subtext = if (selectedSummary.freeCompletedCount > 0) "Своб." else "Нет",
                                 accentColor = if (selectedSummary.freeCompletedCount > 0) palette.primaryAccent else palette.textSecondary,
                                 modifier = blockModifier
                             )
                             DaySummaryMetricBlock(
-                                label = "Чистое сжатие",
+                                label = "Сжатие",
                                 value = formatHoldDurationCompactRu(selectedSummary.holdSecondsTotal),
                                 subtext = if (totalDurationSec > 0) {
-                                    "С отдыхом ${formatHoldDurationCompactRu(totalDurationSec)}"
+                                    "Всего ${formatHoldDurationCompactRu(totalDurationSec)}"
                                 } else {
-                                    "0 с всего"
+                                    "0 с"
                                 },
                                 accentColor = if (selectedSummary.holdSecondsTotal > 0) palette.secondaryAccent else palette.textSecondary,
                                 modifier = blockModifier
@@ -1358,14 +1357,14 @@ private fun StatKpiTile(
 ) {
     val palette = LocalVelarisPalette.current
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = palette.surface,
+        shape = RoundedCornerShape(12.dp),
+        color = palette.surface.copy(alpha = 0.65f),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = valueText,

@@ -298,7 +298,8 @@ fun CustomProgramCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, palette.outline.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+            .border(0.5.dp, palette.outline.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+            .clickable { onPreview() }
             .testTag("program_card_${program.id}"),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = palette.surface)
@@ -503,7 +504,7 @@ fun CustomProgramCard(
                 ) {
                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Изменить", style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                    Text("Изменить", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, textAlign = TextAlign.Center)
                 }
             }
             val startButton: @Composable (Modifier) -> Unit = { buttonModifier ->
@@ -522,12 +523,12 @@ fun CustomProgramCard(
                     Text("Начать", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 }
             }
+            // Чистая строка из 2 кнопок (Обзор открывается нажатием на карточку — без разрыва «Изменит / ь»)
             if (compactWorkoutLayout()) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    previewButton(Modifier.fillMaxWidth())
                     editButton(Modifier.fillMaxWidth())
                     startButton(Modifier.fillMaxWidth())
                 }
@@ -536,9 +537,8 @@ fun CustomProgramCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    previewButton(Modifier.weight(0.95f))
-                    editButton(Modifier.weight(1.05f))
-                    startButton(Modifier.weight(1.15f))
+                    editButton(Modifier.weight(1f))
+                    startButton(Modifier.weight(1.2f))
                 }
             }
         }
