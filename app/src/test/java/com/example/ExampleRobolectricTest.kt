@@ -86,11 +86,11 @@ class ExampleRobolectricTest {
     fun `verify four-tab navigation, clean Home without versionCode clutter, and Diagnostics in Settings`() {
         composeTestRule.waitForIdle()
 
-        // 1. Четыре вкладки и настройки в шапке
+        // 1. Три вкладки и настройки в шапке (раздел «Опора» и читалка удалены)
         composeTestRule.onNodeWithTag("nav_home").assertExists()
         composeTestRule.onNodeWithTag("nav_plan").assertExists()
         composeTestRule.onNodeWithTag("nav_progress").assertExists()
-        composeTestRule.onNodeWithTag("nav_opora").assertExists()
+        composeTestRule.onNodeWithTag("nav_opora").assertDoesNotExist()
         composeTestRule.onNodeWithTag("nav_settings").assertExists()
         composeTestRule.onNodeWithTag("nav_reader").assertDoesNotExist()
         composeTestRule.onNodeWithTag("nav_workout").assertDoesNotExist()

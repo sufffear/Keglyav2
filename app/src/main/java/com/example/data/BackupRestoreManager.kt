@@ -11,7 +11,6 @@ import com.example.reminders.ReminderKind
 import com.example.reminders.ReminderScheduler
 import com.example.reminders.ReminderState
 import com.example.reminders.ReminderStore
-import com.example.ui.readOporaCourse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
@@ -79,11 +78,7 @@ class BackupRestoreManager(
     @Volatile
     internal var deleteFileHookForTests: ((File) -> Boolean)? = null
 
-    private val validOporaIds: Set<String> by lazy {
-        appContext.assets.open("opora-course.tsv").bufferedReader().useLines { lines ->
-            readOporaCourse(lines).map { it.id }.toSet()
-        }
-    }
+    private val validOporaIds: Set<String> = (1..56).mapTo(linkedSetOf()) { "opora-$it" }
 
     suspend fun createBackup(
         outputStream: OutputStream,

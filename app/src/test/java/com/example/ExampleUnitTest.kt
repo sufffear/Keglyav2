@@ -473,20 +473,6 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `psychology 100 tiles catalog has exactly 100 chapters across 5 volumes with 4 book pages each`() {
-        val tiles = com.example.domain.PsychologyTilesCatalog.allTiles
-        assertEquals(100, tiles.size)
-        assertEquals(1, tiles.first().number)
-        assertEquals(100, tiles.last().number)
-        assertTrue(tiles.first().titleRu.contains("5 лет"))
-        tiles.forEach { tile ->
-            assertEquals("Tile #${tile.number} must have 4 pages", 4, tile.pages.size)
-            assertTrue(tile.anchorQuoteRu.isNotBlank())
-        }
-        assertEquals(5, com.example.domain.PsychologyTilesCatalog.quickResetScenarios.size)
-    }
-
-    @Test
     fun `markdown novel parser parses 3 acts and 12 chapters, Cyrillic, long paragraphs, dividers, and preserves exact author text in both modes`() {
         val rawMarkdown = NeutralTestMarkdownFactory.buildThreeActsTwelveChaptersMarkdown()
         val rawBytes = rawMarkdown.toByteArray(Charsets.UTF_8)

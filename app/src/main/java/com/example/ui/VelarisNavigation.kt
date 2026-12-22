@@ -1,7 +1,6 @@
 package com.example.ui
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Timeline
@@ -28,7 +27,6 @@ private data class VelarisNavItem(
 private val velarisNavItems = listOf(
     VelarisNavItem(VelarisNavDestination.HOME, Icons.Default.Home),
     VelarisNavItem(VelarisNavDestination.PLAN, Icons.Default.CalendarMonth),
-    VelarisNavItem(VelarisNavDestination.OPORA, Icons.AutoMirrored.Filled.MenuBook),
     VelarisNavItem(VelarisNavDestination.PROGRESS, Icons.Default.Timeline),
 )
 

@@ -682,6 +682,7 @@ fun TechCheckScreen(
 
                         when (destination) {
                             VelarisNavDestination.HOME,
+                            VelarisNavDestination.OPORA,
                             VelarisNavDestination.READER -> {
                                 VelarisHomeScreen(
                                     snapshot = screenSnapshot,
@@ -717,9 +718,6 @@ fun TechCheckScreen(
                                     celebratedMilestone = celebratedMilestone,
                                     onTriggerMilestoneSalute = { m -> viewModel.triggerMilestoneSalute(m) },
                                     onDismissMilestoneSalute = { viewModel.dismissMilestoneSalute() },
-                                    onPinPsychologyTile = { num -> viewModel.pinPsychologyTile(num) },
-                                    onToggleFavoritePsychologyTile = { num -> viewModel.toggleFavoritePsychologyTile(num) },
-                                    onMarkPsychologyTileRead = { num -> viewModel.markPsychologyTileRead(num) },
 
                                 )
                             }
@@ -780,17 +778,6 @@ fun TechCheckScreen(
                                     onOpenWorkoutPlan = { viewModel.navigateTo(VelarisNavDestination.PLAN) },
                                     onPlaySampleTone = { sig -> viewModel.playSample(sig) }
                                 )
-                            }
-
-                            VelarisNavDestination.OPORA -> {
-                                key(dataRevision) {
-                                    OporaSection(settings, viewModel::pinPsychologyTile,
-                                        viewModel::toggleFavoritePsychologyTile, viewModel::markPsychologyTileRead) {
-                                        PsychologyInnerPillarSection(settings, viewModel::unlockNextPsychologyTileNow,
-                                            viewModel::pinPsychologyTile, viewModel::toggleFavoritePsychologyTile,
-                                            viewModel::markPsychologyTileRead)
-                                    }
-                                }
                             }
 
                             VelarisNavDestination.WORKOUT -> {

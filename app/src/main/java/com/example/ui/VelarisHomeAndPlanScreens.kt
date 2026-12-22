@@ -118,38 +118,13 @@ fun VelarisHomeScreen(
     celebratedMilestone: StreakMilestoneInfo? = null,
     onTriggerMilestoneSalute: (StreakMilestoneInfo) -> Unit = {},
     onDismissMilestoneSalute: () -> Unit = {},
-    onPinPsychologyTile: (Int) -> Unit = {},
-    onToggleFavoritePsychologyTile: (Int) -> Unit = {},
-    onMarkPsychologyTileRead: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalVelarisPalette.current
-    var openedHomeTileNumber by rememberSaveable { mutableStateOf<Int?>(null) }
-    var showHomeQuickResetDialog by rememberSaveable { mutableStateOf(false) }
     var editingHomeSlotId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val editingHomeSlotItem = remember(editingHomeSlotId, dailySlots) {
         editingHomeSlotId?.let { id -> dailySlots.firstOrNull { it.slot.id == id } }
-    }
-
-    if (openedHomeTileNumber != null) {
-        val tile = com.example.domain.PsychologyTilesCatalog.getTileByNumber(openedHomeTileNumber!!)
-        PsychologyBookReaderDialog(
-            tile = tile,
-            isPinned = settings.pinnedPsychologyTileNumber == tile.number,
-            isFavorite = settings.favoritePsychologyTiles.contains(tile.number),
-            isRead = settings.readPsychologyTiles.contains(tile.number),
-            onPinTile = { onPinPsychologyTile(tile.number) },
-            onToggleFavorite = { onToggleFavoritePsychologyTile(tile.number) },
-            onMarkRead = { onMarkPsychologyTileRead(tile.number) },
-            onDismiss = { openedHomeTileNumber = null }
-        )
-    }
-
-    if (showHomeQuickResetDialog) {
-        QuickConfidenceResetDialog(
-            onDismiss = { showHomeQuickResetDialog = false }
-        )
     }
     val totalSlots = dailySlots.size
     val completedSlots = dailySlots.count { it.isCompleted }
@@ -739,15 +714,7 @@ fun VelarisHomeScreen(
             onDismissMilestoneSalute = onDismissMilestoneSalute
         )
 
-        // 3. Закреплённая мысль дня из «100 Плиток Внутренней Опоры» + кнопка «⚡ 30 сек перед разговором»
-        PinnedPsychologyInsightHomeCard(
-            settings = settings,
-            onOpenTileReader = { num -> openedHomeTileNumber = num },
-            onOpenQuickReset = { showHomeQuickResetDialog = true },
-            onOpenPsychologyMatrix = onOpenProgress
-        )
-
-        // 4. Виджет Индекса баланса мышц и Звания мастерства
+        // 3. Виджет Индекса баланса мышц и Звания мастерства
         CompactMuscleBalanceHomeWidget(
             state = muscleBalanceState,
             onOpenFullBalance = onOpenProgress

@@ -183,7 +183,7 @@ class MainActivity : FragmentActivity() {
                 )
                 LaunchedEffect(oporaRequests.intValue) {
                     if (oporaRequests.intValue > 0) {
-                        viewModel.navigateTo(com.example.ui.VelarisNavDestination.OPORA)
+                        viewModel.navigateTo(com.example.ui.VelarisNavDestination.HOME)
                         oporaRequests.intValue = 0
                     }
                 }
