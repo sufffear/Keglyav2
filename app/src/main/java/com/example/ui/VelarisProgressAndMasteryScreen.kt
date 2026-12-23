@@ -1,12 +1,22 @@
 package com.example.ui
 
+import android.animation.ValueAnimator
+import android.os.Build
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,9 +28,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
@@ -39,14 +53,18 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,11 +76,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import com.example.domain.AdaptationStatus
 import com.example.domain.KegelAchievement
 import com.example.domain.LoadAdaptationRecommendation
@@ -1013,15 +1034,145 @@ private fun AchievementsCollectionCard(
                         .padding(vertical = 12.dp)
                 )
             } else {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    filteredList.forEachIndexed { idx, ach ->
-                        AchievementItemCard(achievement = ach, palette = palette)
-                        if (idx < filteredList.lastIndex) {
-                            HorizontalDivider(
-                                color = palette.outline.copy(alpha = 0.14f),
-                                modifier = Modifier.padding(vertical = 2.dp)
+                val animatorsEnabled = remember {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+                    } else {
+                        true
+                    }
+                }
+                val pagerState = rememberPagerState(initialPage = 0, pageCount = { filteredList.size })
+                val scope = rememberCoroutineScope()
+                // При смене фильтра возвращаемся к первому знаку без выхода за границы списка
+                LaunchedEffect(selectedFilter, filteredList.size) {
+                    if (pagerState.currentPage >= filteredList.size || selectedFilter.isNotEmpty()) {
+                        pagerState.scrollToPage(0)
+                    }
+                }
+                val currentIdx = pagerState.currentPage.coerceIn(0, filteredList.lastIndex)
+                val activeAchievement = filteredList[currentIdx]
+
+                // Горизонтальная карусель знаков с привязкой к центру (паттерн AllTrails shots/1500)
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val cardSize = if (compactWorkoutLayout()) 112.dp else 124.dp
+                    val sidePadding = ((maxWidth - cardSize) / 2).coerceAtLeast(16.dp)
+                    HorizontalPager(
+                        state = pagerState,
+                        contentPadding = PaddingValues(horizontal = sidePadding),
+                        pageSpacing = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("achievements_carousel_pager")
+                    ) { page ->
+                        val item = filteredList[page]
+                        val rawOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                        val dist = abs(rawOffset).coerceIn(0f, 1f)
+                        val scaleFactor = if (animatorsEnabled) 1f - 0.16f * dist else if (page == currentIdx) 1f else 0.90f
+                        val alphaFactor = if (animatorsEnabled) 1f - 0.50f * dist else if (page == currentIdx) 1f else 0.55f
+
+                        AchievementMedalTile(
+                            achievement = item,
+                            isFocused = page == currentIdx,
+                            palette = palette,
+                            modifier = Modifier
+                                .size(cardSize)
+                                .graphicsLayer {
+                                    scaleX = scaleFactor
+                                    scaleY = scaleFactor
+                                    alpha = alphaFactor
+                                }
+                                .clickable {
+                                    if (page != currentIdx) {
+                                        scope.launch {
+                                            if (animatorsEnabled) pagerState.animateScrollToPage(page)
+                                            else pagerState.scrollToPage(page)
+                                        }
+                                    }
+                                }
+                        )
+                    }
+                }
+
+                // Кнопочная альтернатива свайпу и тихий индикатор позиции
+                if (filteredList.size > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val prev = (currentIdx - 1).coerceAtLeast(0)
+                                scope.launch {
+                                    if (animatorsEnabled) pagerState.animateScrollToPage(prev)
+                                    else pagerState.scrollToPage(prev)
+                                }
+                            },
+                            enabled = currentIdx > 0,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("ach_carousel_prev")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Предыдущий знак",
+                                tint = if (currentIdx > 0) palette.textPrimary else palette.outline.copy(alpha = 0.4f)
                             )
                         }
+                        Text(
+                            text = "${currentIdx + 1} / ${filteredList.size}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = palette.textSecondary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp)
+                                .testTag("ach_carousel_position")
+                        )
+                        IconButton(
+                            onClick = {
+                                val next = (currentIdx + 1).coerceAtMost(filteredList.lastIndex)
+                                scope.launch {
+                                    if (animatorsEnabled) pagerState.animateScrollToPage(next)
+                                    else pagerState.scrollToPage(next)
+                                }
+                            },
+                            enabled = currentIdx < filteredList.lastIndex,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("ach_carousel_next")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Следующий знак",
+                                tint = if (currentIdx < filteredList.lastIndex) palette.textPrimary else palette.outline.copy(alpha = 0.4f)
+                            )
+                        }
+                    }
+                }
+
+                // Синхронизированная карточка деталей выбранного знака
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.surfaceElevated.copy(alpha = 0.72f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AnimatedContent(
+                        targetState = activeAchievement,
+                        contentKey = { it.id },
+                        transitionSpec = {
+                            if (animatorsEnabled) {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                            } else {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            }
+                        },
+                        label = "achievement_detail_crossfade"
+                    ) { ach ->
+                        AchievementItemCard(
+                            achievement = ach,
+                            palette = palette,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        )
                     }
                 }
             }
@@ -1059,16 +1210,90 @@ private fun AchievementFilterTab(
 }
 
 @Composable
+private fun AchievementMedalTile(
+    achievement: KegelAchievement,
+    isFocused: Boolean,
+    palette: VelarisPalette,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (achievement.isUnlocked) palette.successAccent else palette.primaryAccent
+    val bgColor = if (isFocused) {
+        accent.copy(alpha = if (achievement.isUnlocked) 0.16f else 0.12f)
+    } else {
+        palette.surfaceElevated
+    }
+    val borderColor = if (isFocused) accent.copy(alpha = 0.55f) else palette.outline.copy(alpha = 0.22f)
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(24.dp))
+            .testTag("achievement_tile_${achievement.id}"),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(66.dp)) {
+            val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+            drawArc(
+                color = palette.outline.copy(alpha = 0.20f),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = stroke
+            )
+            val sweep = 360f * achievement.progressFraction.coerceIn(0f, 1f)
+            if (sweep > 1f) {
+                drawArc(
+                    color = accent,
+                    startAngle = -90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    style = stroke
+                )
+            }
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp)
+        ) {
+            Text(
+                text = achievement.badgeSymbol,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (achievement.isUnlocked) accent else palette.textPrimary,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(3) { idx ->
+                    val filled = idx < achievement.currentTier.level
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (filled) accent else palette.outline.copy(alpha = 0.30f)
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AchievementItemCard(
     achievement: KegelAchievement,
-    palette: VelarisPalette
+    palette: VelarisPalette,
+    modifier: Modifier = Modifier
 ) {
     val accent = if (achievement.isUnlocked) palette.successAccent else palette.primaryAccent
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp)
             .testTag("achievement_card_${achievement.id}"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

@@ -6,15 +6,32 @@ import android.app.Activity
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,28 +68,39 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +109,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -89,7 +119,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -98,11 +130,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -114,9 +150,14 @@ import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.data.AudioHardwareStatus
+import com.example.data.BenchSignalSettings
+import com.example.data.isSoundCueEnabled
+import com.example.data.isVibrationEventEnabled
 import com.example.domain.PhaseEngineSnapshot
 import com.example.domain.PhaseType
 import com.example.domain.RunStatus
+import com.example.domain.SoundCueEvent
+import com.example.domain.VibrationEvent
 import com.example.domain.WorkoutDifficulty
 import com.example.service.PeriodAutoAdvanceState
 import com.example.ui.settings.DiagnosticsScreen
@@ -610,7 +651,21 @@ fun TechCheckScreen(
                         .height(1.dp)
                         .background(palette.outline.copy(alpha = 0.45f))
                 )
-                if (showCompactWorkoutBar) {
+                AnimatedVisibility(
+                    visible = showCompactWorkoutBar,
+                    enter = if (animatorsEnabled) {
+                        expandVertically(tween(200, easing = FastOutSlowInEasing)) +
+                            fadeIn(tween(180))
+                    } else {
+                        EnterTransition.None
+                    },
+                    exit = if (animatorsEnabled) {
+                        shrinkVertically(tween(160, easing = FastOutSlowInEasing)) +
+                            fadeOut(tween(140))
+                    } else {
+                        ExitTransition.None
+                    }
+                ) {
                     CompactActiveWorkoutBar(
                         snapshot = snapshot,
                         onPauseWorkout = { viewModel.pauseDemo() },
@@ -645,8 +700,49 @@ fun TechCheckScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             val tabs = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-            tabs.SaveableStateProvider(currentDestination.id) {
-                val destination = currentDestination
+            AnimatedContent(
+                targetState = currentDestination,
+                contentKey = { dest ->
+                    when (dest) {
+                        VelarisNavDestination.OPORA, VelarisNavDestination.READER -> VelarisNavDestination.HOME.id
+                        else -> dest.id
+                    }
+                },
+                transitionSpec = {
+                    when {
+                        !animatorsEnabled -> EnterTransition.None togetherWith ExitTransition.None
+                        // Elevate-style container morph при входе в активную тренировку
+                        targetState == VelarisNavDestination.WORKOUT ->
+                            (scaleIn(
+                                initialScale = 0.92f,
+                                animationSpec = tween(260, easing = FastOutSlowInEasing)
+                            ) + slideInVertically(
+                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                initialOffsetY = { it / 12 }
+                            ) + fadeIn(tween(220))) togetherWith
+                                (scaleOut(
+                                    targetScale = 0.97f,
+                                    animationSpec = tween(180, easing = FastOutSlowInEasing)
+                                ) + fadeOut(tween(150)))
+                        // Обратное сжатие к компактной плашке/плану при выходе из тренировки
+                        initialState == VelarisNavDestination.WORKOUT ->
+                            (scaleIn(
+                                initialScale = 0.97f,
+                                animationSpec = tween(220, easing = FastOutSlowInEasing)
+                            ) + fadeIn(tween(200))) togetherWith
+                                (scaleOut(
+                                    targetScale = 0.92f,
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing)
+                                ) + slideOutVertically(
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                    targetOffsetY = { it / 10 }
+                                ) + fadeOut(tween(180)))
+                        else -> fadeIn(tween(150)) togetherWith fadeOut(tween(110))
+                    }
+                },
+                label = "velaris_destination_morph"
+            ) { destination ->
+                tabs.SaveableStateProvider(destination.id) {
                 val ownScroll = destination == VelarisNavDestination.SETTINGS ||
                     destination == VelarisNavDestination.DIAGNOSTICS
                 val scrollState = rememberScrollState()
@@ -659,14 +755,17 @@ fun TechCheckScreen(
                         .testTag("main_scroll_${destination.id}"),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Спокойный горный силуэт показывается на основных экранах; у настроек и чтения свой заголовок
-                    if (!ownScroll && destination != VelarisNavDestination.READER) {
+                    // Спокойный горный силуэт показывается на основных экранах; у настроек, чтения и активной тренировки его нет
+                    val hideHeader = ownScroll ||
+                        destination == VelarisNavDestination.READER ||
+                        destination == VelarisNavDestination.WORKOUT
+                    if (!hideHeader) {
                         VelarisMountainHeader(
                             subtitleRu = destination.titleRu,
                             isDemoActive = !settings.isRealProgramEnabled,
                             onSettings = openSettings
                         )
-                    } else if (destination == VelarisNavDestination.READER) {
+                    } else if (destination == VelarisNavDestination.READER || destination == VelarisNavDestination.WORKOUT) {
                         Spacer(modifier = Modifier.height(6.dp))
                     }
 
@@ -786,6 +885,11 @@ fun TechCheckScreen(
                                     hardwareStatus = hardwareStatus,
                                     soundEnabled = settings.soundEnabled,
                                     onSoundChange = viewModel::setSoundEnabled,
+                                    settings = settings,
+                                    onMetronomeChange = viewModel::setMetronomeEnabled,
+                                    onSoundCueChange = viewModel::setSoundCueEnabled,
+                                    onVibrationMasterChange = viewModel::setVibrationMasterEnabled,
+                                    onVibrationEventChange = viewModel::setVibrationEventEnabled,
                                     autoAdvanceEnabled = settings.autoAdvancePeriodWorkouts,
                                     autoAdvanceDelaySeconds = settings.autoAdvanceDelaySeconds,
                                     showCountdown = settings.showCountdown,
@@ -916,6 +1020,7 @@ fun TechCheckScreen(
                             Spacer(modifier = Modifier.height(18.dp))
                         }
                     }
+                }
                 }
             }
         }
@@ -1194,7 +1299,9 @@ private fun DatabaseWarningBanner(message: String) {
 }
 
 /**
- * Отдельный экран активной тренировки с плавным кольцом и крупными секундами.
+ * Минималистичный экран активной тренировки:
+ * - только кольцо таймера, фаза, пауза/завершение и лаконичная панель звука и вибрации;
+ * - всё лишнее (горная шапка, статус-баннеры маршрута, настройки карманного режима) убрано.
  */
 @Composable
 fun VelarisActiveWorkoutScreen(
@@ -1202,6 +1309,11 @@ fun VelarisActiveWorkoutScreen(
     hardwareStatus: AudioHardwareStatus,
     soundEnabled: Boolean,
     onSoundChange: (Boolean) -> Unit,
+    settings: BenchSignalSettings = BenchSignalSettings(soundEnabled = soundEnabled),
+    onMetronomeChange: (Boolean) -> Unit = {},
+    onSoundCueChange: (SoundCueEvent, Boolean) -> Unit = { _, _ -> },
+    onVibrationMasterChange: (Boolean) -> Unit = {},
+    onVibrationEventChange: (VibrationEvent, Boolean) -> Unit = { _, _ -> },
     autoAdvanceEnabled: Boolean = true,
     autoAdvanceDelaySeconds: Int = 12,
     showCountdown: Boolean = true,
@@ -1229,86 +1341,38 @@ fun VelarisActiveWorkoutScreen(
     val ringColor = resolveRingColor(snapshot.status, snapshot.currentPhase, palette)
     var controlsUnlocked by rememberSaveable(snapshot.runId) { mutableStateOf(false) }
     val controlsLocked = pocketModeEnabled && snapshot.isActiveOrPaused && !controlsUnlocked
+    var showSignalsSheet by rememberSaveable { mutableStateOf(false) }
+    var signalsSheetInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    val silentWithoutHeadphones = soundEnabled &&
+        hardwareStatus.isSilentOrVibrateRinger &&
+        !hardwareStatus.isHeadphonesConnected
+
+    if (showSignalsSheet && !controlsLocked && snapshot.status != RunStatus.COMPLETED) {
+        ActiveWorkoutSignalsSheet(
+            soundEnabled = soundEnabled,
+            settings = settings,
+            silentWithoutHeadphones = silentWithoutHeadphones,
+            initialTab = signalsSheetInitialTab,
+            onSoundChange = onSoundChange,
+            onMetronomeChange = onMetronomeChange,
+            onSoundCueChange = onSoundCueChange,
+            onVibrationMasterChange = onVibrationMasterChange,
+            onVibrationEventChange = onVibrationEventChange,
+            onOpenFullVibrationSettings = {
+                showSignalsSheet = false
+                onOpenVibrationSettings()
+            },
+            onDismiss = { showSignalsSheet = false }
+        )
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp)
             .testTag("active_workout_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Компактная строка управления звуком и вибрацией: на узком/крупном экране — две строки без переноса слов
-        val audioControlsBlock: @Composable () -> Unit = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                androidx.compose.material3.IconButton(
-                    onClick = { onSoundChange(!soundEnabled) },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                        contentDescription = if (soundEnabled) "Выключить звук" else "Включить звук",
-                        tint = if (soundEnabled) palette.primaryAccent else palette.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                if (com.example.service.BenchSessionCoordinator.isSeries(snapshot.runId)) {
-                    PocketModeControlsCompact(
-                        enabled = autoAdvanceEnabled,
-                        delaySeconds = autoAdvanceDelaySeconds,
-                        onToggle = { onToggleAutoAdvance(!autoAdvanceEnabled) },
-                        onOpenSettings = onOpenWorkoutSettings,
-                        toggleTestTag = "workout_pocket_auto_advance_toggle",
-                        settingsTestTag = "btn_workout_pocket_settings"
-                    )
-                } else {
-                    androidx.compose.material3.TextButton(
-                        onClick = onOpenVibrationSettings,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.testTag("btn_workout_vibration_settings"),
-                    ) {
-                        Text("Вибрация", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        }
-        if (compactWorkoutLayout()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("pocket_haptic_guide_bar"),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                CompactAudioStatusRow(hardwareStatus = hardwareStatus, soundEnabled = soundEnabled)
-                if (!controlsLocked) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        audioControlsBlock()
-                    }
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("pocket_haptic_guide_bar"),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    CompactAudioStatusRow(hardwareStatus = hardwareStatus, soundEnabled = soundEnabled)
-                }
-                if (!controlsLocked) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    audioControlsBlock()
-                }
-            }
-        }
-
         if (snapshot.status == RunStatus.COMPLETED) {
             // Экран завершения: открывается автоматически по завершении всех повторений или при нажатии кнопки «Завершить»
             WorkoutCompletionRewardCard(
@@ -1332,65 +1396,45 @@ fun VelarisActiveWorkoutScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, palette.outline.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
+                    .border(1.dp, palette.outline.copy(alpha = 0.28f), RoundedCornerShape(26.dp))
                     .testTag("timer_state_card"),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(26.dp),
                 colors = CardDefaults.cardColors(containerColor = palette.surface)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val protocolTitle: @Composable () -> Unit = {
-                        Text(
-                            text = snapshot.protocol.titleRu,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = palette.textSecondary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    val minimizeButton: @Composable () -> Unit = {
-                        OutlinedButton(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        androidx.compose.material3.IconButton(
                             onClick = onNavigateToPlan,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
-                                .heightIn(min = 44.dp)
+                                .size(40.dp)
                                 .testTag("btn_minimize_workout")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "К списку тренировок",
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "К тренировкам",
-                                style = MaterialTheme.typography.labelSmall
+                                contentDescription = "К тренировкам",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                    }
-                    if (compactWorkoutLayout()) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            protocolTitle()
-                            minimizeButton()
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) { protocolTitle() }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            minimizeButton()
-                        }
+                        Text(
+                            text = snapshot.protocol.titleRu,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.textSecondary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     // Фиксированный по высоте блок заголовка фазы
@@ -1462,7 +1506,415 @@ fun VelarisActiveWorkoutScreen(
                     }
                 }
             }
+
+            if (!controlsLocked) {
+                ActiveSessionSignalsBar(
+                    soundEnabled = soundEnabled,
+                    vibrationEnabled = settings.vibrationMasterEnabled,
+                    silentWithoutHeadphones = silentWithoutHeadphones,
+                    onToggleSound = { onSoundChange(!soundEnabled) },
+                    onToggleVibration = { onVibrationMasterChange(!settings.vibrationMasterEnabled) },
+                    onOpenDetails = {
+                        signalsSheetInitialTab = if (!soundEnabled && settings.vibrationMasterEnabled) 1 else 0
+                        showSignalsSheet = true
+                    }
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun ActiveSessionSignalsBar(
+    soundEnabled: Boolean,
+    vibrationEnabled: Boolean,
+    silentWithoutHeadphones: Boolean,
+    onToggleSound: () -> Unit,
+    onToggleVibration: () -> Unit,
+    onOpenDetails: () -> Unit,
+) {
+    val palette = LocalVelarisPalette.current
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = palette.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, palette.outline.copy(alpha = 0.24f), RoundedCornerShape(20.dp))
+            .testTag("active_session_signal_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SessionQuickTogglePill(
+                label = "Звук",
+                icon = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                active = soundEnabled,
+                warningDot = silentWithoutHeadphones,
+                onClick = onToggleSound,
+                testTag = "btn_active_toggle_sound",
+                modifier = Modifier.weight(1f)
+            )
+            SessionQuickTogglePill(
+                label = "Вибрация",
+                icon = Icons.Default.Vibration,
+                active = vibrationEnabled,
+                warningDot = false,
+                onClick = onToggleVibration,
+                testTag = "btn_active_toggle_vibration",
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = palette.surfaceElevated,
+                modifier = Modifier
+                    .heightIn(min = 46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenDetails)
+                    .testTag("btn_active_signal_details")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Детали звука и вибрации",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (!compactWorkoutLayout()) {
+                        Text(
+                            text = "Детали",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionQuickTogglePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    active: Boolean,
+    warningDot: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalVelarisPalette.current
+    val bgColor = if (active) palette.primaryAccent.copy(alpha = 0.16f) else palette.surfaceElevated
+    val contentColor = if (active) palette.primaryAccent else palette.textSecondary
+    val borderColor = if (active) palette.primaryAccent.copy(alpha = 0.45f) else Color.Transparent
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        modifier = modifier
+            .heightIn(min = 46.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Switch
+                stateDescription = if (active) "Включено" else "Выключено"
+            }
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Box {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                if (warningDot) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .align(Alignment.TopEnd)
+                            .clip(CircleShape)
+                            .background(palette.warningAccent)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActiveWorkoutSignalsSheet(
+    soundEnabled: Boolean,
+    settings: BenchSignalSettings,
+    silentWithoutHeadphones: Boolean,
+    initialTab: Int,
+    onSoundChange: (Boolean) -> Unit,
+    onMetronomeChange: (Boolean) -> Unit,
+    onSoundCueChange: (SoundCueEvent, Boolean) -> Unit,
+    onVibrationMasterChange: (Boolean) -> Unit,
+    onVibrationEventChange: (VibrationEvent, Boolean) -> Unit,
+    onOpenFullVibrationSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalVelarisPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surfaceElevated,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .testTag("active_workout_signals_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Звук и вибрация",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold
+            )
+
+            // Сегментированный переключатель: Звук | Вибрация
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.surface)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(0 to "Звук", 1 to "Вибрация").forEach { (idx, label) ->
+                    val selected = selectedTab == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) palette.primaryAccent else Color.Transparent)
+                            .clickable { selectedTab = idx }
+                            .testTag(if (idx == 0) "signals_tab_sound" else "signals_tab_vibration"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) palette.onPrimaryAccent else palette.textSecondary,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            if (selectedTab == 0) {
+                if (silentWithoutHeadphones) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.warningAccent.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Телефон в режиме «Без звука» без наушников — ориентируйтесь на вибрацию или подключите наушники.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.warningAccent,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
+                SheetToggleRow(
+                    title = "Звук тренировок",
+                    subtitle = "Общий переключатель команд и тиков",
+                    checked = soundEnabled,
+                    onCheckedChange = onSoundChange,
+                    testTag = "active_switch_sound_master"
+                )
+                HorizontalDivider(color = palette.outline.copy(alpha = 0.18f))
+
+                SheetToggleRow(
+                    title = "Метроном",
+                    subtitle = "Тихий секундный тик внутри фазы",
+                    checked = settings.metronomeEnabled,
+                    onCheckedChange = onMetronomeChange,
+                    dimmed = !soundEnabled,
+                    testTag = "active_switch_metronome"
+                )
+                HorizontalDivider(color = palette.outline.copy(alpha = 0.18f))
+
+                Text(
+                    text = "Отдельные сигналы",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textSecondary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SoundCueEvent.entries.forEachIndexed { idx, cue ->
+                            SheetToggleRow(
+                                title = cue.titleRu,
+                                checked = settings.isSoundCueEnabled(cue),
+                                onCheckedChange = { enabled -> onSoundCueChange(cue, enabled) },
+                                dimmed = !soundEnabled,
+                                compact = true,
+                                testTag = "active_switch_sound_cue_${cue.id}"
+                            )
+                            if (idx < SoundCueEvent.entries.lastIndex) {
+                                HorizontalDivider(
+                                    color = palette.outline.copy(alpha = 0.12f),
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                SheetToggleRow(
+                    title = "Вибрация тренировок",
+                    subtitle = "Общий переключатель тактильных сигналов",
+                    checked = settings.vibrationMasterEnabled,
+                    onCheckedChange = onVibrationMasterChange,
+                    testTag = "active_switch_vibration_master"
+                )
+                HorizontalDivider(color = palette.outline.copy(alpha = 0.18f))
+
+                Text(
+                    text = "События вибрации",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textSecondary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        VibrationEvent.entries.forEachIndexed { idx, event ->
+                            SheetToggleRow(
+                                title = event.titleRu,
+                                checked = settings.isVibrationEventEnabled(event),
+                                onCheckedChange = { enabled -> onVibrationEventChange(event, enabled) },
+                                dimmed = !settings.vibrationMasterEnabled,
+                                compact = true,
+                                testTag = "active_switch_vibration_event_${event.id}"
+                            )
+                            if (idx < VibrationEvent.entries.lastIndex) {
+                                HorizontalDivider(
+                                    color = palette.outline.copy(alpha = 0.12f),
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                androidx.compose.material3.TextButton(
+                    onClick = onOpenFullVibrationSettings,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_workout_vibration_settings")
+                ) {
+                    Text(
+                        text = "Все параметры вибрации (профиль, сила)",
+                        color = palette.primaryAccent,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetToggleRow(
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    dimmed: Boolean = false,
+    compact: Boolean = false,
+    testTag: String,
+) {
+    val palette = LocalVelarisPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (dimmed) 0.52f else 1f)
+            .clickable { onCheckedChange(!checked) }
+            .padding(
+                horizontal = if (compact) 14.dp else 4.dp,
+                vertical = if (compact) 8.dp else 6.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textPrimary,
+                fontWeight = if (compact) FontWeight.Medium else FontWeight.SemiBold
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = palette.onPrimaryAccent,
+                checkedTrackColor = palette.primaryAccent,
+            ),
+            modifier = Modifier.testTag(testTag)
+        )
     }
 }
 
@@ -1596,108 +2048,324 @@ private fun PocketLockPanel(onUnlock: () -> Unit) {
     }
 }
 
+/**
+ * Спокойный 3-позиционный скраббер оценки нагрузки (паттерн Gentler Streak shots/0082):
+ * - отделяет превью перетаскивания от зафиксированного значения;
+ * - единый геометрический якорь плавно меняет цвет, скругление и масштаб;
+ * - сохраняет кнопочную альтернативу (тап по подписи) для доступности и отмены выбора.
+ */
 @Composable
-private fun CompactAudioStatusRow(
-    hardwareStatus: AudioHardwareStatus,
-    soundEnabled: Boolean
+private fun ExertionScrubber(
+    selectedDifficulty: WorkoutDifficulty?,
+    onSelectDifficulty: (WorkoutDifficulty?) -> Unit,
 ) {
     val palette = LocalVelarisPalette.current
-    val showSilentWarning = soundEnabled &&
-        hardwareStatus.isSilentOrVibrateRinger &&
-        !hardwareStatus.isHeadphonesConnected
+    val haptic = LocalHapticFeedback.current
+    val animatorsEnabled = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+        } else {
+            true
+        }
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = palette.surfaceElevated,
+    val levels = WorkoutDifficulty.entries
+    val committedIndex = selectedDifficulty?.let { levels.indexOf(it).toFloat() }
+    var dragPreviewIndex by remember { mutableStateOf<Float?>(null) }
+    var lastHapticStop by remember { mutableIntStateOf(-1) }
+    var trackWidthPx by remember { mutableFloatStateOf(0f) }
+
+    val effectivePos = dragPreviewIndex ?: committedIndex ?: 1f
+    val isActive = dragPreviewIndex != null || selectedDifficulty != null
+
+    val targetColor = when {
+        !isActive -> palette.outline.copy(alpha = 0.55f)
+        effectivePos <= 1f -> lerp(
+            palette.successAccent,
+            palette.primaryAccent,
+            effectivePos.coerceIn(0f, 1f)
+        )
+        else -> lerp(
+            palette.primaryAccent,
+            palette.phaseHoldAccent,
+            (effectivePos - 1f).coerceIn(0f, 1f)
+        )
+    }
+    val anchorColor by animateColorAsState(
+        targetValue = targetColor,
+        animationSpec = if (animatorsEnabled) tween(160) else tween(0),
+        label = "exertion_anchor_color"
+    )
+    val targetCornerDp = when {
+        !isActive -> 16.dp
+        effectivePos <= 1f -> androidx.compose.ui.unit.lerp(20.dp, 12.dp, effectivePos.coerceIn(0f, 1f))
+        else -> androidx.compose.ui.unit.lerp(12.dp, 6.dp, (effectivePos - 1f).coerceIn(0f, 1f))
+    }
+    val anchorCorner by animateDpAsState(
+        targetValue = targetCornerDp,
+        animationSpec = if (animatorsEnabled) tween(160) else tween(0),
+        label = "exertion_anchor_corner"
+    )
+    val anchorScale by animateFloatAsState(
+        targetValue = when {
+            dragPreviewIndex != null -> 1.12f
+            selectedDifficulty != null -> 1.0f
+            else -> 0.88f
+        },
+        animationSpec = if (animatorsEnabled) tween(160, easing = FastOutSlowInEasing) else tween(0),
+        label = "exertion_anchor_scale"
+    )
+    val normalizedFraction by animateFloatAsState(
+        targetValue = (effectivePos / 2f).coerceIn(0f, 1f),
+        animationSpec = if (dragPreviewIndex != null || !animatorsEnabled) {
+            tween(0)
+        } else {
+            tween(200, easing = FastOutSlowInEasing)
+        },
+        label = "exertion_anchor_pos"
+    )
+
+    val previewDifficulty = when {
+        dragPreviewIndex != null -> levels[dragPreviewIndex!!.roundToInt().coerceIn(0, levels.lastIndex)]
+        else -> selectedDifficulty
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("exertion_scrubber"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Горизонтальная шкала со скраббингом и единым морфирующим якорем
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("compact_audio_status_chip")
-        ) {
-            val routeLine: @Composable () -> Unit = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = when {
-                            !soundEnabled -> Icons.AutoMirrored.Filled.VolumeOff
-                            hardwareStatus.isHeadphonesConnected -> Icons.Default.Headphones
-                            else -> Icons.AutoMirrored.Filled.VolumeUp
+                .height(48.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.surface)
+                .border(
+                    width = 1.dp,
+                    color = if (isActive) anchorColor.copy(alpha = 0.35f) else palette.outline.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(16.dp)
+                )
+                .onSizeChanged { trackWidthPx = it.width.toFloat() }
+                .pointerInput(levels.size) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val usable = (trackWidthPx - 44.dp.toPx()).coerceAtLeast(1f)
+                            val f = ((offset.x - 22.dp.toPx()) / usable).coerceIn(0f, 1f) * 2f
+                            dragPreviewIndex = f
+                            val stop = f.roundToInt().coerceIn(0, levels.lastIndex)
+                            lastHapticStop = stop
                         },
-                        contentDescription = null,
-                        tint = palette.secondaryAccent,
-                        modifier = Modifier.size(16.dp)
+                        onDragCancel = {
+                            dragPreviewIndex = null
+                            lastHapticStop = -1
+                        },
+                        onDragEnd = {
+                            val idx = dragPreviewIndex?.roundToInt()?.coerceIn(0, levels.lastIndex)
+                            dragPreviewIndex = null
+                            lastHapticStop = -1
+                            if (idx != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectDifficulty(levels[idx])
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val usable = (trackWidthPx - 44.dp.toPx()).coerceAtLeast(1f)
+                            val f = ((change.position.x - 22.dp.toPx()) / usable).coerceIn(0f, 1f) * 2f
+                            dragPreviewIndex = f
+                            val stop = f.roundToInt().coerceIn(0, levels.lastIndex)
+                            if (stop != lastHapticStop) {
+                                lastHapticStop = stop
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (soundEnabled) {
-                            hardwareStatus.outputRouteLabelRu
-                        } else {
-                            "Звук выключен (вибрация)"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.Medium
+                }
+                .testTag("exertion_scrubber_track"),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(horizontal = 24.dp)
+            ) {
+                val y = size.height / 2f
+                drawLine(
+                    color = palette.outline.copy(alpha = 0.25f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                if (isActive) {
+                    drawLine(
+                        color = anchorColor.copy(alpha = 0.55f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width * normalizedFraction, y),
+                        strokeWidth = 4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+                repeat(3) { i ->
+                    val x = size.width * (i / 2f)
+                    drawCircle(
+                        color = if (isActive && i <= effectivePos.roundToInt()) anchorColor else palette.outline.copy(alpha = 0.40f),
+                        radius = 4.dp.toPx(),
+                        center = Offset(x, y)
                     )
                 }
             }
-            if (compactWorkoutLayout()) {
-                Column(
+
+            // Единый геометрический якорь, плавно меняющий цвет и форму вдоль шкалы
+            val thumbSize = 32.dp
+            val widthDp = with(androidx.compose.ui.platform.LocalDensity.current) { trackWidthPx.toDp() }
+            if (trackWidthPx > 0f) {
+                val pad = 8.dp
+                val travel = (widthDp - thumbSize - pad * 2).coerceAtLeast(0.dp)
+                val offsetX = pad + travel * normalizedFraction
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .padding(start = offsetX)
+                        .size(thumbSize)
+                        .scale(anchorScale)
+                        .clip(RoundedCornerShape(anchorCorner))
+                        .background(if (isActive) anchorColor else palette.surfaceVariant)
+                        .border(
+                            width = if (isActive) 0.dp else 1.5.dp,
+                            color = palette.outline.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(anchorCorner)
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    routeLine()
-                    Text(
-                        text = hardwareStatus.ringerModeLabelRu,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary,
-                        modifier = Modifier.padding(start = 24.dp)
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.weight(1f)) { routeLine() }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = hardwareStatus.ringerModeLabelRu,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary
-                    )
+                    if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(RoundedCornerShape(anchorCorner / 2))
+                                .background(palette.onPrimaryAccent.copy(alpha = 0.85f))
+                        )
+                    }
                 }
             }
         }
 
-        if (showSilentWarning) {
+        // Кнопочная альтернатива для тапа и TalkBack (сохраняет прежние testTag)
+        val diffButton: @Composable (WorkoutDifficulty, Modifier) -> Unit = { diff, buttonModifier ->
+            val isSelected = selectedDifficulty == diff
+            val isPreviewed = dragPreviewIndex != null && previewDifficulty == diff
+            val activeAccent = when (diff) {
+                WorkoutDifficulty.EASY -> palette.successAccent
+                WorkoutDifficulty.NORMAL -> palette.primaryAccent
+                WorkoutDifficulty.HARD -> palette.phaseHoldAccent
+            }
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = palette.warningAccent.copy(alpha = 0.18f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("silent_mode_warning")
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = palette.warningAccent,
-                        modifier = Modifier.size(18.dp)
+                shape = RoundedCornerShape(10.dp),
+                color = when {
+                    isSelected -> activeAccent.copy(alpha = 0.18f)
+                    isPreviewed -> activeAccent.copy(alpha = 0.10f)
+                    else -> Color.Transparent
+                },
+                modifier = buttonModifier
+                    .heightIn(min = 40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(
+                        width = if (isSelected) 1.dp else 0.dp,
+                        color = if (isSelected) activeAccent.copy(alpha = 0.55f) else Color.Transparent,
+                        shape = RoundedCornerShape(10.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectDifficulty(if (isSelected) null else diff)
+                    }
+                    .semantics {
+                        role = Role.Button
+                        stateDescription = if (isSelected) "Выбрано" else "Не выбрано"
+                    }
+                    .testTag("difficulty_btn_${diff.code.lowercase(Locale.ROOT)}")
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
                     Text(
-                        text = "Телефон в режиме «Без звука» или «Вибрация» без наушников: ориентируйтесь на вибрацию или включите звук.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.warningAccent
+                        text = diff.labelRu,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isSelected || isPreviewed) activeAccent else palette.textSecondary,
+                        fontWeight = if (isSelected || isPreviewed) FontWeight.Bold else FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+        if (compactWorkoutLayout()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                levels.forEach { diff -> diffButton(diff, Modifier.fillMaxWidth()) }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                levels.forEach { diff -> diffButton(diff, Modifier.weight(1f)) }
+            }
+        }
+
+        // Контекстная плашка с плавной сменой текста (связь с адаптацией нагрузки)
+        AnimatedContent(
+            targetState = previewDifficulty,
+            transitionSpec = {
+                if (animatorsEnabled) {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                } else {
+                    EnterTransition.None togetherWith ExitTransition.None
+                }
+            },
+            label = "exertion_feedback_badge"
+        ) { diff ->
+            if (diff != null) {
+                val badgeColor = when (diff) {
+                    WorkoutDifficulty.EASY -> palette.successAccent
+                    WorkoutDifficulty.NORMAL -> palette.primaryAccent
+                    WorkoutDifficulty.HARD -> palette.phaseHoldAccent
+                }
+                val hint = when (diff) {
+                    WorkoutDifficulty.EASY -> "Комфортный запас — можно чуть усилить в следующий раз"
+                    WorkoutDifficulty.NORMAL -> "Рабочая зона — текущий план остаётся без изменений"
+                    WorkoutDifficulty.HARD -> "Выше привычного — предложим более мягкий темп"
+                }
+                val prefix = if (dragPreviewIndex != null) "«${diff.labelRu}»" else "✓ «${diff.labelRu}» учтено"
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = badgeColor.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("difficulty_saved_feedback_badge")
+                ) {
+                    Text(
+                        text = "$prefix · $hint",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = badgeColor,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            } else {
+                Text(
+                    text = "Потяните шкалу или нажмите на оценку — это мягко подстроит план",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                )
             }
         }
     }
@@ -1912,66 +2580,10 @@ private fun WorkoutCompletionRewardCard(
                 color = palette.textSecondary
             )
 
-            val difficultyButton: @Composable (WorkoutDifficulty, Modifier) -> Unit = { diff, buttonModifier ->
-                val isSelected = selectedDifficulty == diff
-                FilledTonalButton(
-                    onClick = {
-                        onSelectDifficulty(if (isSelected) null else diff)
-                    },
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (isSelected) palette.primaryAccent else palette.surfaceVariant,
-                        contentColor = if (isSelected) palette.onPrimaryAccent else palette.textPrimary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    modifier = buttonModifier
-                        .heightIn(min = 48.dp)
-                        .testTag("difficulty_btn_${diff.code.lowercase(Locale.ROOT)}")
-                ) {
-                    Text(
-                        text = diff.labelRu,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-            if (compactWorkoutLayout()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    WorkoutDifficulty.entries.forEach { diff ->
-                        difficultyButton(diff, Modifier.fillMaxWidth())
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    WorkoutDifficulty.entries.forEach { diff ->
-                        difficultyButton(diff, Modifier.weight(1f))
-                    }
-                }
-            }
-
-            if (selectedDifficulty != null) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = palette.successAccent.copy(alpha = 0.14f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("difficulty_saved_feedback_badge")
-                ) {
-                    Text(
-                        text = "✓ Оценка «${selectedDifficulty.labelRu}» учтена в адаптации нагрузки",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.successAccent,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                }
-            }
+            ExertionScrubber(
+                selectedDifficulty = selectedDifficulty,
+                onSelectDifficulty = onSelectDifficulty
+            )
 
             val planButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                 Button(

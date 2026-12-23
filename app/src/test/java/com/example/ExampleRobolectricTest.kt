@@ -1090,7 +1090,9 @@ class ExampleRobolectricTest {
             val initialRunId = com.example.service.BenchSessionCoordinator.engineSnapshot.value.runId
             assertNotNull(initialRunId)
 
-            // Переходим на экран Настроек -> должна появиться компактная плашка текущей тренировки над нижней навигацией
+            // Сворачиваем тренировку -> переходим на экран Настроек -> должна появиться компактная плашка текущей тренировки над нижней навигацией
+            composeTestRule.onNodeWithTag("btn_minimize_workout").performClick()
+            composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("nav_settings").performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("active_session_return_banner").assertExists()
@@ -1496,7 +1498,12 @@ class ExampleRobolectricTest {
             val runId = com.example.service.BenchSessionCoordinator.engineSnapshot.value.runId
             assertNotNull(runId)
 
-            composeTestRule.onNodeWithTag("btn_workout_vibration_settings").performClick()
+            composeTestRule.onNodeWithTag("btn_active_signal_details").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("active_workout_signals_sheet").assertExists()
+            composeTestRule.onNodeWithTag("signals_tab_vibration").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("btn_workout_vibration_settings").performScrollTo().performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("vibration_settings_screen").assertExists()
             composeTestRule.onNodeWithTag("settings_back").performClick()
